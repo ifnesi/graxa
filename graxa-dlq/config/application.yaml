@@ -46,6 +46,8 @@ graxa-dlq:
     cluster-label: local                    # shown in the top bar
   access:
     refresh-interval: 1m                    # background re-check of permissions and offset floors (one batch for the whole app)
+  auto-archive:
+    interval: 1m                            # background sweep for dlqs[].auto-archive-attempts; a message can wait up to this long
   dlqs:                                     # the ONLY topics the app can read
     - topic: graxa.dlq
       # Where each record came from: topic, partition, offset (required), group, delivery.count.

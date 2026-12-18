@@ -474,9 +474,16 @@ count is unknown. Archive-only entries show **0**. There is no migration.
 
 A message that keeps failing after re-drives would otherwise loop: re-drive, fail, back in the
 DLQ with a higher **Attempt**. Each DLQ entry has `auto-archive-attempts` (default **5**,
-`0` turns it off). In the background, on the access-check schedule (`access.refresh-interval`,
-1 minute), the app reads new records of the DLQ and archives every one whose Attempt is at least
-that number **and that nobody has acted on yet**. Because archived messages cannot be re-driven,
+`0` turns it off). In the background, every `auto-archive.interval` (default **1 minute**),
+the app reads new records of the DLQ and archives every one whose Attempt is at least
+that number **and that nobody has acted on yet**.
+
+It is a sweep, not a check on arrival or on re-drive: a message that reaches the limit stays
+**Pending** until the next pass, up to one interval. An operator who re-drives it before then
+is acting on it, so the sweep leaves it alone and its next failure arrives with a higher
+Attempt. That is deliberate: the limit stops unattended loops and leaves a person free to try
+again. Shorten the interval to close the gap; each pass reads only the records that arrived
+since the previous one. Because archived messages cannot be re-driven,
 the loop stops there and a person decides.
 
 - It is a normal archive: an `ARCHIVE` audit entry by **`graxa-dlq (auto-archive)`** with the
@@ -628,6 +635,7 @@ share group and its delivery count.
 | `ui.pretty-print-limit` | 1 MB | Larger values stay raw |
 | `ui.consumer-pool-size` | 3 | Concurrent browsing and exact reads |
 | `dlqs[].auto-archive-attempts` | 5 | [Auto-archive](#auto-archive) untouched messages from this Attempt on; `0` turns it off. |
+| `auto-archive.interval` | 1 min | How often the auto-archive sweep runs, for all DLQs; a message can wait up to this long. |
 | `ui.auto-refresh-options` | 5 s, 10 s, 30 s, 1 min, 5 min | **Auto-refresh** choices besides Off, each at least 1 s. Remove the short ones to limit load on big queues; `[]` hides the selector. |
 
 ## Building the image

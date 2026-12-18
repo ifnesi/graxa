@@ -38,8 +38,9 @@ class AutoArchiver {
         this.redrive = redrive;
     }
 
-    @Scheduled(initialDelayString = "${graxa-dlq.access.refresh-interval}",
-               fixedDelayString = "${graxa-dlq.access.refresh-interval}")
+    // graxa-dlq.auto-archive.interval (default 1m): a message can wait up to one interval to be archived.
+    @Scheduled(initialDelayString = DlqProperties.AutoArchive.INTERVAL_PROPERTY,
+               fixedDelayString = DlqProperties.AutoArchive.INTERVAL_PROPERTY)
     void scheduled() {
         for (var dlq : config.dlqs()) {
             if (!dlq.autoArchives()) continue;

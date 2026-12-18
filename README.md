@@ -282,7 +282,6 @@ Build and test everything: `./gradlew test` (JDK 21).
 
 - graxa-dlq: roles from OIDC groups (viewer / re-driver), built-in OIDC login without a proxy,
   and a header profile for Kafka Connect dead-letter queues (`__connect.errors.*`).
-- graxa-convert: a Kafka Connect converter built on the same engine.
 
 ## License
 

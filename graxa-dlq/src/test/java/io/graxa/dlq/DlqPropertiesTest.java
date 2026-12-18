@@ -73,7 +73,7 @@ class DlqPropertiesTest {
             String key = prefix + field.getName().replaceAll("([A-Z])", "-$1").toLowerCase(java.util.Locale.ROOT);
             // Optional settings: a fixed local user, the sign-out link, the ACL hint label, auto-archive (default 5)
             // the source header prefix (default __dlq.errors.) and the optional detail headers and reasons.
-            if (List.of("localUser", "logoutUrl", "kafka", "autoArchiveAttempts", "sourceHeaderPrefix", "errorHeaderPrefix", "reasons", "valueFormat", "redriveHeaderPrefix").contains(field.getName())) return Stream.empty();
+            if (List.of("localUser", "logoutUrl", "kafka", "autoArchiveAttempts", "sourceHeaderPrefix", "errorHeaderPrefix", "reasons", "valueFormat", "redriveHeaderPrefix", "autoArchive").contains(field.getName())) return Stream.empty();
             if (field.getType().isRecord()) return fields(field.getType(), key + ".");
             if (field.getName().equals("dlqs")) return fields(DlqProperties.Dlq.class, key + "[0].");
             return Stream.of(key);
@@ -112,6 +112,22 @@ class DlqPropertiesTest {
         rejects(values, "logout-url");
         values.setProperty("graxa-dlq.identity.logout-url", "/oauth2/sign_out");
         runner(values).run(c -> assertThat(c.getBean(DlqProperties.class).identity().logoutUrl()).isEqualTo("/oauth2/sign_out"));
+    }
+
+    @Test void autoArchiveIntervalDefaultsToOneMinuteAndIsChecked() {
+        var values = example();
+        runner(values).run(c -> assertThat(c.getBean(DlqProperties.class).autoArchive().interval())
+                .isEqualTo(java.time.Duration.ofMinutes(1)));
+        values.remove("graxa-dlq.auto-archive.interval");
+        runner(values).run(c -> assertThat(c.getBean(DlqProperties.class).autoArchive().interval())
+                .isEqualTo(java.time.Duration.ofMinutes(1)));
+        values.setProperty("graxa-dlq.auto-archive.interval", "15s");
+        runner(values).run(c -> assertThat(c.getBean(DlqProperties.class).autoArchive().interval())
+                .isEqualTo(java.time.Duration.ofSeconds(15)));
+        values.setProperty("graxa-dlq.auto-archive.interval", "0s");
+        rejects(values, "auto-archive.interval");
+        // The schedule reads the same key, with the same default.
+        assertThat(DlqProperties.AutoArchive.INTERVAL_PROPERTY).isEqualTo("${graxa-dlq.auto-archive.interval:1m}");
     }
 
     @Test void autoRefreshOptionsAreCheckedAndMayBeEmpty() {

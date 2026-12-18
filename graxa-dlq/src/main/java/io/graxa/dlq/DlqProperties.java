@@ -20,11 +20,33 @@ import java.util.List;
 public record DlqProperties(
         @Valid Kafka kafka, @Valid @NotNull Audit audit, @NotBlank String transactionalId,
         @Valid @NotNull(message = "identity.user-headers is required") Identity identity, @Valid @NotNull Ui ui, @Valid @NotNull Branding branding,
-        @Valid @NotNull(message = "access.refresh-interval is required") Access access, @NotEmpty List<@Valid @NotNull Dlq> dlqs) {
+        @Valid @NotNull(message = "access.refresh-interval is required") Access access, @NotEmpty List<@Valid @NotNull Dlq> dlqs,
+        @Valid AutoArchive autoArchive) {
 
+    @ConstructorBinding
     public DlqProperties {
         dlqs = snapshot(dlqs);
         if (kafka == null) kafka = new Kafka(null);
+        if (autoArchive == null) autoArchive = new AutoArchive(null);
+    }
+
+    public DlqProperties(Kafka kafka, Audit audit, String transactionalId, Identity identity, Ui ui, Branding branding,
+                         Access access, List<Dlq> dlqs) {
+        this(kafka, audit, transactionalId, identity, ui, branding, access, dlqs, null);
+    }
+
+    /**
+     * How often the background sweep archives messages that reached {@code dlqs[].auto-archive-attempts}.
+     * Read by {@link AutoArchiver}'s schedule as {@value #INTERVAL_PROPERTY}.
+     */
+    public record AutoArchive(Duration interval) {
+        static final String INTERVAL_PROPERTY = "${graxa-dlq.auto-archive.interval:1m}";
+        static final Duration DEFAULT_INTERVAL = Duration.ofMinutes(1);
+
+        public AutoArchive { if (interval == null) interval = DEFAULT_INTERVAL; }
+
+        @AssertTrue(message = "auto-archive.interval must be positive")
+        public boolean isIntervalPositive() { return positive(interval); }
     }
 
     // Leave missing values and null elements for Bean Validation to diagnose.
