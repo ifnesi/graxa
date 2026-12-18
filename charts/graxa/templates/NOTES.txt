@@ -1,0 +1,28 @@
+Graxa {{ .Chart.AppVersion }} installed as {{ .Release.Name }} in {{ .Release.Namespace }}.
+{{- if .Values.convert.enabled }}
+
+graxa-convert ({{ include "graxa.convert.fullname" . }}):
+  Before it can start, create the input, output and DLQ topics, the Kafka ACLs and the
+  <to>-value subjects (graxa-convert/README.md, "Deploying").
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "graxa.convert.fullname" . }} -f
+  Look for one "subject ... version ... id ..." line per destination, then RUNNING.
+{{- end }}
+{{- if .Values.dlq.enabled }}
+
+Gx DLQ Manager ({{ include "graxa.dlq.fullname" . }}):
+  It needs the audit topic and its ACLs (graxa-dlq/README.md, "Deploying").
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/name=graxa-dlq,app.kubernetes.io/instance={{ .Release.Name }}
+{{- if .Values.dlq.ingress.enabled }}
+  Open: http{{ if .Values.dlq.ingress.tls }}s{{ end }}://{{ .Values.dlq.ingress.host }}{{ .Values.dlq.ingress.path }}
+{{- else if .Values.dlq.route.enabled }}
+  Open: https://{{ default "<the Route's host>" .Values.dlq.route.host }}/
+{{- else }}
+  Try it: kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "graxa.dlq.fullname" . }} 8080:{{ if eq .Values.dlq.proxy.type "openshift" }}443{{ else }}{{ .Values.dlq.service.port }}{{ end }}
+{{- end }}
+{{- if eq .Values.dlq.proxy.type "none" }}
+
+  WARNING: dlq.proxy.type is none. The app trusts the user name header of every request
+  that reaches port 8080. Make sure only your authenticating proxy can reach the pod
+  {{- if not .Values.dlq.networkPolicy.enabled }} (set dlq.networkPolicy.enabled and dlq.networkPolicy.from){{ end }}.
+{{- end }}
+{{- end }}

@@ -1,0 +1,25 @@
+{{- if and .Values.dlq.enabled .Values.dlq.networkPolicy.enabled }}
+# Ingress only to the web port (proxy) and the health port; the app's own 8080 stays closed
+# unless proxy.type is none.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "graxa.dlq.fullname" . }}
+  labels:
+    {{- include "graxa.labels" . | nindent 4 }}
+    {{- include "graxa.selector" (list . "graxa-dlq") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "graxa.selector" (list . "graxa-dlq") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: {{ include "graxa.dlq.webPort" . }}}
+      {{- with .Values.dlq.networkPolicy.from }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    - ports:
+        - {protocol: TCP, port: 8081}
+{{- end }}

@@ -1,0 +1,25 @@
+# Test the chart against the Docker Compose stack of this repository (network "graxa"),
+# plain Kafka. The converter joins the Compose one in consumer group graxa-convert (same
+# routes), so they share the partitions.
+# The Gx DLQ Manager runs without a login proxy (proxy.type none): it accepts the user name
+# from the X-Forwarded-User header, so a test request must send one. (The single-user `local`
+# profile of the Compose demo is refused on Kubernetes on purpose.)
+#   kubectl -n graxa port-forward svc/graxa-dlq 8080:80
+#   curl -H 'X-Forwarded-User: tester' http://localhost:8080/
+convert:
+  image: {repository: graxa-convert, tag: local, pullPolicy: Never}
+  env:
+    - {name: GRAXA_KAFKA_BOOTSTRAP_SERVERS, value: "broker:29092"}
+    - {name: GRAXA_SR_SCHEMA_REGISTRY_URL, value: "http://schema-registry:8081"}
+    - {name: GRAXA_REPLICATION_FACTOR, value: "1"}
+  resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 1Gi}}
+dlq:
+  image: {repository: graxa-dlq, tag: local, pullPolicy: Never}
+  env:
+    - {name: GRAXA_KAFKA_BOOTSTRAP_SERVERS, value: "broker:29092"}
+  config:
+    graxa-dlq:
+      transactional-id: graxa-dlq-helm     # the Compose graxa-dlq keeps its own
+      branding: {cluster-label: helm-test}
+  proxy: {type: none}
+  resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 1Gi}}

@@ -1,0 +1,126 @@
+{{- if .Values.convert.enabled }}
+{{- include "graxa.validate" . }}
+{{- $c := .Values.convert }}
+{{- $secret := include "graxa.clientSecret" (list . $c.client "convert") }}
+# graxa-convert: stateless Kafka Streams app; replicas share the input partitions.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "graxa.convert.fullname" . }}
+  labels:
+    {{- include "graxa.labels" . | nindent 4 }}
+    {{- include "graxa.selector" (list . "graxa-convert") | nindent 4 }}
+    app.kubernetes.io/component: converter
+spec:
+  replicas: {{ $c.replicaCount }}
+  strategy:
+    type: Recreate        # one generation of the application.id at a time
+  selector:
+    matchLabels:
+      {{- include "graxa.selector" (list . "graxa-convert") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- if not $c.existingRoutesConfigMap }}
+        checksum/routes: {{ $c.routes | sha256sum }}
+        {{- end }}
+        {{- if and (not $c.client.existingSecret) $c.client.files }}
+        checksum/client: {{ toYaml $c.client.files | sha256sum }}
+        {{- end }}
+        {{- with $c.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "graxa.selector" (list . "graxa-convert") | nindent 8 }}
+        app.kubernetes.io/component: converter
+        {{- with $c.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false   # the app never calls the Kubernetes API
+      enableServiceLinks: false             # no KAFKA_PORT-style variables from Services
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with $c.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      containers:
+        - name: graxa-convert
+          image: {{ include "graxa.image" (list . $c.image) | quote }}
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          env:
+            - {name: GRAXA_ROUTES_FILE, value: /config/routes.yaml}
+            {{- if and $secret $c.client.kafkaFile }}
+            - {name: GRAXA_KAFKA_CONFIG_FILE, value: {{ printf "/etc/graxa/%s" $c.client.kafkaFile | quote }}}
+            {{- end }}
+            {{- if and $secret $c.client.schemaRegistryFile }}
+            - {name: GRAXA_SR_CONFIG_FILE, value: {{ printf "/etc/graxa/%s" $c.client.schemaRegistryFile | quote }}}
+            {{- end }}
+            - {name: JAVA_OPTS, value: {{ $c.javaOpts | quote }}}
+            {{- with $c.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $c.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          startupProbe:
+            exec: {command: ["grep", "-xE", "RUNNING|REBALANCING", /tmp/graxa-state]}
+            {{- toYaml $c.startupProbe | nindent 12 }}
+          readinessProbe:
+            exec: {command: ["grep", "-xE", "RUNNING|REBALANCING", /tmp/graxa-state]}
+            {{- toYaml $c.readinessProbe | nindent 12 }}
+          livenessProbe:
+            exec: {command: ["grep", "-xE", "RUNNING|REBALANCING", /tmp/graxa-state]}
+            {{- toYaml $c.livenessProbe | nindent 12 }}
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - {name: routes, mountPath: /config, readOnly: true}
+            {{- if $secret }}
+            - {name: client, mountPath: /etc/graxa, readOnly: true}
+            {{- end }}
+            - {name: tmp, mountPath: /tmp}
+            {{- with $c.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: routes
+          configMap:
+            name: {{ default (printf "%s-routes" (include "graxa.convert.fullname" .)) $c.existingRoutesConfigMap }}
+        {{- if $secret }}
+        - name: client
+          secret: {secretName: {{ $secret }}}
+        {{- end }}
+        - name: tmp
+          emptyDir: {}
+        {{- with $c.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

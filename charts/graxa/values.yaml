@@ -1,0 +1,220 @@
+# Graxa Helm chart. Full guide: README.md next to this file.
+# Turn each app on or off: a release can run both, or only one (for example one release per
+# converter applicationId and one Gx DLQ Manager for all of them).
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+imagePullSecrets: []
+
+# Pod and container security for both apps. The defaults pass the Kubernetes "restricted"
+# Pod Security profile and OpenShift restricted-v2 (any non-root UID works).
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile: {type: RuntimeDefault}
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  runAsNonRoot: true
+  capabilities: {drop: [ALL]}
+  readOnlyRootFilesystem: true     # both apps write only /tmp (an emptyDir)
+
+# Any other manifest to install with the release (KafkaTopic, ExternalSecret, ...).
+# Strings and maps are rendered with tpl, so {{ .Release.Namespace }} works.
+extraObjects: []
+
+# ---------------------------------------------------------------------------------------
+convert:
+  enabled: true
+  # More replicas share the input partitions; extra ones only stand by.
+  replicaCount: 1
+  image:
+    repository: ghcr.io/ifnesi/graxa-convert
+    tag: ""                        # default: the chart's appVersion
+    digest: ""                     # sha256:...; wins over tag (recommended in production)
+    pullPolicy: IfNotPresent
+
+  # routes.yaml (graxa-convert/CONFIG.md). Required unless existingRoutesConfigMap is set.
+  # A change rolls the pods, so the app restarts with the new routes.
+  routes: ""
+  # Or a ConfigMap you manage, with the key routes.yaml.
+  existingRoutesConfigMap: ""
+
+  # Kafka and Schema Registry clients. Every property is passed through unchanged
+  # (SASL/PLAIN, SCRAM, OAUTHBEARER, mTLS; Schema Registry basic auth, bearer/OAuth, mTLS).
+  client:
+    # A Secret you manage (External Secrets, Sealed Secrets, Vault...). All its keys are
+    # mounted as files in /etc/graxa, so certificates can live next to the properties.
+    existingSecret: ""
+    kafkaFile: kafka.properties                  # key name; "" = do not set GRAXA_KAFKA_CONFIG_FILE
+    schemaRegistryFile: schema-registry.properties   # key name; "" = do not set GRAXA_SR_CONFIG_FILE
+    # Or let the chart create the Secret from these files (tests only: values are not secret).
+    files: {}
+    #  kafka.properties: |
+    #    bootstrap.servers=kafka:9092
+    #  schema-registry.properties: |
+    #    schema.registry.url=http://schema-registry:8081
+
+  # Plain variables: GRAXA_KAFKA_<PROPERTY>, GRAXA_SR_<PROPERTY>, GRAXA_PROCESSING_GUARANTEE ...
+  # They win over the properties files.
+  env: []
+  #  - {name: GRAXA_KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092"}
+  envFrom: []
+  # OAUTHBEARER on Kafka 4.x clients also needs
+  # -Dorg.apache.kafka.sasl.oauthbearer.allowed.urls=https://idp.example.com/oauth2/token
+  javaOpts: "-XX:MaxRAMPercentage=75"
+
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {cpu: "1", memory: 1Gi}
+  # Probes read /tmp/graxa-state: only RUNNING and REBALANCING pass.
+  startupProbe: {periodSeconds: 5, failureThreshold: 36}
+  readinessProbe: {periodSeconds: 5, failureThreshold: 1}
+  livenessProbe: {periodSeconds: 10, failureThreshold: 3}
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+  hostAliases: []                  # extra /etc/hosts entries, e.g. for brokers without DNS
+  extraVolumes: []
+  extraVolumeMounts: []
+
+# ---------------------------------------------------------------------------------------
+dlq:
+  enabled: true
+  # Always one replica: the transactional producer fences a second instance.
+  image:
+    repository: ghcr.io/ifnesi/graxa-dlq
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  # graxa-dlq settings, written to /config/application.yaml over the image defaults
+  # (graxa-dlq/config/application.yaml). Lists replace the default list as a whole, so a
+  # dlqs entry needs all its fields. Example:
+  #   graxa-dlq:
+  #     branding: {cluster-label: prod-eu}
+  #     ui: {display-zone: Europe/Oslo}
+  #     dlqs:
+  #       - topic: graxa.dlq
+  #         error-header-prefix: "__dlq.graxa.errors."
+  #         redrive-header-prefix: "__dlq.graxa.redrive."
+  #         reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID,
+  #                   SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
+  #                   UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED]
+  #         value-format: auto
+  #         auto-archive-attempts: 5
+  #         allowed-targets: [payments.credit-transfers.xml]
+  config: {}
+
+  # Kafka client (no Schema Registry needed). Same rules as convert.client.
+  client:
+    existingSecret: ""
+    kafkaFile: kafka.properties
+    files: {}
+  env: []
+  envFrom: []
+  javaOpts: "-XX:MaxRAMPercentage=75"
+
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  # Health on port 8081. Spring Boot and Vaadin can take a while under a 1 CPU limit.
+  startupProbe: {periodSeconds: 10, failureThreshold: 30}
+  readinessProbe: {periodSeconds: 10, failureThreshold: 3}
+  livenessProbe: {periodSeconds: 10, failureThreshold: 3}
+
+  # People sign in through a login proxy in the same pod, which passes the user name in a
+  # trusted header. The app listens on 127.0.0.1, so only the proxy reaches it.
+  proxy:
+    # oauth2-proxy: any OpenID Connect provider (Keycloak, Entra ID, Okta, Google...)
+    # openshift:    the OpenShift OAuth proxy (cluster users, access by a SubjectAccessReview)
+    # none:         no sidecar; the app listens on 0.0.0.0:8080 and trusts the identity
+    #               headers of every request. Only behind your own authenticating proxy, with
+    #               networkPolicy.enabled so nothing else reaches the pod.
+    type: oauth2-proxy
+    # The "Sign out" button in the account menu. auto: the proxy's own sign-out path
+    # (/oauth2/sign_out, /oauth/sign_out; none: no button). "" hides it. Any other value is
+    # used as is, e.g. /oauth2/sign_out?rd=<URL-encoded provider logout URL>.
+    logoutUrl: auto
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 200m, memory: 128Mi}
+    extraArgs: []
+    env: []
+
+    oauth2Proxy:
+      image:
+        repository: quay.io/oauth2-proxy/oauth2-proxy
+        tag: v7.15.6
+        digest: ""
+        pullPolicy: IfNotPresent
+      issuerUrl: ""                # required, e.g. https://login.example.com/realms/ops
+      # Secret with client-id, client-secret and cookie-secret (32 random bytes, base64:
+      # openssl rand -base64 32 | tr -- '+/' '-_').
+      existingSecret: ""           # required
+      clientIdKey: client-id
+      clientSecretKey: client-secret
+      cookieSecretKey: cookie-secret
+      allowedGroups: []            # empty: everyone the provider signs in may use the page
+      emailDomains: ["*"]
+      redirectUrl: ""              # default: https://<host>/oauth2/callback from the request
+      scope: ""                    # e.g. "openid email profile groups"
+
+    openshift:
+      # Pick the oauth-proxy image of your cluster release:
+      #   oc get istag -n openshift oauth-proxy:v4.4 -o jsonpath='{.image.dockerImageReference}'
+      image: ""                    # required
+      pullPolicy: IfNotPresent
+      # Who may use the page. Default: whoever may get Services in the release namespace.
+      sar: ""
+      existingSecret: ""           # required: a Secret with the cookie secret
+      cookieSecretKey: cookie-secret
+
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}
+
+  service:
+    type: ClusterIP
+    port: 80                       # oauth2-proxy and none; openshift always serves 443 (TLS)
+    annotations: {}
+
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    host: ""                       # e.g. dlq.example.com
+    path: /
+    pathType: Prefix
+    tls: []
+    #  - secretName: graxa-dlq-tls
+    #    hosts: [dlq.example.com]
+
+  # OpenShift Route. With proxy.type openshift it re-encrypts to the proxy's service
+  # certificate; otherwise it terminates TLS at the router (edge).
+  route:
+    enabled: false
+    host: ""
+    annotations: {}
+
+  networkPolicy:
+    enabled: false
+    # Who may reach the web port. Empty: any pod or ingress controller. The health port
+    # (8081) stays open for the kubelet.
+    from: []
+    #  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  hostAliases: []                  # extra /etc/hosts entries, e.g. for brokers without DNS
+  extraVolumes: []
+  extraVolumeMounts: []

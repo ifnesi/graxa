@@ -1,0 +1,26 @@
+{{- if and .Values.dlq.enabled .Values.dlq.route.enabled }}
+{{- $openshift := eq .Values.dlq.proxy.type "openshift" }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "graxa.dlq.fullname" . }}
+  labels:
+    {{- include "graxa.labels" . | nindent 4 }}
+    {{- include "graxa.selector" (list . "graxa-dlq") | nindent 4 }}
+  {{- with .Values.dlq.route.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.dlq.route.host }}
+  host: {{ . | quote }}
+  {{- end }}
+  to:
+    kind: Service
+    name: {{ include "graxa.dlq.fullname" . }}
+  port:
+    targetPort: {{ include "graxa.dlq.webPortName" . }}
+  tls:
+    termination: {{ if $openshift }}reencrypt{{ else }}edge{{ end }}
+    insecureEdgeTerminationPolicy: Redirect
+{{- end }}

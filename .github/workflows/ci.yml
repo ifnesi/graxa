@@ -26,6 +26,19 @@ jobs:
           name: test-reports
           path: "**/build/reports/tests/"
 
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint and render every example
+        run: |
+          helm lint --strict charts/graxa --set-file convert.routes=examples/routes.yaml
+          for f in charts/graxa/examples/*.yaml; do
+            helm lint --strict charts/graxa --set-file convert.routes=examples/routes.yaml -f "$f"
+            helm template graxa charts/graxa --set-file convert.routes=examples/routes.yaml -f "$f" > /dev/null
+          done
+
   images:
     # Multi-arch images on GHCR for main and tags: ghcr.io/<owner>/graxa-convert, graxa-dlq.
     needs: test

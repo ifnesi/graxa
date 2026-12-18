@@ -1,0 +1,239 @@
+{{- if .Values.dlq.enabled }}
+{{- include "graxa.validate" . }}
+{{- $d := .Values.dlq }}
+{{- $p := $d.proxy }}
+{{- $secret := include "graxa.clientSecret" (list . $d.client "dlq") }}
+{{- $logout := include "graxa.dlq.logoutUrl" . }}
+{{- $fullname := include "graxa.dlq.fullname" . }}
+# graxa-dlq (Gx DLQ Manager) and its login proxy. One replica: the transactional producer
+# fences any second instance with the same transactional-id.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "graxa.labels" . | nindent 4 }}
+    {{- include "graxa.selector" (list . "graxa-dlq") | nindent 4 }}
+    app.kubernetes.io/component: dlq-manager
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "graxa.selector" (list . "graxa-dlq") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- if $d.config }}
+        checksum/config: {{ toYaml $d.config | sha256sum }}
+        {{- end }}
+        {{- if and (not $d.client.existingSecret) $d.client.files }}
+        checksum/client: {{ toYaml $d.client.files | sha256sum }}
+        {{- end }}
+        {{- with $d.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "graxa.selector" (list . "graxa-dlq") | nindent 8 }}
+        app.kubernetes.io/component: dlq-manager
+        {{- with $d.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "graxa.dlq.serviceAccountName" . }}
+      # Only the OpenShift OAuth proxy calls the Kubernetes API (to check access).
+      automountServiceAccountToken: {{ eq $p.type "openshift" }}
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with $d.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $d.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      containers:
+        - name: graxa-dlq
+          image: {{ include "graxa.image" (list . $d.image) | quote }}
+          imagePullPolicy: {{ $d.image.pullPolicy }}
+          env:
+            {{- if and $secret $d.client.kafkaFile }}
+            - {name: GRAXA_KAFKA_CONFIG_FILE, value: {{ printf "/etc/graxa/%s" $d.client.kafkaFile | quote }}}
+            {{- end }}
+            {{- if eq $p.type "none" }}
+            # No sidecar: listen on the pod IP. Only your authenticating proxy may reach it.
+            - {name: SERVER_ADDRESS, value: 0.0.0.0}
+            {{- end }}
+            {{- if $logout }}
+            - {name: GRAXA_DLQ_IDENTITY_LOGOUT_URL, value: {{ $logout | quote }}}
+            {{- end }}
+            - {name: JAVA_OPTS, value: {{ $d.javaOpts | quote }}}
+            {{- with $d.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $d.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - {name: management, containerPort: 8081}
+            {{- if eq $p.type "none" }}
+            - {name: http, containerPort: 8080}
+            {{- end }}
+          startupProbe:
+            httpGet: {port: management, path: /actuator/health/liveness}
+            {{- toYaml $d.startupProbe | nindent 12 }}
+          livenessProbe:
+            httpGet: {port: management, path: /actuator/health/liveness}
+            {{- toYaml $d.livenessProbe | nindent 12 }}
+          # Ready once the audit history is loaded and the first access check succeeded.
+          readinessProbe:
+            httpGet: {port: management, path: /actuator/health/readiness}
+            {{- toYaml $d.readinessProbe | nindent 12 }}
+          resources:
+            {{- toYaml $d.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            {{- if $d.config }}
+            - {name: config, mountPath: /config, readOnly: true}
+            {{- end }}
+            {{- if $secret }}
+            - {name: client, mountPath: /etc/graxa, readOnly: true}
+            {{- end }}
+            - {name: tmp, mountPath: /tmp}
+            {{- with $d.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        {{- if eq $p.type "oauth2-proxy" }}
+        {{- $o := $p.oauth2Proxy }}
+        - name: oauth2-proxy
+          image: {{ include "graxa.image" (list . $o.image) | quote }}
+          imagePullPolicy: {{ $o.image.pullPolicy }}
+          args:
+            - --http-address=0.0.0.0:4180
+            - --upstream=http://127.0.0.1:8080/
+            - --provider=oidc
+            - --oidc-issuer-url={{ $o.issuerUrl }}
+            - --pass-user-headers=true          # X-Forwarded-User / X-Forwarded-Email
+            - --reverse-proxy=true              # behind the ingress controller or router
+            - --skip-provider-button=true
+            {{- range $o.emailDomains }}
+            - --email-domain={{ . }}
+            {{- end }}
+            {{- range $o.allowedGroups }}
+            - --allowed-group={{ . }}
+            {{- end }}
+            {{- with $o.redirectUrl }}
+            - --redirect-url={{ . }}
+            {{- end }}
+            {{- with $o.scope }}
+            - --scope={{ . }}
+            {{- end }}
+            {{- range $p.extraArgs }}
+            - {{ . }}
+            {{- end }}
+          env:
+            - name: OAUTH2_PROXY_CLIENT_ID
+              valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.clientIdKey }}}}
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.clientSecretKey }}}}
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom: {secretKeyRef: {name: {{ $o.existingSecret }}, key: {{ $o.cookieSecretKey }}}}
+            {{- with $p.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 4180}
+          readinessProbe:
+            httpGet: {port: http, path: /ping}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {port: http, path: /ping}
+            periodSeconds: 20
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+        {{- else if eq $p.type "openshift" }}
+        {{- $o := $p.openshift }}
+        - name: oauth-proxy
+          image: {{ $o.image | quote }}
+          imagePullPolicy: {{ $o.pullPolicy }}
+          args:
+            - --provider=openshift
+            - --openshift-service-account={{ include "graxa.dlq.serviceAccountName" . }}
+            - {{ printf "--openshift-sar=%s" (default (printf `{"namespace":"%s","resource":"services","verb":"get"}` .Release.Namespace) $o.sar) | quote }}
+            - --https-address=:8443
+            - --http-address=
+            - --upstream=http://127.0.0.1:8080
+            - --tls-cert=/serving/tls.crt
+            - --tls-key=/serving/tls.key
+            - --cookie-secret-file=/cookie/{{ $o.cookieSecretKey }}
+            - --pass-user-headers=true          # X-Forwarded-User
+            - --pass-basic-auth=false
+            {{- range $p.extraArgs }}
+            - {{ . }}
+            {{- end }}
+          {{- with $p.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            tcpSocket: {port: https}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: https}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - {name: serving, mountPath: /serving, readOnly: true}
+            - {name: cookie, mountPath: /cookie, readOnly: true}
+        {{- end }}
+      volumes:
+        {{- if $d.config }}
+        - name: config
+          configMap: {name: {{ $fullname }}}
+        {{- end }}
+        {{- if $secret }}
+        - name: client
+          secret: {secretName: {{ $secret }}}
+        {{- end }}
+        - name: tmp
+          emptyDir: {}
+        {{- if eq $p.type "openshift" }}
+        - name: serving
+          secret: {secretName: {{ $fullname }}-tls}
+        - name: cookie
+          secret:
+            secretName: {{ $p.openshift.existingSecret }}
+            items: [{key: {{ $p.openshift.cookieSecretKey }}, path: {{ $p.openshift.cookieSecretKey }}}]
+        {{- end }}
+        {{- with $d.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $d.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $d.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $d.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

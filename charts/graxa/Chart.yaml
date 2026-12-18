@@ -1,0 +1,15 @@
+apiVersion: v2
+name: graxa
+description: >-
+  Graxa on Kubernetes: graxa-convert (XML to Avro with Kafka Streams) and graxa-dlq
+  (Gx DLQ Manager, browse and re-drive dead letters) behind a login proxy.
+type: application
+version: 0.1.0          # the chart
+appVersion: "0.1.0"     # default image tag of both apps
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/ifnesi/graxa
+sources: [https://github.com/ifnesi/graxa]
+annotations:
+  artifacthub.io/license: Apache-2.0
+keywords: [kafka, kafka-streams, avro, xml, schema-registry, dead-letter-queue]
+icon: https://raw.githubusercontent.com/ifnesi/graxa/main/docs/favicon.png

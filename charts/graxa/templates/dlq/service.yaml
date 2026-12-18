@@ -1,0 +1,29 @@
+{{- if .Values.dlq.enabled }}
+{{- $openshift := eq .Values.dlq.proxy.type "openshift" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "graxa.dlq.fullname" . }}
+  labels:
+    {{- include "graxa.labels" . | nindent 4 }}
+    {{- include "graxa.selector" (list . "graxa-dlq") | nindent 4 }}
+  {{- if or $openshift .Values.dlq.service.annotations }}
+  annotations:
+    {{- if $openshift }}
+    # OpenShift issues the proxy's TLS certificate for this Service.
+    service.beta.openshift.io/serving-cert-secret-name: {{ include "graxa.dlq.fullname" . }}-tls
+    {{- end }}
+    {{- with .Values.dlq.service.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+spec:
+  type: {{ .Values.dlq.service.type }}
+  selector:
+    {{- include "graxa.selector" (list . "graxa-dlq") | nindent 4 }}
+  ports:
+    # Only the login proxy (or, with proxy.type none, the app): never the health port.
+    - name: {{ include "graxa.dlq.webPortName" . }}
+      port: {{ if $openshift }}443{{ else }}{{ .Values.dlq.service.port }}{{ end }}
+      targetPort: {{ include "graxa.dlq.webPortName" . }}
+{{- end }}

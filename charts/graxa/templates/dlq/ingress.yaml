@@ -1,0 +1,34 @@
+{{- if and .Values.dlq.enabled .Values.dlq.ingress.enabled }}
+{{- $i := .Values.dlq.ingress }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "graxa.dlq.fullname" . }}
+  labels:
+    {{- include "graxa.labels" . | nindent 4 }}
+    {{- include "graxa.selector" (list . "graxa-dlq") | nindent 4 }}
+  {{- with $i.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $i.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $i.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - {{- with $i.host }}
+      host: {{ . | quote }}
+      {{- end }}
+      http:
+        paths:
+          - path: {{ $i.path }}
+            pathType: {{ $i.pathType }}
+            backend:
+              service:
+                name: {{ include "graxa.dlq.fullname" . }}
+                port: {name: http}
+{{- end }}

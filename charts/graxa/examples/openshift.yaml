@@ -1,0 +1,16 @@
+# Gx DLQ Manager on OpenShift: cluster users sign in through the OpenShift OAuth proxy;
+# whoever may "get services" in the namespace may use the page. The Route re-encrypts to the
+# proxy's service certificate. Create Secret graxa-dlq-oauth with a cookie-secret key first.
+convert:
+  client: {existingSecret: graxa-convert-client}
+dlq:
+  client: {existingSecret: graxa-dlq-client}
+  proxy:
+    type: openshift
+    openshift:
+      # oc get istag -n openshift oauth-proxy:v4.4 -o jsonpath='{.image.dockerImageReference}'
+      image: quay.io/openshift-release-dev/ocp-v4.0-art-dev@sha256:<digest>
+      existingSecret: graxa-dlq-oauth
+  route:
+    enabled: true
+    host: dlq.apps.example.com

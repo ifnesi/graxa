@@ -1,0 +1,49 @@
+# Both apps; people sign in to the Gx DLQ Manager through oauth2-proxy (any OIDC provider)
+# behind an ingress. Create first: the client Secrets (kafka.properties, schema-registry.properties,
+# ca.crt) and graxa-dlq-oidc (client-id, client-secret, cookie-secret).
+#   helm upgrade --install graxa charts/graxa -n graxa -f charts/graxa/examples/oidc-ingress.yaml \
+#     --set-file convert.routes=my-routes.yaml
+convert:
+  image: {digest: ""}               # pin sha256:... in production
+  client:
+    existingSecret: graxa-convert-client
+  javaOpts: "-XX:MaxRAMPercentage=75 -Dorg.apache.kafka.sasl.oauthbearer.allowed.urls=https://login.example.com/realms/ops/protocol/openid-connect/token"
+
+dlq:
+  client:
+    existingSecret: graxa-dlq-client
+  config:
+    graxa-dlq:
+      branding: {cluster-label: prod-eu}
+      ui: {display-zone: Europe/Oslo}
+      dlqs:
+        - topic: graxa.dlq
+          error-header-prefix: "__dlq.graxa.errors."
+          redrive-header-prefix: "__dlq.graxa.redrive."
+          reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID,
+                    SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
+                    UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED]
+          value-format: auto
+          auto-archive-attempts: 5
+          allowed-targets: [logistics.shipment-events.xml, payments.credit-transfers.xml]
+  proxy:
+    type: oauth2-proxy
+    oauth2Proxy:
+      issuerUrl: https://login.example.com/realms/ops
+      existingSecret: graxa-dlq-oidc
+      allowedGroups: [kafka-operators]
+      scope: "openid email profile groups"
+    # Sign out of Keycloak too, not only the proxy (allow the domain for the redirect):
+    logoutUrl: /oauth2/sign_out?rd=https%3A%2F%2Flogin.example.com%2Frealms%2Fops%2Fprotocol%2Fopenid-connect%2Flogout
+    extraArgs: [--whitelist-domain=login.example.com]
+  ingress:
+    enabled: true
+    className: nginx
+    host: dlq.example.com
+    tls:
+      - secretName: graxa-dlq-tls
+        hosts: [dlq.example.com]
+  networkPolicy:
+    enabled: true
+    from:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}

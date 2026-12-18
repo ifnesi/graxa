@@ -1,0 +1,13 @@
+{{- if and .Values.convert.enabled (not .Values.convert.existingRoutesConfigMap) }}
+{{- include "graxa.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "graxa.convert.fullname" . }}-routes
+  labels:
+    {{- include "graxa.labels" . | nindent 4 }}
+    {{- include "graxa.selector" (list . "graxa-convert") | nindent 4 }}
+data:
+  routes.yaml: |
+    {{- .Values.convert.routes | nindent 4 }}
+{{- end }}

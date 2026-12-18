@@ -1,0 +1,13 @@
+{{- if and .Values.dlq.enabled .Values.dlq.config }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "graxa.dlq.fullname" . }}
+  labels:
+    {{- include "graxa.labels" . | nindent 4 }}
+    {{- include "graxa.selector" (list . "graxa-dlq") | nindent 4 }}
+data:
+  # Read over the image defaults (/app/config/application.yaml).
+  application.yaml: |
+    {{- toYaml .Values.dlq.config | nindent 4 }}
+{{- end }}
