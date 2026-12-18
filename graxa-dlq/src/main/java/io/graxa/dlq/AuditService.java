@@ -79,8 +79,9 @@ class AuditService {
         }
     }
 
+    // Archive and unarchive rows keep the re-drive's target and attempt: after compaction they may be all that is left.
     private void index(AuditRecord row) {
-        if (row.action() == AuditRecord.Action.REDRIVE && row.targetTopic() != null
+        if (row.targetTopic() != null
                 && row.targetPartition() != null && row.targetOffset() != null)
             copies.put(AuditRecord.id(row.targetTopic(), row.targetPartition(), row.targetOffset()), row);
     }
@@ -166,7 +167,12 @@ class AuditService {
         index(row);
     }
 
+    /** Changes on every reload: work based on the audit before the change may have missed entries. */
+    private volatile long generation;
+    long generation() { return generation; }
+
     private synchronized void resetSnapshot() {
+        generation++;
         entries.keySet().removeIf(id -> !pending.containsKey(id));
         copies.values().removeIf(row -> !pending.containsKey(row.id()));
     }
@@ -181,6 +187,7 @@ class AuditService {
             }
             if (record.value() == null) {
                 entries.remove(id);
+                copies.values().removeIf(row -> id.equals(row.id()));   // as after a restart
                 return;
             }
             try {

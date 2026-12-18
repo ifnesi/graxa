@@ -5,7 +5,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +52,14 @@ class AutoArchiver {
         }
     }
 
+    /** The location of a record to archive: at the attempt limit and nobody acted on it; otherwise null. */
+    DlqMessage.Location due(DlqProperties.Dlq dlq, DlqMessage message) {
+        Integer attempt = message.attempt();
+        if (attempt == null || attempt < dlq.autoArchiveAttempts()) return null;
+        var record = message.record();
+        return audit.find(dlq.topic(), record.partition(), record.offset()) == null ? message.location() : null;
+    }
+
     /** One pass over new records of this DLQ; returns how many were archived. */
     synchronized int sweep(DlqProperties.Dlq dlq) {
         var check = access.snapshot();
@@ -62,18 +69,19 @@ class AutoArchiver {
         int batchSize = Math.max(1, Math.min(config.ui().pageSize(), config.ui().maxRedrive()));
         // One scan batch per pass: the scheduler thread is shared with the access check.
         int archived = 0;
-        var batch = browser.scanFrom(topic, positions.getOrDefault(topic, Map.of()), config.ui().scanLimit());
-        var due = new ArrayList<DlqMessage.Location>();
-        for (var message : batch.messages()) {
-            Integer attempt = message.attempt();
-            if (attempt == null || attempt < dlq.autoArchiveAttempts()) continue;
-            var record = message.record();
-            if (audit.find(topic, record.partition(), record.offset()) != null) continue;  // someone acted on it
-            due.add(message.location());
-        }
+        // "Nobody acted on it" and Attempt both need the whole audit trail, for the whole scan.
+        long generation = audit.generation();
+        if (!audit.loaded()) return 0;
+        // Only the locations of due, untouched records are held: neither a large DLQ nor the records
+        // archived before a restart (read again from the earliest offset) can fill the heap.
+        var batch = browser.scanFrom(topic, positions.getOrDefault(topic, Map.of()), config.ui().scanLimit(),
+                message -> due(dlq, message));
+        // Reloaded during the scan: attempts read meanwhile may be too low. Retry from the same position.
+        if (!audit.loaded() || audit.generation() != generation) return 0;
+        var due = batch.messages();
         for (int i = 0; i < due.size(); i += batchSize) {
             var chunk = due.subList(i, Math.min(i + batchSize, due.size()));
-            var results = redrive.archive(topic, List.copyOf(chunk), true, USER,
+            var results = redrive.archiveUntouched(topic, List.copyOf(chunk), USER,
                     "Auto-archived: attempt reached " + dlq.autoArchiveAttempts());
             for (var result : results.values()) {
                 if (result.outcome() == RedriveService.Outcome.OK) archived++;
