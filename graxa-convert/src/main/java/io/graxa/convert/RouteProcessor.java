@@ -13,8 +13,13 @@ final class RouteProcessor {
         Target(String topic, XmlToAvro converter) { this(topic, converter, null); }
 
         static Target prepare(Routes.Destination d, Schema schema) {
+            return prepare(d, schema, App.producerMaxRequestSize());
+        }
+
+        /** outputLimit bounds the unknown fields kept in memory; nothing larger could be written anyway. */
+        static Target prepare(Routes.Destination d, Schema schema, int outputLimit) {
             return new Target(d.to(), new XmlToAvro(schema, d.recordPath(), d.rename(), d.unknownFields(),
-                    !Boolean.FALSE.equals(d.emptyAsNull())), Key.of(d.key(), d.keySeparator()));
+                    !Boolean.FALSE.equals(d.emptyAsNull()), outputLimit), Key.of(d.key(), d.keySeparator()));
         }
     }
 
@@ -79,7 +84,8 @@ final class RouteProcessor {
             return new DeadLetter.Result(record, target.topic(), null, null, key);
         } catch (ConversionException e) {
             return new DeadLetter.Result(null, target == null ? null : target.topic(), original, e);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | StackOverflowError e) {
+            // One message must never stop the stream: anything unexpected goes to the DLQ too.
             var error = new ConversionException(ConversionException.Reason.VALUE_INVALID,
                     "Conversion failed: " + e);
             error.initCause(e);

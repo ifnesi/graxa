@@ -24,6 +24,7 @@ dependencies {
 
     testImplementation("org.apache.kafka:kafka-streams-test-utils:$confluent-ccs")
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testImplementation("net.jqwik:jqwik:1.9.2")   // property-based tests (audit/ConversionPropertiesTest)
     testImplementation("org.junit.jupiter:junit-jupiter-params:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
@@ -35,7 +36,7 @@ application {
 tasks.processResources { from("routes.schema.json") }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform { includeEngines("junit-jupiter", "jqwik") }
     // These reference tests read files outside src/test. Re-run when the examples or grammar change.
     inputs.files("CONFIG.md", "routes.schema.json")
     inputs.dir("../examples")

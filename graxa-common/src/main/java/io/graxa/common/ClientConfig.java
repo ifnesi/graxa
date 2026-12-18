@@ -106,10 +106,15 @@ public final class ClientConfig {
         return value.toString();
     }
 
+    /** user:password in a URL (basic.auth.credentials.source=URL), in any value, including URL lists.
+     *  Up to the last @ before the host: a password may contain @. */
+    private static final java.util.regex.Pattern USER_INFO = java.util.regex.Pattern.compile("(\\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\\s,]*@");
+
     /** The properties with secret values masked, safe to log. */
     public static Map<String, Object> redacted(Map<String, ?> config) {
         var safe = new TreeMap<String, Object>();
-        config.forEach((k, v) -> safe.put(k, SECRET.matcher(k).matches() ? "[hidden]" : v));
+        config.forEach((k, v) -> safe.put(k, SECRET.matcher(k).matches() ? "[hidden]"
+                : v instanceof String text ? USER_INFO.matcher(text).replaceAll("$1[hidden]@") : v));
         return safe;
     }
 }

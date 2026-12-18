@@ -58,4 +58,13 @@ class ClientConfigTest {
         assertEquals("b:9092", safe.get("bootstrap.servers"));
         assertEquals(1, safe.values().stream().filter("b:9092"::equals).count());
     }
+
+    @Test
+    void redactionHidesCredentialsInsideUrls() {
+        var safe = ClientConfig.redacted(Map.of(
+                "schema.registry.url", "https://svc-user:s3cret@sr-1.example.com,https://svc-user:s3cret@sr-2.example.com/x",
+                "bootstrap.servers", "b:9092"));
+        assertEquals("https://[hidden]@sr-1.example.com,https://[hidden]@sr-2.example.com/x", safe.get("schema.registry.url"));
+        assertEquals("b:9092", safe.get("bootstrap.servers"));
+    }
 }

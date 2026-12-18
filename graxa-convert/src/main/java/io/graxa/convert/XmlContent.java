@@ -40,8 +40,8 @@ final class XmlContent extends StreamReaderDelegate {
                     for (int k = 0; k < i; k++) visible[k] = k;
                     count = i;
                 }
-                if ("nil".equals(super.getAttributeLocalName(i)) &&
-                        ("true".equals(super.getAttributeValue(i)) || "1".equals(super.getAttributeValue(i)))) {
+                String value = xmlTrim(super.getAttributeValue(i));   // XML Schema collapses whitespace
+                if ("nil".equals(super.getAttributeLocalName(i)) && ("true".equals(value) || "1".equals(value))) {
                     node.nil = true;
                     System.arraycopy(visible, 0, visible, 1, count);
                     count++;
@@ -70,12 +70,34 @@ final class XmlContent extends StreamReaderDelegate {
         int event = super.next();
         switch (event) {
             case START_ELEMENT -> start(stack.peek().add(getLocalName(), false));
-            case END_ELEMENT -> stack.pop();
+            case END_ELEMENT -> {
+                Node node = stack.pop();
+                // A nil element must be empty: content next to xsi:nil would otherwise be lost silently.
+                if (node.nil && (node.hasElements || !xmlBlank(node.text)))
+                    throw new ConversionException(ConversionException.Reason.VALUE_INVALID,
+                            XmlToAvro.preview(getLocalName()) + ": xsi:nil=\"true\" element has content");
+            }
             case CHARACTERS, CDATA, SPACE -> {
                 if (!stack.isEmpty()) stack.peek().text.append(getText());
             }
         }
         return event;
+    }
+
+    /** XML whitespace is only space, tab, CR and LF: U+3000 and friends are content. */
+    static boolean xmlBlank(CharSequence text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c != ' ' && c != '\t' && c != '\r' && c != '\n') return false;
+        }
+        return true;
+    }
+
+    static String xmlTrim(String text) {
+        int start = 0, end = text.length();
+        while (start < end && xmlBlank(text.substring(start, start + 1))) start++;
+        while (end > start && xmlBlank(text.substring(end - 1, end))) end--;
+        return text.substring(start, end);
     }
 
     static final class Node {
@@ -117,11 +139,18 @@ final class XmlContent extends StreamReaderDelegate {
 
         // Internal keys follow Jackson's tree (including combined attribute/element arrays).
         // Public paths index attributes and elements independently, and escape literal dots.
-        void collect(String key, String path, Set<String> consumed, Map<String, String> out) {
+        // budget[0]: characters left for paths and values; false once spent (the map is then incomplete).
+        boolean collect(String key, String path, Set<String> consumed, Map<String, String> out, long[] budget) {
             if (!nil && !consumed.contains(key) && (children.isEmpty()
-                    || (!text.isEmpty() && (!hasElements || !text.toString().isBlank()))))
-                out.put(path.isEmpty() ? "#text" : path, text.toString());
-            children.forEach((name, group) -> {
+                    || (!text.isEmpty() && (!hasElements || !xmlBlank(text))))) {
+                String name = path.isEmpty() ? "#text" : path;
+                budget[0] -= name.length() + text.length();
+                if (budget[0] < 0) return false;
+                out.put(name, text.toString());
+            }
+            for (var entry : children.entrySet()) {
+                String name = entry.getKey();
+                List<Node> group = entry.getValue();
                 long attributes = group.stream().filter(n -> n.attribute).count();
                 for (int i = 0; i < group.size(); i++) {
                     Node child = group.get(i);
@@ -129,10 +158,11 @@ final class XmlContent extends StreamReaderDelegate {
                     long index = child.attribute ? i : i - attributes;
                     String part = (child.attribute ? "@" : "") + name.replace(".", "\\.")
                             + (count > 1 ? "[" + index + "]" : "");
-                    child.collect(key + "/" + name + (group.size() > 1 ? "/" + i : ""),
-                            path.isEmpty() ? part : path + "." + part, consumed, out);
+                    if (!child.collect(key + "/" + name + (group.size() > 1 ? "/" + i : ""),
+                            path.isEmpty() ? part : path + "." + part, consumed, out, budget)) return false;
                 }
-            });
+            }
+            return true;
         }
     }
 }

@@ -23,8 +23,17 @@ final class TopicSamples {
     static List<String> read(String topic, int count) {
         var config = settings();
         App.kafkaConnection(config);
-        try (var consumer = new KafkaConsumer<>(config, new StringDeserializer(), (name, bytes) -> XmlToAvro.decode(bytes))) {
+        try (var consumer = new KafkaConsumer<>(config, new StringDeserializer(), (name, bytes) -> sample(bytes))) {
             return newest(consumer, topic, count);
+        }
+    }
+
+    /** Not UTF-8 → null, so suggest-schema skips and counts it like any broken sample instead of stopping. */
+    static String sample(byte[] bytes) {
+        try {
+            return XmlToAvro.decode(bytes);
+        } catch (ConversionException notUtf8) {
+            return null;
         }
     }
 

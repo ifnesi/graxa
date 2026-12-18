@@ -41,8 +41,15 @@ public final class XmlToAvro {
     static final Pattern INTEGER = Pattern.compile("[+-]?[0-9]+");
     static final Pattern DECIMAL = Pattern.compile("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
     private static final XmlMapper XML = new XmlMapper();
+    /**
+     * Deeper XML goes to the DLQ (XML_MALFORMED). Real schemas nest far less. It bounds recursion, and keeps
+     * schemas suggested from such samples within Jackson's and Avro's JSON nesting limit (1,000).
+     */
+    static final int MAX_DEPTH = 200;
     static {
-        XML.getFactory().getXMLInputFactory().setProperty(org.codehaus.stax2.XMLInputFactory2.P_LAZY_PARSING, false);
+        var factory = XML.getFactory().getXMLInputFactory();
+        factory.setProperty(org.codehaus.stax2.XMLInputFactory2.P_LAZY_PARSING, false);
+        factory.setProperty(com.ctc.wstx.api.WstxInputProperties.P_MAX_ELEMENT_DEPTH, MAX_DEPTH);
     }
 
     private static final Logger log = LoggerFactory.getLogger(XmlToAvro.class);
@@ -52,6 +59,7 @@ public final class XmlToAvro {
     private final Schema schema;
     private final JsonPointer recordPath;
     private final Map<String, String> rename;
+    private final int outputLimit;
 
     public XmlToAvro(Schema schema, String recordPath, Map<String, String> rename) {
         this(schema, recordPath, rename, null);
@@ -62,7 +70,14 @@ public final class XmlToAvro {
     }
 
     public XmlToAvro(Schema schema, String recordPath, Map<String, String> rename, String unknownFields, boolean emptyAsNull) {
+        this(schema, recordPath, rename, unknownFields, emptyAsNull, Integer.MAX_VALUE);
+    }
+
+    /** outputLimit: the most bytes of unknown fields worth collecting (the output could not be written beyond it). */
+    XmlToAvro(Schema schema, String recordPath, Map<String, String> rename, String unknownFields, boolean emptyAsNull,
+              int outputLimit) {
         this.emptyAsNull = emptyAsNull;
+        this.outputLimit = outputLimit;
         if (!Routes.validMode(unknownFields)) throw new IllegalArgumentException("invalid unknown-fields mode: " + unknownFields);
         strict = "strict".equals(unknownFields);
         capture = unknownFields != null && unknownFields.startsWith("capture:") ? unknownFields.substring(8) : null;
@@ -224,15 +239,22 @@ public final class XmlToAvro {
         GenericRecord result = record(schema, node, schema.getName(), "", consumed);
         if (observed == null && dropsUnknownFields() && !log.isDebugEnabled()) return result;
         Map<String, String> extras = new TreeMap<>();
-        consumed.root.collect("", "", new HashSet<>(consumed.keys), extras);
+        // Each captured path repeats its ancestors, so a small, deep XML can expand enormously: stop at the limit.
+        boolean complete = consumed.root.collect("", "", new HashSet<>(consumed.keys), extras, new long[]{outputLimit});
         if (observed != null) observed.accept(extras.keySet());
-        if (strict && !extras.isEmpty()) throw new ConversionException(UNKNOWN_FIELDS, message(extras.keySet()));
+        // Incomplete means at least one unknown value did not even fit: strict must reject it too.
+        if (strict && (!extras.isEmpty() || !complete))
+            throw new ConversionException(UNKNOWN_FIELDS, message(extras.keySet(), complete));
+        if (capture != null && !complete) throw new ConversionException(OUTPUT_TOO_LARGE,
+                "Unknown fields for " + capture + " exceed " + outputLimit + " bytes");
         if (capture != null) result.put(capture, extras);
         else if (!strict) log.debug("{} dropped {} unknown fields", schema.getFullName(), extras.size());
         return result;
     }
 
-    private static String message(Set<String> paths) {
+    private static String message(Set<String> paths, boolean complete) {
+        if (!complete) return paths.isEmpty() ? "Unknown fields: larger than the output limit"
+                : "Unknown fields: too many to list, starting with " + message(paths, true).substring(16);
         StringBuilder result = new StringBuilder("Unknown fields: ");
         int remaining = paths.size();
         for (String path : paths) {

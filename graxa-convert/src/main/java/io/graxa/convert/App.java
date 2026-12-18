@@ -31,6 +31,15 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.Function;
+import java.util.function.ToIntFunction;
+import java.nio.charset.StandardCharsets;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.kafka.common.header.Header;
+import org.apache.kafka.common.header.Headers;
+import org.apache.kafka.common.serialization.Serializer;
+import org.apache.kafka.streams.processor.api.FixedKeyProcessor;
+import org.apache.kafka.streams.processor.api.FixedKeyProcessorContext;
+import org.apache.kafka.streams.processor.api.FixedKeyRecord;
 
 /**
  * graxa-convert: one Kafka Streams topology built from routes.yaml. Per route:
@@ -57,17 +66,21 @@ public final class App {
         log.info("Schema Registry client {}", ClientConfig.redacted(sr));
         // Schemas are managed outside the app; never register from the app.
         SchemaRegistryClient client = new CachedSchemaRegistryClient(url, 100, sr, Map.of());
-        Topology topology = topology(routes, client, sr, XmlToAvro::parse);
 
         int limit = producerMaxRequestSize();
         Properties p = streamSettings(routes.applicationId(), System.getenv("GRAXA_PROCESSING_GUARANTEE"), limit,
                 Integer.parseInt(env("GRAXA_REPLICATION_FACTOR", "-1")));
         kafkaConnection(p);
-        var dlq = new ConfigResource(ConfigResource.Type.TOPIC, routes.dlqTopic());
+        Map<String, Integer> limits = new HashMap<>();
         try (Admin admin = Admin.create(p)) {
+            var dlq = new ConfigResource(ConfigResource.Type.TOPIC, routes.dlqTopic());
             var config = admin.describeConfigs(java.util.List.of(dlq)).all().get().get(dlq);
             checkDlqLimit(dlq.name(), Integer.parseInt(config.get(TopicConfig.MAX_MESSAGE_BYTES_CONFIG).value()), limit);
+            for (var d : routes.routes().stream().flatMap(r -> r.destinations().stream()).toList())
+                limits.computeIfAbsent(d.to(), topic -> outputLimit(admin, topic, limit));
         }
+        Topology topology = topology(routes, client, sr, XmlToAvro::parse, new GenericAvroSerde(client),
+                topic -> limits.getOrDefault(topic, limit));
 
         KafkaStreams streams = new KafkaStreams(topology, p);
         streams.setUncaughtExceptionHandler(App::onStreamFailure);
@@ -116,6 +129,23 @@ public final class App {
         return state == KafkaStreams.State.ERROR ? 1 : 0;
     }
 
+    /**
+     * The most bytes one record may have on a destination: the producer's limit, or the topic's if lower.
+     * Without permission to read the topic's config, the producer's limit is used (and a lower topic limit
+     * then fails the send, stopping the app, rather than losing the message).
+     */
+    static int outputLimit(Admin admin, String topic, int producerLimit) {
+        var resource = new ConfigResource(ConfigResource.Type.TOPIC, topic);
+        try {
+            var config = admin.describeConfigs(java.util.List.of(resource)).all().get().get(resource);
+            return Math.min(producerLimit, Integer.parseInt(config.get(TopicConfig.MAX_MESSAGE_BYTES_CONFIG).value()));
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            log.warn("Cannot read max.message.bytes of {} ({}); using max.request.size {}", topic, e.getMessage(), producerLimit);
+            return producerLimit;
+        }
+    }
+
     static Topology topology(Routes routes, SchemaRegistryClient client, Map<String, Object> config,
                              Function<String, XmlToAvro.Document> parse) throws Exception {
         return topology(routes, client, config, parse, new GenericAvroSerde(client));
@@ -123,6 +153,13 @@ public final class App {
 
     static Topology topology(Routes routes, SchemaRegistryClient client, Map<String, Object> config,
                              Function<String, XmlToAvro.Document> parse, GenericAvroSerde avro) throws Exception {
+        int limit = producerMaxRequestSize();
+        return topology(routes, client, config, parse, avro, topic -> limit);
+    }
+
+    static Topology topology(Routes routes, SchemaRegistryClient client, Map<String, Object> config,
+                             Function<String, XmlToAvro.Document> parse, GenericAvroSerde avro,
+                             ToIntFunction<String> limits) throws Exception {
         Map<String, Object> sr = new HashMap<>(config);
         sr.put("auto.register.schemas", false);
         sr.put("use.latest.version", false);
@@ -140,7 +177,7 @@ public final class App {
                     log.info("subject {} version {} id {}", subject, metadata.getVersion(), metadata.getId());
                 }
                 try {
-                    var target = RouteProcessor.Target.prepare(d, schemas.get(subject));
+                    var target = RouteProcessor.Target.prepare(d, schemas.get(subject), limits.applyAsInt(d.to()));
                     drops |= target.converter().dropsUnknownFields();
                     targets.add(target);
                 } catch (IllegalArgumentException e) {
@@ -148,22 +185,73 @@ public final class App {
                 }
             }
             if (drops) log.info("Route {} will drop unknown XML fields for destinations in drop mode", r.from());
-            KStream<String, byte[]> in = builder.stream(r.from(), Consumed.with(Serdes.String(), Serdes.ByteArray()));
+            // Keys are bytes: an input key is passed on exactly as it arrived, whatever its encoding.
+            KStream<byte[], byte[]> in = builder.stream(r.from(), Consumed.with(Serdes.ByteArray(), Serdes.ByteArray()));
             var processor = new RouteProcessor(r, targets);
-            KStream<String, DeadLetter.Result> converted = in.mapValues(
-                    xml -> processor.processBytes(xml, parse, null), Named.as("convert-" + r.from()));
+            KStream<byte[], DeadLetter.Result> converted = in.processValues(
+                    () -> new Convert(processor, parse, avro.serializer(), limits), Named.as("convert-" + r.from()));
             for (String topic : targets.stream().map(RouteProcessor.Target::topic).distinct().sorted().toList()) {
-                KStream<String, DeadLetter.Result> ok = converted.filter((k, v) -> v.error() == null && topic.equals(v.target()));
+                KStream<byte[], DeadLetter.Result> ok = converted.filter((k, v) -> v.error() == null && topic.equals(v.target()));
                 // A key taken from the XML replaces the input key. Stateless: selectKey adds no repartition topic.
                 if (processor.derivesKeys())
-                    ok = ok.selectKey((k, v) -> v.key() == null ? k : v.key(), Named.as("key-" + r.from() + "-" + topic));
-                ok.mapValues(DeadLetter.Result::avro).to(topic, Produced.with(Serdes.String(), avro));
+                    ok = ok.selectKey((k, v) -> v.key() == null ? k : v.key().getBytes(StandardCharsets.UTF_8),
+                            Named.as("key-" + r.from() + "-" + topic));
+                ok.mapValues(DeadLetter.Result::value).to(topic, Produced.with(Serdes.ByteArray(), Serdes.ByteArray()));
             }
             converted.filter((k, v) -> v.error() != null, Named.as("failed-" + r.from()))
                     .processValues(() -> new DeadLetter(routes.applicationId()), Named.as("dlq-headers-" + r.from()))
-                    .to(routes.dlqTopic(), Produced.with(Serdes.String(), Serdes.ByteArray()));
+                    .to(routes.dlqTopic(), Produced.with(Serdes.ByteArray(), Serdes.ByteArray()));
         }
         return builder.build();
+    }
+
+    /**
+     * Converts, then serializes the Avro record here rather than in the sink, so a record too large for its
+     * destination goes to the DLQ (OUTPUT_TOO_LARGE) instead of failing the send and stopping the stream.
+     * Serializer errors (Schema Registry unreachable) still stop the app: they are not the message's fault.
+     */
+    static final class Convert implements FixedKeyProcessor<byte[], byte[], DeadLetter.Result> {
+        /** Room for the record batch and record framing around key, value and headers. */
+        static final int OVERHEAD = 128;
+        private final RouteProcessor processor;
+        private final Function<String, XmlToAvro.Document> parse;
+        private final Serializer<GenericRecord> serializer;
+        private final ToIntFunction<String> limits;
+        private FixedKeyProcessorContext<byte[], DeadLetter.Result> context;
+
+        Convert(RouteProcessor processor, Function<String, XmlToAvro.Document> parse,
+                Serializer<GenericRecord> serializer, ToIntFunction<String> limits) {
+            this.processor = processor;
+            this.parse = parse;
+            this.serializer = serializer;
+            this.limits = limits;
+        }
+
+        @Override public void init(FixedKeyProcessorContext<byte[], DeadLetter.Result> context) { this.context = context; }
+
+        @Override
+        public void process(FixedKeyRecord<byte[], byte[]> record) {
+            DeadLetter.Result result = processor.processBytes(record.value(), parse, null);
+            if (result.error() == null) {
+                byte[] value = serializer.serialize(result.target(), record.headers(), result.avro());
+                byte[] key = result.key() != null ? result.key().getBytes(StandardCharsets.UTF_8) : record.key();
+                long size = size(key, value, record.headers());
+                int limit = limits.applyAsInt(result.target());
+                result = size > limit
+                        ? new DeadLetter.Result(null, result.target(), record.value(), new ConversionException(
+                                ConversionException.Reason.OUTPUT_TOO_LARGE, "Avro record of " + size
+                                + " bytes exceeds the " + limit + " bytes " + result.target() + " accepts"))
+                        : new DeadLetter.Result(result.avro(), result.target(), null, null, result.key(), value);
+            }
+            context.forward(record.withValue(result));
+        }
+
+        static long size(byte[] key, byte[] value, Headers headers) {
+            long size = OVERHEAD + (key == null ? 0 : key.length) + (value == null ? 0 : value.length);
+            for (Header h : headers)
+                size += 10 + h.key().getBytes(StandardCharsets.UTF_8).length + (h.value() == null ? 0 : h.value().length);
+            return size;
+        }
     }
 
     static int producerMaxRequestSize() {

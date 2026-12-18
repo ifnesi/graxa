@@ -4,7 +4,8 @@ package io.graxa.convert;
 public final class ConversionException extends RuntimeException {
     public enum Reason {
         XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID, SHAPE_INVALID,
-        SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED, UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED
+        SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED, UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED,
+        OUTPUT_TOO_LARGE
     }
 
     private final Reason reason;

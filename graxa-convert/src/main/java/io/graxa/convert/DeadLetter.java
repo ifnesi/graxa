@@ -15,9 +15,17 @@ import java.util.stream.Collectors;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-public final class DeadLetter implements FixedKeyProcessor<String, DeadLetter.Result, byte[]> {
-    /** key: the output key taken from the XML, or null to keep the input key. */
-    public record Result(GenericRecord avro, String target, byte[] original, ConversionException error, String key) {
+public final class DeadLetter implements FixedKeyProcessor<byte[], DeadLetter.Result, byte[]> {
+    /**
+     * key: the output key taken from the XML, or null to keep the input key.
+     * value: the serialized Avro record, once checked against the target's size limit.
+     */
+    public record Result(GenericRecord avro, String target, byte[] original, ConversionException error, String key,
+                         byte[] value) {
+        public Result(GenericRecord avro, String target, byte[] original, ConversionException error, String key) {
+            this(avro, target, original, error, key, null);
+        }
+
         public Result(GenericRecord avro, String target, byte[] original, ConversionException error) {
             this(avro, target, original, error, null);
         }
@@ -31,15 +39,15 @@ public final class DeadLetter implements FixedKeyProcessor<String, DeadLetter.Re
     /** graxa's own details: reason, exception, destination, timestamps. */
     public static final String PREFIX = "__dlq.graxa.errors.";
     private final String applicationId;
-    private FixedKeyProcessorContext<String, byte[]> context;
+    private FixedKeyProcessorContext<byte[], byte[]> context;
 
     public DeadLetter(String applicationId) { this.applicationId = applicationId; }
 
     @Override
-    public void init(FixedKeyProcessorContext<String, byte[]> context) { this.context = context; }
+    public void init(FixedKeyProcessorContext<byte[], byte[]> context) { this.context = context; }
 
     @Override
-    public void process(FixedKeyRecord<String, Result> record) {
+    public void process(FixedKeyRecord<byte[], Result> record) {
         Result result = record.value();
         var m = context.recordMetadata().orElseThrow();
         log.warn("{}-{} offset {} -> {} selected for DLQ: {}", m.topic(), m.partition(), m.offset(),
@@ -68,7 +76,10 @@ public final class DeadLetter implements FixedKeyProcessor<String, DeadLetter.Re
         h.put(PREFIX, "timestamp", Instant.ofEpochMilli(failureTime).toString(), 64);
         h.put(PREFIX, "original.timestamp", Long.toString(originalTimestamp), 20);
         h.put(PREFIX, "exception.message", e.getMessage(), MESSAGE_LIMIT);
-        h.put(PREFIX, "exception.stacktrace", Arrays.stream(e.getStackTrace()).limit(10)
+        // Where it failed: an unexpected error is wrapped, so show the original's frames, not the wrapper's.
+        Throwable origin = e;
+        while (origin.getCause() != null && origin.getCause() != origin) origin = origin.getCause();
+        h.put(PREFIX, "exception.stacktrace", Arrays.stream(origin.getStackTrace()).limit(10)
                 .map(StackTraceElement::toString).collect(Collectors.joining("\n")), 4096);
         return h.headers;
     }
