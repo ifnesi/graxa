@@ -43,7 +43,8 @@ sequenceDiagram
 
 The repository's `docker compose` stack runs graxa-dlq next to a broker and graxa-convert.
 The demo uses the `local` profile: no login, a fixed user name. Open http://localhost:8080/
-once `curl http://localhost:8081/actuator/health/readiness` returns `{"status":"UP"}`.
+once `curl http://localhost:8082/actuator/health/readiness` returns `{"status":"UP"}`
+(host port 8082: in the Compose stack 8081 is Schema Registry).
 
 > **No login and no Sign out in the demo.** Without a login proxy there is no session to end,
 > so the **Sign out** button is hidden (it only appears when `identity.logout-url` is set, see
@@ -386,7 +387,8 @@ Changing zones updates the table, banners and open drawer without rescanning the
 The browser remembers the time zone, theme and selected tab in `dlq-tz`,
 `dlq-theme` and `dlq-tab`.
 The `dlq-sort-messages` and `dlq-sort-history` cookies store the column ID and
-direction. The server reads all five cookies. They last one year and use
+direction, and `dlq-auto-refresh` and `dlq-range` the auto-refresh and time range choices.
+The server reads all seven cookies. They last one year and use
 path `/`, `SameSite=Strict`, `Secure` and `HttpOnly`. Chrome keeps them on a local
 `http://127.0.0.1` run; browsers that require HTTPS for Secure
 cookies may discard preferences there.
@@ -445,6 +447,9 @@ Two counters describe different things, so a message on its second round shows
 | **Deliveries** | `__dlq.errors.delivery.count` | Deliveries of the one record (offset) that failed, before it was dead-lettered. A share group redelivers the same offset up to its limit; graxa-convert does not retry, so it is always 1. A re-drive writes a new record, which starts again. |
 | **Attempt** | `__dlq.graxa.redrive.count` (and the audit) | How many times the message has failed across re-drives |
 
+So **Deliveries 1** on both the first failure and its re-driven copy is expected: each failure is
+a new record. Only **Attempt** (and `__dlq.graxa.redrive.count`) grows.
+
 To trace a DLQ record back to the original message: `__dlq.errors.topic`, `partition` and
 `offset` name the record that failed. If that record carries `__dlq.graxa.redrive.from`, it
 was a re-drive of that DLQ record: open it and repeat. For example `graxa.dlq:0:20` →
@@ -490,8 +495,9 @@ the loop stops there and a person decides.
   note `Auto-archived: attempt reached 5`, shown in History and in the **Archived** tooltip.
   It needs no extra ACLs: Read on the DLQ, Read and Write on the audit topic.
 - People stay in control. A record with any audit entry (re-driven, archived or unarchived by
-  someone) is never auto-archived, so **Unarchive** followed by **Re-drive** always works for a
-  deliberate retry. The re-driven copy that fails again arrives as a new DLQ record with a higher
+  someone) is never auto-archived: the archive itself checks again, so a person who acts while a
+  pass is running wins. The sweep also waits until the audit is fully loaded. So **Unarchive**
+  followed by **Re-drive** always works for a deliberate retry. The re-driven copy that fails again arrives as a new DLQ record with a higher
   Attempt, and is archived again.
 - Records with an unreadable count header are left alone.
 - Each pass reads at most `ui.scan-limit` records per DLQ and continues on the next pass. The
@@ -499,7 +505,8 @@ the loop stops there and a person decides.
   retained offset, skipping everything already in the audit. If an archive fails, the position
   is kept and the next pass retries; the log says `Auto-archive dlq=… paused`.
 - When the audit entry of an unarchived record expires (`audit.retention`) while the record is
-  still in the DLQ, the record counts as untouched again and may be auto-archived again.
+  still in the DLQ, the record counts as untouched again. The sweep only moves forward, so it
+  is auto-archived again only if the app restarts and the sweep reads it once more.
 
 ## Fixing a failed graxa-convert message
 
@@ -518,6 +525,7 @@ the rest, or **archive** with a note what can't be fixed.
 | `SELECTOR_UNKNOWN` | no case matched that value | the route: add a case or a `default` case |
 | `RECORD_PATH_NOT_FOUND` | the record part of the XML isn't where `recordPath` points | the route (`recordPath`) or the producer |
 | `FIELD_MISSING` | a required field is missing | the schema (make it optional), a `rename`, or the producer |
+| `OUTPUT_TOO_LARGE` | the converted record is larger than the destination topic accepts | the limits (the output topic's `max.message.bytes`; `max.request.size` with the DLQ topic at least as large) or the route (capture less) |
 | `VALUE_INVALID` | a value doesn't fit its type ("abc" for a number, a bad time) | the producer, or the schema's type |
 | `SHAPE_INVALID` | wrong structure (text broken up by tags, text where a group is expected) | the schema (`#text`, record/list) or the producer |
 | `UNKNOWN_FIELDS` | fields the schema doesn't know, on a route with `unknown-fields: strict` | the schema (add optional fields), or switch the route to `capture` |
@@ -601,13 +609,13 @@ disjoint. Selection covers one page per action, subject to both `ui.page-size` a
 | Setting | Default | Headers | Needed |
 | --- | --- | --- | --- |
 | `source-header-prefix` | `__dlq.errors.` | `topic`, `partition`, `offset`: where the record came from and where a re-drive goes; `group` and `delivery.count` shown in the message details | `topic` |
-| `error-header-prefix` | none | `reason`, `exception.message`, `exception.stacktrace`, `target.topic`, `original.timestamp` | no |
+| `error-header-prefix` | none | `reason`, `exception.message`, `exception.stacktrace`, `target.topic`, `original.timestamp` (graxa-convert also writes `exception.class.name` and `timestamp`, which the app does not show) | no |
 | `redrive-header-prefix` | `__dlq.graxa.redrive.` | `count`, `from`, `by`, `at`, `original.timestamp`, written on re-drive | no |
 | `reasons` | empty | values of the **Reason** filter | no |
 
 The source names are those of Kafka's share group dead-letter queues (Queues for Kafka),
 which graxa-convert also writes. So the app can manage a share group DLQ, whose
-records carry nothing else, with just two lines:
+records carry nothing else, with just a topic and an allow-list:
 
 ```yaml
 graxa-dlq:
@@ -628,7 +636,7 @@ share group and its delivery count.
 | `ui.default-range` | 24 h | Initial search window |
 | `ui.page-size` | 100 | Maximum rows on one page |
 | `ui.archive-note-limit` | 500 | Maximum characters in a plain-text archive note. |
-| `ui.max-redrive` | 500 | Server limit per action. Page-local selection currently limits actions to 100. |
+| `ui.max-redrive` | 500 | Server limit per action. In practice a selection is one page (`ui.page-size`, default 100). |
 | `ui.search-debounce-ms` | 1000 | Delay after the last keystroke in text filters. Enter searches immediately. |
 | `ui.scan-limit` | 20,000 | Records examined across partitions before offering **Continue** |
 | `ui.message-display-limit` | 256 KB | Initial value preview |

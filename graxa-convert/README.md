@@ -47,7 +47,7 @@ with [diagnostic headers](#dead-letter-queue). Setup failures need operator acti
 | Outcome | When | Example |
 |---|---|---|
 | Avro output | The selected writer schema accepts the record | `eventId="007"` becomes the string `"007"` |
-| DLQ · `XML_MALFORMED` | Null value, invalid XML, invalid UTF-8 or a non-UTF-8 declaration | Unclosed `<ShipmentEvent>` |
+| DLQ · `XML_MALFORMED` | Null value, invalid XML, invalid UTF-8, a non-UTF-8 declaration or nesting deeper than 200 elements | Unclosed `<ShipmentEvent>` |
 | DLQ · `SELECTOR_MISSING` | The selector is absent or blank, even with a default | `<ShipmentEvent/>` with `select: /eventType` |
 | DLQ · `SELECTOR_REPEATED` | The selector or its parent repeats | Two `<eventType>` children |
 | DLQ · `SELECTOR_UNKNOWN` | No case matches and no default exists | Only departure cases for `eventType="SHIPMENT.DLVD.ACT"` |
@@ -58,6 +58,7 @@ with [diagnostic headers](#dead-letter-queue). Setup failures need operator acti
 | DLQ · `KEY_MISSING` | A [`key`](#kafka-key) value from the XML is absent or blank | `key: /shipmentId` with no shipmentId |
 | DLQ · `KEY_REPEATED` | A `key` value or its parent repeats | Two `<carrier>` elements for `key: /carrier/scac` |
 | DLQ · `UNKNOWN_FIELDS` | Strict mode finds unused values | An extra `extensions.vessel.@callSign` |
+| DLQ · `OUTPUT_TOO_LARGE` | The Avro record is larger than its destination accepts | A capture route on a deep, wide XML |
 | Startup stops | The config cannot define a valid topology | Duplicate input, invalid regex or no routes |
 | Startup stops | The app cannot prepare a writer | Missing `logistics.shipment-events-value` subject or unsupported logical type |
 | Processing blocked or app shuts down | A topic is missing or access fails. Startup checks the DLQ size limit. Input and output availability can still change at runtime. | A missing input prevents consumption. Writes to a missing output or DLQ can exhaust retries. |
@@ -331,8 +332,8 @@ disagree, two input partitions can interleave events of one output key.
   must be non-blank, without spaces around them. A rename applies to
   every field with that name, including nested records inside arrays, maps and unions.
 - Create every input, output and DLQ topic with the [ACLs](#kafka-permissions) before
-  rollout. Startup needs DescribeConfigs on the DLQ and does not test input Read or
-  output Write access.
+  rollout. Startup needs DescribeConfigs on the DLQ (and reads the output topics' size limits
+  if allowed) and does not test input Read or output Write access.
 
 To isolate or scale one route separately, run the same image a second time with its own
 routes file and its own `applicationId`.
@@ -418,7 +419,8 @@ create the topics and ACLs, then roll out.
 ## Dead-letter queue
 
 A message that can't be converted is written to `dlqTopic` **exactly as it arrived**: same
-key, same XML value, same producer headers. The app adds two groups of headers. Where the
+key (byte for byte, whatever its encoding), same XML value, same producer headers. A
+converted record keeps the input key bytes too, unless the route takes its `key` from the XML. The app adds two groups of headers. Where the
 record came from uses the names of Kafka's share group dead-letter queues (Queues for Kafka,
 `__dlq.errors.*`), so one DLQ tool can handle both. graxa's own details go in
 `__dlq.graxa.errors.*`:
@@ -434,7 +436,7 @@ record came from uses the names of Kafka's share group dead-letter queues (Queue
 | `__dlq.graxa.errors.reason` | `FIELD_MISSING` | stable failure code |
 | `__dlq.graxa.errors.exception.class.name` | `io.graxa.convert.ConversionException` | error type |
 | `__dlq.graxa.errors.exception.message` | `ShipmentEvent.shipmentId: missing (element/attribute 'shipmentId')` | what's wrong, with the field path (up to 1,024 UTF-8 bytes) |
-| `__dlq.graxa.errors.exception.stacktrace` | `io.graxa.convert.ConversionException: …` | for debugging (first 10 frames at most) |
+| `__dlq.graxa.errors.exception.stacktrace` | `io.graxa.convert.Logical.convert(Logical.java:92)` … | where it failed, one frame per line (first 10 at most); for an unexpected error, the frames of the original error |
 | `__dlq.graxa.errors.original.timestamp` | `1797322364123` | input record timestamp (epoch milliseconds) |
 | `__dlq.graxa.errors.timestamp` | `2026-12-15T09:12:44.123Z` | when it failed (UTC) |
 
@@ -443,8 +445,8 @@ the DLQ again, but a replayed message that now converts **keeps** any old error 
 in its Avro output: remove them when you re-send a fixed message (graxa-dlq does). The
 error headers share a 4,096-byte budget including names and room for length fields. Raw
 invalid values in messages show at most 100 characters followed by an ellipsis when
-shortened. The application ID header allows 512 bytes and the trace uses the remaining
-budget. The app never shortens the XML or other producer headers. Allow space for both
+shortened. The `__dlq.errors.group` header allows 512 bytes and the stack trace uses the
+remaining budget. The app never shortens the XML or other producer headers. Allow space for both
 plus the error headers in Kafka record limits.
 
 For inputs up to 1 MiB including key and headers, the producer defaults to
@@ -453,6 +455,14 @@ The app never truncates XML to fit. Set `GRAXA_PRODUCER_MAX_REQUEST_SIZE` in byt
 to override the limit. Keep the DLQ topic's `max.message.bytes` at least as large.
 Startup requires DescribeConfigs on the DLQ and stops if the effective topic limit is
 too small. Offline validation skips this check.
+
+Each converted record is checked against its destination before it is sent: the lower of
+`max.request.size` and the output topic's `max.message.bytes` (read at startup with
+DescribeConfigs; without that permission the app logs a warning and uses `max.request.size`,
+so a record that fits that but not a lower topic limit fails the send and stops the app).
+A record over the limit goes to the DLQ as `OUTPUT_TOO_LARGE` with the original XML. An input
+larger than `max.request.size` cannot even be written to the DLQ: the app then stops rather
+than lose it, so raise the limit before allowing bigger inputs.
 
 The DLQ value is the original XML, so the topic has no schema: one DLQ for all routes,
 told apart by `__dlq.errors.topic`. The DLQ record timestamp is the processing wall-clock
@@ -556,6 +566,10 @@ basic.auth.credentials.source=USER_INFO
 basic.auth.user.info=graxa-convert:secret
 ```
 
+Keep credentials out of `schema.registry.url` (`https://user:password@host`,
+`basic.auth.credentials.source=URL`): graxa masks them in its own log line, but Confluent's
+serializer logs its configuration, URL included, at INFO. Use `USER_INFO` as above.
+
 ```properties
 # OAuth: the client fetches and refreshes its own token
 bearer.auth.credentials.source=OAUTHBEARER
@@ -593,6 +607,7 @@ The app's principal needs, with literal topic names (the `from` and `to` topics 
 | Each input topic | Read, Describe |
 | Each output topic and the DLQ | Write, Describe |
 | The DLQ | DescribeConfigs (startup size check) |
+| Each output topic | DescribeConfigs (recommended: its size limit; otherwise `max.request.size` is assumed) |
 | Consumer group `<applicationId>` | Read |
 | Transactional ID prefix `<applicationId>` | Write, Describe (`exactly_once_v2`) |
 | Cluster | IdempotentWrite |

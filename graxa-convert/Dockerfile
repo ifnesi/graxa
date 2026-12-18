@@ -11,5 +11,5 @@ WORKDIR /app
 COPY --from=build /src/graxa-convert/build/libs/graxa-convert.jar /app/graxa-convert.jar
 USER 1001
 # Kafka and Schema Registry client settings: GRAXA_KAFKA_* / GRAXA_SR_* or the *_CONFIG_FILE
-# properties files (README.md, "Authentication"). Readiness: /tmp/graxa-state.
+# properties files (graxa-convert/README.md, "Authentication"). Readiness: /tmp/graxa-state.
 ENTRYPOINT ["sh", "-c", "rm -f /tmp/graxa-state && exec java ${JAVA_OPTS:-} -jar /app/graxa-convert.jar"]

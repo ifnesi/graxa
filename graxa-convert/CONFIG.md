@@ -65,7 +65,7 @@ Compare the same input in [examples 1, 2 and 6](#worked-examples).
 | Situation | Outcome | Setting or action |
 |---|---|---|
 | XML has invalid UTF-8 bytes or declares another encoding | `XML_MALFORMED` with an encoding message. The DLQ preserves the original value bytes. | Encode as UTF-8 and omit the declaration or declare UTF-8. A UTF-8 BOM is accepted. |
-| XML is malformed, null or has two roots | `XML_MALFORMED` | Fix the producer. |
+| XML is malformed, null, has two roots or nests deeper than 200 elements | `XML_MALFORMED` | Fix the producer. |
 | No case matches a present value | Last default wins, otherwise `SELECTOR_UNKNOWN` | Add a case or `default: true`. |
 | Selector is missing or blank | `SELECTOR_MISSING`, even with a default | Correct `select` or supply the value. |
 | Selector or a parent repeats | `SELECTOR_REPEATED`, even with a default | Select one unambiguous value. |
@@ -74,6 +74,8 @@ Compare the same input in [examples 1, 2 and 6](#worked-examples).
 | A `key` value or a parent repeats | `KEY_REPEATED` | Point `key` at one unambiguous value. |
 | Required field has no source | `FIELD_MISSING` | Check `rename`, supply the field, or add a default or null branch. |
 | Present value cannot be parsed | `VALUE_INVALID` if no branch accepts it | Check the field type, units and producer format. |
+| An element has `xsi:nil="true"` and content | `VALUE_INVALID`: nil and content contradict each other, and the content would be lost | Fix the producer: either nil or a value. |
+| The converted record is larger than its destination accepts | `OUTPUT_TOO_LARGE`. The limit is the producer's `max.request.size` or the topic's `max.message.bytes`, whichever is lower. Capture stops collecting at that limit, so a deep, wide XML cannot exhaust memory. | Raise the output topic's limit and, if needed, the producer's (keeping the DLQ topic at least as large), or capture less: `drop` instead of `capture`, or schema fields for the large parts. |
 | Value is empty | Usually null for nullable fields. Required strings stay empty. | Set `empty-as-null: false` to parse empty values normally. See the map exception below. |
 | Element has text and attributes | A scalar reads only its text. A record can keep both. | Map a scalar field to `"#text"` and add fields for the attributes. |
 | XML structure does not fit the type | `SHAPE_INVALID` | Check records, arrays, maps and split text. |
@@ -277,6 +279,7 @@ The app never truncates XML to fit. Set `GRAXA_PRODUCER_MAX_REQUEST_SIZE` in byt
 to override the limit. Keep the DLQ topic's `max.message.bytes` (1,179,648
 here) at least as large. Startup requires DescribeConfigs on the DLQ and
 stops if the effective topic limit is too small. Offline validation skips this check.
+Output topics are checked per record: see `OUTPUT_TOO_LARGE`.
 
 ### Reading an error
 
@@ -379,6 +382,7 @@ when known. Check the original topic, partition and offset before replaying.
 | `UNKNOWN_FIELDS` | Sorted XML paths omitted by the strict schema | Add optional fields or choose capture. Use drop only for data you can discard. | 6, `sample.xml` |
 | `KEY_MISSING` | The `key` pointer in the message, absent or blank | Fix `key` or the producer. | 8, `missing.xml` |
 | `KEY_REPEATED` | The `key` pointer reaching several values | Choose a unique scalar for the key. | 8, `repeated.xml` |
+| `OUTPUT_TOO_LARGE` | The record's size and the destination's limit, in the message | Raise the output topic's `max.message.bytes` and, if needed, `GRAXA_PRODUCER_MAX_REQUEST_SIZE` (then keep the DLQ topic's `max.message.bytes` at least as large, or startup stops), or capture less. Dry-run applies the capture limit but not the exact size check. | none: it needs a record over 1 MiB |
 
 Run ValidateRoutes and DryRun on the original XML. Roll out the reviewed fix
 and restart to pick up schema changes. Re-drive a small selection to the original
@@ -468,7 +472,8 @@ scripts/dry-run.sh "$work/check.yaml" --schemas "$work" --from logistics.shipmen
    - Create the input, output and DLQ topics. Confirm access control lists (ACLs)
      for input reads, output and DLQ writes, consumer group access and transactions.
      The app's principal also needs **DescribeConfigs** on the DLQ for the startup
-     size check. See the [full ACL list](README.md#kafka-permissions).
+     size check and, recommended, on each output topic (its `max.message.bytes`;
+     without it the app assumes `max.request.size`). See the [full ACL list](README.md#kafka-permissions).
    - Check graxa-dlq's settings for the correct queue. Set
      `dlqs[].allowed-targets` to the XML input topics. Include every current
      reason in `dlqs[].reasons`. Never re-drive XML directly to an Avro output.

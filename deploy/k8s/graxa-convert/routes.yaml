@@ -1,7 +1,7 @@
 # Example routes (a copy of ../../../examples/routes.yaml): replace with your own in an overlay.
-# yaml-language-server: $schema=../graxa-convert/routes.schema.json
+# yaml-language-server: $schema=../../../graxa-convert/routes.schema.json
 # Graxa example routes: two XML sources, four Avro topics, one dead-letter queue.
-# Field reference: ../graxa-convert/CONFIG.md. Each output topic's value schema is the
+# Field reference: ../../../graxa-convert/CONFIG.md. Each output topic's value schema is the
 # subject "<to>-value" in Schema Registry (here: schemas/<to>-value.avsc).
 applicationId: graxa-convert
 dlqTopic: graxa.dlq

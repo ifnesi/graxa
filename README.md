@@ -84,8 +84,10 @@ routes:
     unknown-fields: strict              # any unmapped field sends the message to the DLQ
 ```
 
-Against the example messages, the logistics route sends 3 departures to
-`logistics.shipment-departures` and the other 7 events to `logistics.shipment-events`.
+Against the example messages, this two-case route sends 3 departures to
+`logistics.shipment-departures` and the other 7 events to `logistics.shipment-events`. The full
+[examples/routes.yaml](examples/routes.yaml) also has a case for actual arrivals, so it sends
+1 to `logistics.shipment-arrivals` and 6 to `logistics.shipment-events`.
 The payments route is shortened here: the full rename list is in
 [examples/routes.yaml](examples/routes.yaml).
 

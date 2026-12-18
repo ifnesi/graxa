@@ -134,6 +134,12 @@ Without a Secret, set everything as variables (`GRAXA_KAFKA_BOOTSTRAP_SERVERS`, 
 `env`, or reference Secrets with `envFrom`. For quick tests only, `client.files` makes the
 chart create the Secret from values.
 
+With `existingSecret`, the chart expects the keys named by `kafkaFile` and (graxa-convert)
+`schemaRegistryFile`: the app stops if a named file is missing. If the Secret holds only
+`kafka.properties` and Schema Registry is configured in `env`, set
+`convert.client.schemaRegistryFile: ""`. With `client.files` the chart points only at the
+files it was given.
+
 ## Sign-in to the Gx DLQ Manager
 
 People sign in at a proxy in the same pod. It passes their name in a trusted header, and the
@@ -173,6 +179,13 @@ dlq:
 
 Register `https://dlq.example.com/oauth2/callback` as the client's redirect URI.
 
+For `openshift`, the Secret's `cookie-secret` can be any non-empty value (for example
+`openssl rand -base64 32`); the proxy passes no access token, so oauth-proxy's 16/24/32-byte
+rule does not apply. The chart's ServiceAccount carries the OAuth redirect annotation that
+sends people back to the Route after login. To use your own (`serviceAccount.create: false`
+and `serviceAccount.name`), annotate it yourself:
+`serviceaccounts.openshift.io/oauth-redirectreference.primary: '{"kind":"OAuthRedirectReference","apiVersion":"v1","reference":{"kind":"Route","name":"<release>-graxa-dlq"}}'`.
+
 The single-user `local` profile of the Docker Compose demo is refused on Kubernetes on
 purpose: the app stops at startup when it sees one.
 
@@ -195,11 +208,14 @@ dlq:
           redrive-header-prefix: "__dlq.graxa.redrive."
           reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID,
                     SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
-                    UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED]
+                    UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED, OUTPUT_TOO_LARGE]
           value-format: auto
           auto-archive-attempts: 5
           allowed-targets: [payments.credit-transfers.xml]
 ```
+
+Auto-archive runs as a sweep every `auto-archive.interval` (default `1m`, set under
+`graxa-dlq:` in `dlq.config`): a message that reaches its attempt limit can wait up to that long.
 
 The DLQ Manager always runs one replica: its transactional producer fences a second one.
 
