@@ -102,12 +102,17 @@ class Round2FindingsTest {
         String input = xml.toString();
         System.out.println("F3 input bytes " + input.getBytes(UTF_8).length + " leaves " + leaves);
         var c = converter(R, "strict", 1_048_588);
+        long parseStart = System.nanoTime();
         var document = XmlToAvro.parse(input);
+        long parseMs = (System.nanoTime() - parseStart) / 1_000_000;
         long start = System.nanoTime();
         try { c.convert(document, null); } catch (ConversionException expected) { }
         long ms = (System.nanoTime() - start) / 1_000_000;
-        System.out.println("F3 strict collect took " + ms + " ms");
-        assertTrue(ms < 2_000, "one 1 MB message took " + ms + " ms to check for unknown fields");
+        System.out.println("F3 parse took " + parseMs + " ms, strict collect " + ms + " ms");
+        // Relative to parsing the same input on the same machine, so emulated or slow CI builds
+        // pass; building every skipped path (the bug) is quadratic and far beyond this.
+        assertTrue(ms < 20 * parseMs + 500, "one 1 MB message took " + ms + " ms to check for unknown fields, parsing "
+                + parseMs + " ms");
     }
 
     // C6: Confluent's serde logs its config (schema.registry.url) itself, outside ClientConfig.redacted.
