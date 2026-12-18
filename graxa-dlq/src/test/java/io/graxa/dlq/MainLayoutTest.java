@@ -155,12 +155,12 @@ class MainLayoutTest {
         assertThat(dialog.confirm.isDisableOnClick()).isTrue();
         assertThat(dialog.getFooter().getElement().getTextRecursively()).contains("Cancel", "Archive");
         assertThat(dialog.getElement().getTextRecursively()).contains("Archive 1 selected message?", "key-2 · dead:0:2", "keep their existing note");
-        assertThat(note.getValueChangeMode()).isEqualTo(ValueChangeMode.EAGER);
-        assertThat(note.getHelperText()).isEqualTo("0/500");
+        // typing sends nothing to the server: the browser caps the text and shows the n/limit counter
+        assertThat(note.getValueChangeMode()).isEqualTo(ValueChangeMode.ON_CHANGE);
+        assertThat(note.getMaxLength()).isEqualTo(500);
         note.setValue("x".repeat(520));
         assertThat(note.isInvalid()).isTrue();
         assertThat(note.getErrorMessage()).contains("500");
-        assertThat(note.getHelperText()).isEqualTo("520/500");
         assertThat(dialog.confirm.isEnabled()).isFalse();
         note.setValue("x".repeat(500));
         assertThat(note.isInvalid()).isFalse();
