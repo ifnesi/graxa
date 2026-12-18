@@ -1,15 +1,21 @@
 # graxa-convert configuration
 
-The CLI wrappers in [`scripts/`](scripts/) require **JDK 21**. Each builds the fat jar
-with the repository's Gradle wrapper (`./gradlew :graxa-convert:fatJar`) when it is
-missing. First use may download Gradle, plugins and dependencies. Before going offline,
-run `./gradlew :graxa-convert:fatJar` from the repository root while connected, then
-verify with `./gradlew --offline :graxa-convert:fatJar` using the same Gradle cache.
-Run the wrappers from `graxa-convert/`.
+The reference for `routes.yaml`: every setting, how XML maps to Avro, every DLQ reason and
+startup error, and the offline tools. For an overview of the converter start with
+[README.md](README.md). Complete, tested configurations are in
+[WORKED-EXAMPLES.md](WORKED-EXAMPLES.md). Editors can validate routes files with
+[routes.schema.json](routes.schema.json).
 
-Shell commands in this guide use **Bash**. From zsh, start `bash` first.
-Pass options as separate arguments as shown. A zsh variable containing several
-options can reach the CLI as one argument.
+| Section | Answers |
+|---|---|
+| [Glossary](#glossary) | The terms used below |
+| [How one message travels](#how-one-message-travels) | The order of routing, conversion and checks |
+| [Route grammar](#route-grammar) | Every key: matchers, paths, renames, the Kafka key, unknown fields, empty values, types |
+| [DLQ reasons](#dlq-reasons) | Why a message is in the DLQ and what to change |
+| [Other outcomes](#other-outcomes) | Results that are not a DLQ reason, and failures that stop the app |
+| [Startup checks](#startup-checks) | Startup and ValidateRoutes error messages |
+| [Writing or updating a config](#writing-or-updating-a-config) | The procedure for a new or changed feed |
+| [Offline tools](#offline-tools) | SuggestSchema options (from samples, a live topic or an [XSD](#schema-from-an-xsd)), ValidateRoutes and DryRun |
 
 ## Glossary
 
@@ -36,17 +42,18 @@ options can reach the CLI as one argument.
 2. **Choose one destination.** A direct route already has a `to`. Otherwise, read
    `select` and use the first matching case in file order.
 3. **Build the record.** Follow `recordPath`, then read the fields in the selected
-   Avro schema. Apply renames, types and defaults. Check for unused XML values.
-4. **Write once.** Send the Avro record to the chosen topic or send the original
-   XML to the DLQ. Keep the Kafka key. For shipment events the producer typically
-   supplies the shipment or container ID as the key. The XML never sets the key.
+   Avro schema. Apply renames, types and defaults. Check for unused XML values,
+   then compute the [Kafka key](#kafka-key) if the route takes it from the XML.
+4. **Write once.** Send the Avro record to the chosen topic, or the original key,
+   XML and headers to the DLQ. Without a `key` setting the output key is the input
+   key, byte for byte.
 
 **Unknown fields are about content inside an already routed message.** They have
 no role in choosing its destination. **A default catches unknown selector values.
 A missing selector still goes to the DLQ.** A failed conversion never tries the
 next case.
 
-Compare the same input in [examples 1, 2 and 6](#worked-examples).
+Compare the same input in [worked examples 1, 2 and 6](WORKED-EXAMPLES.md):
 
 `<ShipmentEvent eventId="007" eventType="TRANSPORT.DEPA.ACT"><extensions><vessel imo="9811000"/></extensions></ShipmentEvent>`
 
@@ -55,36 +62,6 @@ Compare the same input in [examples 1, 2 and 6](#worked-examples).
 | What needs a decision? | No case accepts `TRANSPORT.DEPA.ACT`. | The destination schema has no vessel. |
 | What happens? | `SELECTOR_UNKNOWN`. No schema was selected. | Capture stores `extensions.vessel.@imo` as `"9811000"`. Strict gives `UNKNOWN_FIELDS`. |
 | What changes it? | Add a matcher or a last default case. | Add a schema field or change `unknown-fields`. |
-
-[Decision table](#what-happens-when) · [Route grammar](#route-grammar) ·
-[Startup checks](#startup-checks) · [DLQ fixes](#from-dlq-reason-to-config-change) ·
-[Workflow](#writing-or-updating-a-config) · [Examples](#worked-examples)
-
-## What happens when…
-
-| Situation | Outcome | Setting or action |
-|---|---|---|
-| XML has invalid UTF-8 bytes or declares another encoding | `XML_MALFORMED` with an encoding message. The DLQ preserves the original value bytes. | Encode as UTF-8 and omit the declaration or declare UTF-8. A UTF-8 BOM is accepted. |
-| XML is malformed, null, has two roots or nests deeper than 200 elements | `XML_MALFORMED` | Fix the producer. |
-| No case matches a present value | Last default wins, otherwise `SELECTOR_UNKNOWN` | Add a case or `default: true`. |
-| Selector is missing or blank | `SELECTOR_MISSING`, even with a default | Correct `select` or supply the value. |
-| Selector or a parent repeats | `SELECTOR_REPEATED`, even with a default | Select one unambiguous value. |
-| Selected record is absent | `RECORD_PATH_NOT_FOUND` | Fix the case's `recordPath`. |
-| A `key` value is missing or blank | `KEY_MISSING`. The DLQ keeps the input key. | Point `key` at a value every message has, or fix the producer. |
-| A `key` value or a parent repeats | `KEY_REPEATED` | Point `key` at one unambiguous value. |
-| Required field has no source | `FIELD_MISSING` | Check `rename`, supply the field, or add a default or null branch. |
-| Present value cannot be parsed | `VALUE_INVALID` if no branch accepts it | Check the field type, units and producer format. |
-| An element has `xsi:nil="true"` and content | `VALUE_INVALID`: nil and content contradict each other, and the content would be lost | Fix the producer: either nil or a value. |
-| The converted record is larger than its destination accepts | `OUTPUT_TOO_LARGE`. The limit is the producer's `max.request.size` or the topic's `max.message.bytes`, whichever is lower. Capture stops collecting at that limit, so a deep, wide XML cannot exhaust memory. | Raise the output topic's limit and, if needed, the producer's (keeping the DLQ topic at least as large), or capture less: `drop` instead of `capture`, or schema fields for the large parts. |
-| Value is empty | Usually null for nullable fields. Required strings stay empty. | Set `empty-as-null: false` to parse empty values normally. See the map exception below. |
-| Element has text and attributes | A scalar reads only its text. A record can keep both. | Map a scalar field to `"#text"` and add fields for the attributes. |
-| XML structure does not fit the type | `SHAPE_INVALID` | Check records, arrays, maps and split text. |
-| Unknown XML value, drop | Output succeeds. Debug log counts dropped paths. | `unknown-fields: drop` |
-| Unknown XML value, capture | Output succeeds with extra path/value pairs. | `unknown-fields: capture:extras` |
-| Unknown XML value, strict | `UNKNOWN_FIELDS` lists paths without values. | `unknown-fields: strict` |
-| Invalid config or unsupported schema | Startup stops before consuming messages. | Fix the validation error. |
-| Destination schema missing | Startup stops. The converter needs a writer schema. | Register the exact `<to>-value` subject and restart. |
-| Destination topic missing | Kafka cannot deliver the output. Delivery retries can end in app shutdown. This is a setup failure outside the per-message DLQ path. | Provision `to` and its write permissions. Startup does not probe topic existence. |
 
 ## Route grammar
 
@@ -102,7 +79,7 @@ validation. Omit `empty-as-null` to use its default. Explicit `null` is invalid.
 Use one YAML object. Quote strings that look like numbers, booleans or null.
 Quote `'@root'` and `"#text"`. Use unquoted booleans for boolean settings.
 Keys are case-sensitive. Unknown and duplicate keys are errors. Each row below
-includes a value from, or usable with, the [complete examples](#worked-examples).
+includes a value from, or usable with, the [worked examples](WORKED-EXAMPLES.md).
 The [startup checks](#startup-checks) give the corresponding error text.
 
 | Key | Type and allowed values | Required or default | Example |
@@ -125,7 +102,9 @@ A **direct route** contains `from`, `to` and any of the last six settings.
 A **conditional route** contains only `from`, `select` and `cases`. Each case
 contains `to`, its own optional settings and exactly one matcher. There is no
 inheritance from the route. Outputs can be shared. Inputs, outputs and the DLQ
-must remain disjoint.
+must remain disjoint, so chains and loops are refused. A message cannot name a topic
+or fan out: each input record produces exactly one output or DLQ record. YAML anchors
+and aliases are not supported: repeat the settings in each case.
 
 ### Matchers
 
@@ -182,6 +161,34 @@ nullable field even if it has a non-null default.
   Use a distinctive name such as `referenceText` for `"#text"` to avoid
   accidentally remapping unrelated fields. The target must be scalar.
 
+### Kafka key
+
+By default (`key` omitted or `input`) the output key is the input record's key, byte for
+byte, whatever its encoding. A null key stays null. With Kafka key `007` and XML
+`<ShipmentEvent eventId="008"/>`, the output key stays `007`.
+
+Set `key` on a direct route or a case to take the key from the XML instead, for example so
+every event of one shipment lands in the same output partition
+([worked example 8](WORKED-EXAMPLES.md#8-kafka-key-from-the-xml)):
+
+| `key` | Output key |
+|---|---|
+| omitted or `input` | The input key, byte for byte |
+| `/shipmentId` | One XML value: an attribute or an element's own text, trimmed, written as UTF-8 |
+| `[/carrier/scac, /shipmentId]` | The values joined with `key-separator` (default `:`), for example `NRSL:NRSL2612000481` |
+
+- Pointers start at the root element's contents, like `select`, so they can reach an
+  envelope outside `recordPath`. They name attributes and child elements the same way:
+  `/carrier/scac` reads `<carrier scac="…"/>` or `<carrier><scac>…</scac></carrier>`.
+- The key is computed after a successful conversion. A missing or blank value gives
+  `KEY_MISSING`, a repeated value or parent `KEY_REPEATED`, an element with children
+  `SHAPE_INVALID`.
+- A key list cannot contain `input`. A key value is not consumed: it still counts as unknown if the schema has no field for it.
+- The DLQ always keeps the **input** key, so a re-drive sends exactly what the producer sent.
+- Ordering per output key holds only for records from the same input partition. If the
+  producer's key and the XML key disagree, two input partitions can interleave events of
+  one output key.
+
 ### Keeping envelope headers
 
 For `<Envelope><Header kind="Order"/><Body><Order id="01"/></Body></Envelope>`,
@@ -206,7 +213,17 @@ scripts/suggest-schema.sh --from erp --to orders --unknown-fields strict --out "
 scripts/suggest-schema.sh --from erp --to orders --unknown-fields strict --record-path /Body/Order --out "$work/body" envelope.xml
 ```
 
-### Unknown field paths
+### Unknown fields
+
+Set `unknown-fields` on a direct route or inside each case. It decides what happens to XML
+values inside the selected record that the schema did not use. It applies only after
+conversion succeeds: conversion errors go to the DLQ in every mode.
+
+| Mode | Result |
+|---|---|
+| `drop` (default) | Ignore unused values. Logged once per input at startup; the dropped path count per message at debug level. |
+| `capture:extras` | Store unused paths and their string values in the root map field `extras` (put your field name after `capture:`, without a space). A capture larger than the output limit sends the message to the DLQ as `OUTPUT_TOO_LARGE`. |
+| `strict` | Send the message to the DLQ as `UNKNOWN_FIELDS`, listing the unused paths without values. |
 
 `unknown-fields: strict` rejects extra fields. **It does not make fields required.**
 Missing optional fields still take their defaults or null. Use
@@ -219,6 +236,7 @@ Using a value as a selector does not by itself consume it. Capture needs a
 root map with string values, optionally in a two-branch union with null in
 either position. Use a default matching the first branch (`{}` or `null`).
 The converter reserves this field and writes an empty map when nothing is left.
+An XML attribute with the same name (`extras`) still appears as `@extras` if unused.
 
 | XML value | Path |
 |---|---|
@@ -238,6 +256,23 @@ attributes and descendants. Map keys and strict paths are sorted lexicographical
 before writing. Avro consumers may reorder maps. Strict messages list whole
 paths and end with `… and N more` when shortened to 1,024 UTF-8 bytes.
 
+### Empty values
+
+An empty attribute (`flag=""`) and an empty element (`<flag/>`) supply an empty value. For a
+scalar field, so does an element with attributes but no children or text
+(`<name lang="en"/>`); its attributes still count for strict checks and capture.
+`empty-as-null` (default `true`) decides what an empty value becomes:
+
+- `true`: in a nullable field it becomes null, unless the union has a map branch. A
+  required string stays `""`.
+- `false`: it is parsed normally. A nullable string gets `""`. An empty number or timestamp
+  fails with `VALUE_INVALID` unless another union branch accepts it. An empty element for a
+  record field gives a record whose fields take their defaults or null.
+
+In both modes a missing value still takes its default or null, strings are never trimmed
+and values in a capture map are not changed. An empty map container (`<labels/>`) always
+gives an empty map, nullable or not.
+
 ### XML to Avro types
 
 The root schema must be a record. For each field the converter looks up the
@@ -250,7 +285,7 @@ the same property. Avoid that ambiguity when designing scalar fields.
 | `int`, `long` | Trim, parse signed 32-bit or 64-bit decimal integers | Bad syntax or overflow gives `VALUE_INVALID`. |
 | `float`, `double` | Trim and parse signed decimals with an optional exponent | Hex, type suffixes, NaN and non-finite results including overflow give `VALUE_INVALID`. |
 | `boolean` | Trim, then accept true/false in any case or 1/0 | Other tokens give `VALUE_INVALID`. |
-| `long` with `timestamp-millis` or `timestamp-micros` | ISO-8601 with Z or an offset, converted to epoch units. Discard finer fractional digits. | Missing offset, invalid date or overflow gives `VALUE_INVALID`. |
+| `long` with `timestamp-millis` or `timestamp-micros` | ISO-8601 with Z or an offset, converted to epoch units. Discard finer fractional digits. `2026-12-16T16:27:16.650+01:00` gives `1797434836650` ms. | Missing offset, invalid date or overflow gives `VALUE_INVALID`. |
 | `long` with `local-timestamp-millis` or `local-timestamp-micros` | Trim, ISO-8601 date-time **without** offset (`2026-12-16T09:30:00`), wall-clock time as written. Discard finer fractional digits. | An offset or `Z`, an invalid date or overflow gives `VALUE_INVALID`. Use `timestamp-*` when the source sends offsets. |
 | `bytes` with `decimal` (precision, scale) | Trim, plain decimal (`-1250.5`, `.5`, `12.`; no exponent, no grouping), scaled exactly to the schema's scale. Trailing zeros beyond the scale are accepted (`1.250000` with scale 2). | More significant decimals than the scale, more digits than the precision allows, or bad syntax gives `VALUE_INVALID`. Never rounded. Startup rejects decimal without a valid precision and scale. |
 | `int` with `date` | Trim, `YYYY-MM-DD`, days since 1970-01-01. | A time, offset or invalid date (`2026-02-30`) gives `VALUE_INVALID`. |
@@ -264,7 +299,55 @@ the same property. Avoid that ambiguity when designing scalar fields.
 | Map | One container with named entries. Parse each entry by the map value type. | Empty container gives an empty map, including nullable maps. Text or multiple containers give `SHAPE_INVALID`. |
 | Union | Try non-null branches in schema order. The first successful conversion wins. | If all fail, return the last conversion error. A null branch permits null. |
 | Missing | Use the Avro default first, then null if permitted. | Otherwise `FIELD_MISSING`. |
-| Empty | An element with attributes but no children or text supplies an empty scalar. With `empty-as-null: true`, a zero-length value in a nullable union gives null unless it has a map branch. With false, an empty element for a record field gives a record whose fields take their defaults or null. | With false, parse normally. A string stays empty. An empty number or timestamp fails unless another branch accepts it. |
+| Empty | See [Empty values](#empty-values). | |
+
+## DLQ reasons
+
+A message that fails goes to the DLQ unchanged, with its reason in
+`__dlq.graxa.errors.reason` and the field path in `__dlq.graxa.errors.exception.message`
+([all DLQ headers](README.md#dead-letter-queue)). In the Gx DLQ Manager, open **Messages**,
+pick the **DLQ topic**, filter **Reason** by the code below and open a row to see the error,
+the original XML and its headers. `__dlq.graxa.errors.target.topic` shows the chosen
+destination when routing got that far.
+
+| Reason | Cause | Fix before re-drive | Worked example |
+|---|---|---|---|
+| `XML_MALFORMED` | Invalid or truncated XML, a second root, a null value, an undeclared entity, nesting deeper than 200 elements, invalid UTF-8 or an XML declaration naming another encoding (a UTF-8 BOM is fine) | Fix the producer and have it send corrected XML: UTF-8, with no XML declaration or one that declares UTF-8. Re-driving the same bytes fails again. | [4](WORKED-EXAMPLES.md#4-envelope-renamed-attribute-and-timestamp), `broken.xml` |
+| `SELECTOR_MISSING` | The selector is absent or blank, even with a default | Fix `select` or the producer. A default cannot supply a selector. | [3](WORKED-EXAMPLES.md#3-split-by-prefix-with-a-default), `missing.xml` |
+| `SELECTOR_REPEATED` | The selector or one of its parents repeats, even with a default | Select one unambiguous value, or change the producer. | [3](WORKED-EXAMPLES.md#3-split-by-prefix-with-a-default), `repeated.xml` |
+| `SELECTOR_UNKNOWN` | A present value matched no case and there is no default | Add a case or a final `default: true`. | [2](WORKED-EXAMPLES.md#2-the-same-event-without-a-matching-case), `sample.xml` |
+| `RECORD_PATH_NOT_FOUND` | Nothing at the case's `recordPath` | Point `recordPath` at the actual record. Check repeated versus single elements. | [4](WORKED-EXAMPLES.md#4-envelope-renamed-attribute-and-timestamp), `path.xml` |
+| `FIELD_MISSING` | A required Avro field has no XML value and no default | Correct `rename`, fix the producer, or add a default or null branch. | [4](WORKED-EXAMPLES.md#4-envelope-renamed-attribute-and-timestamp), `required.xml` |
+| `VALUE_INVALID` | A value cannot be converted to its type (a number, boolean, time or symbol), or an element has `xsi:nil="true"` and content | Correct the source format or use a compatible schema type. | [4](WORKED-EXAMPLES.md#4-envelope-renamed-attribute-and-timestamp), `invalid.xml` |
+| `SHAPE_INVALID` | The XML structure does not fit the type: text split by child elements, an object where a scalar is expected, an invalid map | Use a record, an array or `"#text"`, or have the producer remove the split text. | [5](WORKED-EXAMPLES.md#5-element-text-with-attributes), `mixed.xml` |
+| `KEY_MISSING` | A [`key`](#kafka-key) value is absent or blank | Point `key` at a value every message has, or fix the producer. | [8](WORKED-EXAMPLES.md#8-kafka-key-from-the-xml), `missing.xml` |
+| `KEY_REPEATED` | A `key` value or one of its parents repeats | Point `key` at one unambiguous value. | [8](WORKED-EXAMPLES.md#8-kafka-key-from-the-xml), `repeated.xml` |
+| `UNKNOWN_FIELDS` | `unknown-fields: strict` found values the schema does not use. The message lists their paths, sorted. | Add optional fields or choose capture. Use drop only for data you can discard. | [6](WORKED-EXAMPLES.md#6-strict-mode), `sample.xml` |
+| `OUTPUT_TOO_LARGE` | The Avro record (or the capture map while it is built) is larger than its destination accepts: the lower of the producer's `max.request.size` and the topic's `max.message.bytes`. The message gives the limit, and the record size when the record was built. | Raise the output topic's `max.message.bytes` and, if needed, `GRAXA_PRODUCER_MAX_REQUEST_SIZE` (keeping the DLQ topic's `max.message.bytes` at least as large, or startup stops), or capture less: `drop`, or schema fields for the large parts. Restart graxa-convert after changing a limit: it reads them at startup. DryRun applies the capture limit but not the exact size check. | none: it needs a record over 1 MiB |
+
+Any other unexpected per-record exception gives `VALUE_INVALID` with the exception class
+and message; the app also logs the stack trace at WARN.
+
+To check a fix, run ValidateRoutes and DryRun on the original XML, roll out the change, and
+restart graxa-convert for a schema or size-limit change. Then re-drive a small selection to the original
+`from` topic and verify the output before re-driving the rest. Re-drive sends the original
+key and XML again: it cannot repair the payload. A row that cannot be re-driven needs the
+input topic in the Gx DLQ Manager's `allowed-targets` and Write on it
+([setup](../graxa-dlq/README.md#kafka-permissions)). A reason missing from the **Reason**
+filter needs adding to `dlqs[].reasons`.
+
+## Other outcomes
+
+| Situation | Outcome | Setting or action |
+|---|---|---|
+| Unknown XML value, `drop` or `capture` | The output succeeds; capture keeps the path and value | [`unknown-fields`](#unknown-fields) |
+| Empty value | Usually null for nullable fields; required strings stay empty | [`empty-as-null`](#empty-values) |
+| Element with text and attributes | A scalar reads only its text; a record can keep both | Map a field to `"#text"` and add fields for the attributes ([worked example 5](WORKED-EXAMPLES.md#5-element-text-with-attributes)) |
+| Invalid routes file or unsupported schema | Startup stops before consuming messages | Fix the error ([startup checks](#startup-checks)) |
+| Destination subject `<to>-value` missing | Startup stops: the converter needs a writer schema | Register the subject and restart |
+| DLQ topic missing, too small or not describable | Startup stops: it reads the DLQ's `max.message.bytes` | Create the DLQ and its [ACLs](README.md#kafka-permissions) before rollout ([size limits](README.md#size-limits)) |
+| Input or output topic missing, or access denied | Consumption is blocked, or delivery retries end in app shutdown. Startup does not test these. | Create the topics and [ACLs](README.md#kafka-permissions) before rollout |
+| Input larger than `max.request.size` | It cannot be written to the DLQ either, so the app stops rather than lose it | Raise the limit before allowing bigger inputs ([size limits](README.md#size-limits)) |
 
 ## Startup checks
 
@@ -273,13 +356,9 @@ subject, then builds each converter. A failure here stops startup. There is no
 input message to put on the DLQ. ValidateRoutes checks routes and schemas with
 local files. It collects independent problems and prints a hint on each line.
 
-For inputs up to 1 MiB including key and headers, the producer defaults to
-`max.request.size=1179648` bytes (128 KiB extra for DLQ headers and framing).
-The app never truncates XML to fit. Set `GRAXA_PRODUCER_MAX_REQUEST_SIZE` in bytes
-to override the limit. Keep the DLQ topic's `max.message.bytes` (1,179,648
-here) at least as large. Startup requires DescribeConfigs on the DLQ and
-stops if the effective topic limit is too small. Offline validation skips this check.
-Output topics are checked per record: see `OUTPUT_TOO_LARGE`.
+Startup also needs DescribeConfigs on the DLQ and stops if its `max.message.bytes` is
+below the producer's `max.request.size` ([size limits](README.md#size-limits)). Offline
+validation skips that check.
 
 ### Reading an error
 
@@ -305,13 +384,18 @@ values. Indexes start at zero.
 | Invalid Kafka topic name | `<field> invalid Kafka topic '<name>'` followed by the reason. Case diagnostics include the case index. |
 | Reused input | `duplicate from: <from>` |
 | DLQ used as input | `DLQ used as input: <from>` |
-| Direct settings on a conditional route | `<route> cannot mix to/recordPath/rename/unknown-fields/empty-as-null with select/cases` |
+| Direct settings on a conditional route | `<route> cannot mix to/recordPath/rename/unknown-fields/empty-as-null/key with select/cases.` |
 | Blank selector, missing cases or empty list | `<route> needs select and nonempty cases` |
 | Bad selector pointer | `<route> select invalid JSON Pointer: <value>` |
 | Missing or blank destination | `<source> needs to` |
 | An output is an input or the DLQ | `<edge> overlaps input or DLQ` |
 | Unknown mode or invalid capture field name | `<edge> invalid unknown-fields: expected drop, strict or capture:<field>` |
 | Bad record pointer | `<edge> recordPath invalid JSON Pointer: <value>` |
+| Empty or null `key` | `<edge> key needs input, a JSON Pointer or a list of JSON Pointers` |
+| `input` inside a key list | `<edge> key: input cannot be combined with XML values` |
+| Bad key pointer | `<edge> key invalid JSON Pointer: <value>` |
+| `key-separator` without a list of two or more pointers | `<edge> key-separator needs a key list` |
+| Empty `key-separator` | `<edge> key-separator cannot be empty` |
 
 | Case problem | Startup message |
 |---|---|
@@ -356,48 +440,13 @@ the relevant forms for the current build.
 | Local definitions disagree | `conflicting schemas for <subject>. Align <file> and ConfigMap <ref>` |
 | Missing registered schema or registry access | The registry client reports the lookup or connection error. Verify the latest version of `<to>-value` and read access. |
 
-## From DLQ reason to config change
-
-Browse messages with [graxa-dlq](../graxa-dlq/README.md), which needs read access to the DLQ.
-Re-drive is disabled while `dlqs[].allowed-targets` is empty. Configure each XML
-input and grant graxa-dlq Write and Describe on that topic before replaying
-(see its README).
-
-In graxa-dlq, open **Messages**, select the
-**DLQ topic**, then filter **Reason** by the code below. Open a row to see the
-error, original XML and headers. Use `__dlq.graxa.errors.exception.message` for
-the exact path and `__dlq.graxa.errors.target.topic` for the chosen destination
-when known. Check the original topic, partition and offset before replaying.
-
-| Reason filter | What to look for | Fix before re-drive | Worked input |
-|---|---|---|---|
-| `XML_MALFORMED` | Invalid UTF-8, conflicting encoding declaration, undeclared entity, truncated XML, a second root or a null value | Fix the sender and publish corrected XML. Replaying broken bytes repeats the failure. | 4, `broken.xml` |
-| `SELECTOR_MISSING` | Missing or blank selector, no target | Fix `select` or the producer. A default cannot supply a selector. | 3, `missing.xml` |
-| `SELECTOR_REPEATED` | Multiple values or a repeated parent | Choose a unique scalar or change the producer. | 3, `repeated.xml` |
-| `SELECTOR_UNKNOWN` | Valid value that missed every case | Add a case or a safe final default. | 2, `sample.xml` |
-| `RECORD_PATH_NOT_FOUND` | Selected envelope path absent | Point `recordPath` at the actual record. Check repeated versus single elements. | 4, `path.xml` |
-| `FIELD_MISSING` | Required Avro field and missing XML name | Correct `rename`, fix the producer or use a compatible default. | 4, `required.xml` |
-| `VALUE_INVALID` | Field path and failing number, boolean, time or symbol | Correct the source format or use a compatible schema. | 4, `invalid.xml` |
-| `SHAPE_INVALID` | A split text node, object instead of a scalar, or invalid map | Use a record, array or `#text` when appropriate. Have the producer remove split text. | 5, `mixed.xml` |
-| `UNKNOWN_FIELDS` | Sorted XML paths omitted by the strict schema | Add optional fields or choose capture. Use drop only for data you can discard. | 6, `sample.xml` |
-| `KEY_MISSING` | The `key` pointer in the message, absent or blank | Fix `key` or the producer. | 8, `missing.xml` |
-| `KEY_REPEATED` | The `key` pointer reaching several values | Choose a unique scalar for the key. | 8, `repeated.xml` |
-| `OUTPUT_TOO_LARGE` | The record's size and the destination's limit, in the message | Raise the output topic's `max.message.bytes` and, if needed, `GRAXA_PRODUCER_MAX_REQUEST_SIZE` (then keep the DLQ topic's `max.message.bytes` at least as large, or startup stops), or capture less. Dry-run applies the capture limit but not the exact size check. | none: it needs a record over 1 MiB |
-
-Run ValidateRoutes and DryRun on the original XML. Roll out the reviewed fix
-and restart to pick up schema changes. Re-drive a small selection to the original
-`from` topic and verify the output before continuing. Re-drive keeps the original
-key and XML. It cannot repair the payload. If the row is blocked, check the input
-allow-list and write permissions. If a reason is missing from the filter, check
-`dlqs[].reasons`, especially `UNKNOWN_FIELDS`, `KEY_MISSING` and `KEY_REPEATED`.
-
 ## Writing or updating a config
 
 Start from sample XML files or the input topic name, the target topic name,
 the desired `unknown-fields` mode, and any existing schema and route. Identify
 values with leading zeros, time fields and routing rules. Supply credentials
 through the environment and keep passwords out of files and prompts. A coding
-assistant can follow the same steps.
+assistant can follow the same steps. The commands need the [offline tools](#offline-tools).
 
 1. **Sample.** From `graxa-convert/`, use a dedicated scratch directory.
    Topic mode needs live read access. The file alternative runs offline.
@@ -447,7 +496,7 @@ scripts/suggest-schema.sh --xsd ../examples/logistics/xsd/shipment-event.xsd --r
    only the appropriate route into its list. Keep its `select: '@root'` case so
    foreign documents go to the DLQ, and list `SELECTOR_UNKNOWN` in graxa-dlq's
    `dlqs[].reasons`. Keep the existing application ID.
-   For a split, follow [example 7](#7-split-a-carrier-feed-by-event-type) once per destination.
+   For a split, follow [example 7](WORKED-EXAMPLES.md#7-split-a-carrier-feed-by-event-type) once per destination.
 
 ```bash
 cp "$work/routes.yaml" "$work/check.yaml"
@@ -528,9 +577,23 @@ ConfigMap and a `Schema` resource. ValidateRoutes and DryRun read either format.
 | `disable-hard-delete-schema` | Protects historical schemas when the resource is removed. |
 | No `schemaRegistryRest` | CFK uses the Schema Registry in the same namespace. Add `spec.schemaRegistryRest` (endpoint, TLS and authentication) for another one. |
 
-## SuggestSchema CLI options
+## Offline tools
 
-Check the [JDK, Gradle and cache prerequisites](#graxa-convert-configuration) first.
+Three command-line tools run without Kafka or Schema Registry (SuggestSchema can also sample
+a live topic), using the same parsing, routing and conversion code as the app:
+`suggest-schema.sh`, `validate-routes.sh` and `dry-run.sh` in [`scripts/`](scripts/).
+A quick tour on the example files is in [README.md](README.md#offline-tools).
+
+- **JDK 21.** Each wrapper builds the fat jar with the repository's Gradle wrapper
+  (`./gradlew :graxa-convert:fatJar`) when it is missing; set `GRAXA_SKIP_BUILD=1` to reuse
+  it. First use may download Gradle, plugins and dependencies. Before going offline, run
+  `./gradlew :graxa-convert:fatJar` from the repository root while connected, then verify
+  with `./gradlew --offline :graxa-convert:fatJar` using the same Gradle cache.
+- **Bash**, from `graxa-convert/`. From zsh, start `bash` first: a zsh variable holding
+  several options reaches the tool as one argument.
+- Every wrapper accepts `--help`.
+
+### SuggestSchema CLI options
 
 Run `scripts/suggest-schema.sh --help` for usage. The other two wrappers also accept
 `--help`. For file input, pass XML files or directories. Files follow argument
@@ -578,14 +641,14 @@ Without `--select`, the generated route selects `'@root'` with a single case equ
 to the root element (`equals: ShipmentEvent`). The schema describes that element only, so a
 document with another root goes to the DLQ as `SELECTOR_UNKNOWN` instead of becoming
 a record of nulls. With `--select`, the route is a direct snippet to combine into your
-own cases, as in [example 7](#7-split-a-carrier-feed-by-event-type).
+own cases, as in [example 7](WORKED-EXAMPLES.md#7-split-a-carrier-feed-by-event-type).
 
 Filtering happens **after** sampling. Increase `--count` for rare cases. Kafka offsets are local to each partition. The sampler takes up to the last N
 committed records per partition. It selects the newest N by Kafka timestamp,
 breaking ties by partition and offset, then processes the selection oldest first.
 The report includes example values. Treat it with the same care as the input.
 
-### Schema from an XSD
+#### Schema from an XSD
 
 Samples show what producers sent so far. An XSD says what they may send. With
 `--xsd` the declared structure decides each field's type, whether it is an array
@@ -596,8 +659,10 @@ integer, no longer sends later messages to the DLQ. The example shipment event X
 carrier extensions and imports common types from another namespace.
 
 ```bash
+work=$(mktemp -d)
 scripts/suggest-schema.sh --xsd ../examples/logistics/xsd/shipment-event.xsd --root ShipmentEvent \
-  --wildcard-elements single --array-fields seal --unknown-fields capture:extras \
+  --wildcard-elements single --array-fields seal --from logistics.shipment-events.xml \
+  --to logistics.shipment-events --unknown-fields capture:extras \
   --out "$work" ../examples/logistics/samples
 ```
 
@@ -643,13 +708,13 @@ tool refuses `http:` and other URLs, so it never fetches a schema over the netwo
 The XSD is a reference for the schema, not a validator: a message that converts is
 not checked against the XSD's ranges or patterns.
 
-## SuggestSchema against a live topic
+### SuggestSchema against a live topic
 
 Sampling only reads Kafka: a principal with Read and Describe on the input topic is
 enough. File mode needs no credentials. The connection uses the same settings as the
 app: Kafka client properties from `GRAXA_KAFKA_<PROPERTY>` environment variables or a
 properties file named by `GRAXA_KAFKA_CONFIG_FILE`. See
-[Authentication](README.md#authentication) for SASL/PLAIN, SCRAM, OAuth and mTLS.
+[Connecting](../docs/connecting.md) for SASL/PLAIN, SCRAM, OAuth and mTLS.
 
 ```bash
 # Local docker compose (no authentication)
@@ -664,7 +729,7 @@ GRAXA_KAFKA_CONFIG_FILE=$HOME/.graxa/reader.properties \
 The sampler uses no consumer group and commits nothing. The wrappers disable shell
 tracing; keep it off in the calling shell too if you expand secrets on the command line.
 
-## ValidateRoutes and DryRun offline
+### ValidateRoutes and DryRun offline
 
 Use a complete routes file. A generated snippet needs the application's
 `applicationId` and `dlqTopic` before validation. Neither tool needs cluster
@@ -688,8 +753,6 @@ The lookup uses filenames and the Schema resource's subject, not the Avro record
 ValidateRoutes exits 0 for a valid config and 1 for errors. It prints one diagnostic
 per line to stderr. It skips schema lookup for invalid destination names and
 continues checking other destinations. It suggests close schema names. If YAML syntax prevents parsing, fix that error and rerun. Unreachable cases are warnings. Case indexes start at zero.
-**A default catches unknown selector values. A missing selector still produces
-`SELECTOR_MISSING`.** Repeated selectors still produce `SELECTOR_REPEATED`.
 
 DryRun accepts files and directories in argument order. Each directory expands
 recursively to files with a case-insensitive `.xml` extension, sorted by path.
@@ -708,542 +771,3 @@ With `--summary`, one JSON object replaces the per-file results. It contains
 and path frequencies in `unknownFields`. The path counts include all three modes,
 even paths omitted from a long strict-mode message. Files that fail before the
 unknown-field check contribute no paths.
-
-## Worked examples
-
-With the [build prerequisites](#graxa-convert-configuration) ready, use a fresh directory per example.
-Save the blocks under the filenames shown. The Avro schemas are complete. Use the
-directory itself as `--schemas .`. The last block for each input is the exact default
-DryRun output. Run these commands from that directory, with `TOOLS` set to the absolute
-path of `graxa-convert/scripts`. Replace the filename for the other inputs. Example 7
-uses `--from carrier-feed`. DryRun prints `key` only when the route takes it from the XML.
-
-```bash
-"$TOOLS/validate-routes.sh" routes.yaml --schemas .
-"$TOOLS/dry-run.sh" routes.yaml --schemas . --from shipments-xml sample.xml
-```
-
-The tests read these blocks directly. They check the JSON Schema, run
-ValidateRoutes, run DryRun on each XML file and compare the entire result.
-
-### 1. Direct route with capture
-
-The route always selects `shipments`. The schema knows the event ID and type.
-Capture keeps the vessel's IMO number as a string.
-
-**`routes.yaml`**
-
-```yaml
-applicationId: shipment-check
-dlqTopic: xml-dead
-routes:
-  - from: shipments-xml
-    to: shipments
-    unknown-fields: capture:extras
-    empty-as-null: false
-```
-
-**`shipments-value.avsc`**
-
-```json
-{"type":"record","name":"Event","fields":[
-    {"name":"eventId","type":"string"},
-    {"name":"eventType","type":"string"},
-    {"name":"extras","type":["null",{"type":"map","values":"string"}],"default":null}
-]}
-```
-
-**`sample.xml`**
-
-```xml
-<ShipmentEvent eventId="007" eventType="TRANSPORT.DEPA.ACT"><extensions><vessel imo="9811000"/></extensions></ShipmentEvent>
-```
-
-**`sample.xml.json`**
-
-```json
-{"file":"sample.xml","to":"shipments","record":{"eventId":"007","eventType":"TRANSPORT.DEPA.ACT","extras":{"extensions.vessel.@imo":"9811000"}},"extras":{"extensions.vessel.@imo":"9811000"}}
-```
-
-### 2. The same event without a matching case
-
-The selector exists, but neither matcher accepts `TRANSPORT.DEPA.ACT`. No destination
-was selected, so neither capture map is used.
-
-**`routes.yaml`**
-
-```yaml
-applicationId: shipment-check
-dlqTopic: xml-dead
-routes:
-  - from: shipments-xml
-    select: /eventType
-    cases:
-      - equals: TRANSPORT.ARRI.ACT
-        to: arrivals
-        unknown-fields: capture:extras
-      - in: [EQUIPMENT.LOAD.ACT, EQUIPMENT.DISC.ACT]
-        to: equipment
-        unknown-fields: capture:extras
-```
-
-**`arrivals-value.avsc`**
-
-```json
-{"type":"record","name":"Arrival","fields":[
-    {"name":"eventId","type":"string"},
-    {"name":"eventType","type":"string"},
-    {"name":"extras","type":["null",{"type":"map","values":"string"}],"default":null}
-]}
-```
-
-**`equipment-value.avsc`**
-
-```json
-{"type":"record","name":"EquipmentMove","fields":[
-    {"name":"eventId","type":"string"},
-    {"name":"eventType","type":"string"},
-    {"name":"extras","type":["null",{"type":"map","values":"string"}],"default":null}
-]}
-```
-
-**`sample.xml`**
-
-```xml
-<ShipmentEvent eventId="007" eventType="TRANSPORT.DEPA.ACT"><extensions><vessel imo="9811000"/></extensions></ShipmentEvent>
-```
-
-**`sample.xml.json`**
-
-```json
-{"file":"sample.xml","select":"/eventType","selector":"TRANSPORT.DEPA.ACT","reason":"SELECTOR_UNKNOWN","message":"no case for selector /eventType"}
-```
-
-### 3. Split by prefix with a default
-
-The specific prefix wins before the default. Compare the unknown value,
-missing attribute and repeated child elements below.
-
-**`routes.yaml`**
-
-```yaml
-applicationId: shipment-check
-dlqTopic: xml-dead
-routes:
-  - from: shipments-xml
-    select: /eventType
-    cases:
-      - prefix: TRANSPORT.DEPA.
-        to: departures
-      - default: true
-        to: other
-```
-
-**`departures-value.avsc`**
-
-```json
-{"type":"record","name":"Departure","fields":[
-    {"name":"eventId","type":"string"},
-    {"name":"eventType","type":"string"}
-]}
-```
-
-**`other-value.avsc`**
-
-```json
-{"type":"record","name":"Event","fields":[
-    {"name":"eventId","type":"string"},
-    {"name":"eventType","type":"string"}
-]}
-```
-
-**`sample.xml`**
-
-```xml
-<ShipmentEvent eventId="007" eventType="TRANSPORT.DEPA.EST"/>
-```
-
-**`sample.xml.json`**
-
-```json
-{"file":"sample.xml","select":"/eventType","selector":"TRANSPORT.DEPA.EST","case":0,"matcher":{"prefix":"TRANSPORT.DEPA."},"to":"departures","record":{"eventId":"007","eventType":"TRANSPORT.DEPA.EST"}}
-```
-
-**`other.xml`**
-
-```xml
-<ShipmentEvent eventId="008" eventType="SHIPMENT.DLVD.ACT"/>
-```
-
-**`other.xml.json`**
-
-```json
-{"file":"other.xml","select":"/eventType","selector":"SHIPMENT.DLVD.ACT","case":1,"matcher":{"default":true},"to":"other","record":{"eventId":"008","eventType":"SHIPMENT.DLVD.ACT"}}
-```
-
-**`missing.xml`**
-
-```xml
-<ShipmentEvent eventId="009"/>
-```
-
-**`missing.xml.json`**
-
-```json
-{"file":"missing.xml","select":"/eventType","selector":null,"reason":"SELECTOR_MISSING","message":"missing selector /eventType"}
-```
-
-**`repeated.xml`**
-
-```xml
-<ShipmentEvent eventId="010"><eventType>a</eventType><eventType>b</eventType></ShipmentEvent>
-```
-
-**`repeated.xml.json`**
-
-```json
-{"file":"repeated.xml","select":"/eventType","selector":null,"reason":"SELECTOR_REPEATED","message":"repeated selector /eventType"}
-```
-
-### 4. Envelope, renamed attribute and timestamp
-
-Read the first of two repeated events inside a batch envelope. The timestamp
-uses a UTC offset. The other samples exercise the record and field checks.
-
-**`routes.yaml`**
-
-```yaml
-applicationId: shipment-check
-dlqTopic: xml-dead
-routes:
-  - from: shipments-xml
-    to: milestones
-    recordPath: /events/ShipmentEvent/0
-    rename: {carrierScac: carrier-scac}
-```
-
-**`milestones-value.avsc`**
-
-```json
-{"type":"record","name":"Milestone","fields":[
-    {"name":"eventId","type":"string"},
-    {"name":"carrierScac","type":["null","string"],"default":null},
-    {"name":"occurredAt","type":{"type":"long","logicalType":"timestamp-millis"}}
-]}
-```
-
-**`sample.xml`**
-
-```xml
-<Batch><events><ShipmentEvent eventId="1" carrier-scac="NRSL" occurredAt="2026-12-16T16:00:00+01:00"/><ShipmentEvent eventId="2"/></events></Batch>
-```
-
-**`sample.xml.json`**
-
-```json
-{"file":"sample.xml","to":"milestones","record":{"eventId":"1","carrierScac":"NRSL","occurredAt":"2026-12-16T15:00:00Z"}}
-```
-
-**`path.xml`**
-
-```xml
-<Batch><events/></Batch>
-```
-
-**`path.xml.json`**
-
-```json
-{"file":"path.xml","to":"milestones","reason":"RECORD_PATH_NOT_FOUND","message":"recordPath /events/ShipmentEvent/0 not found"}
-```
-
-**`required.xml`**
-
-```xml
-<Batch><events><ShipmentEvent eventId="1"/><ShipmentEvent eventId="2"/></events></Batch>
-```
-
-**`required.xml.json`**
-
-```json
-{"file":"required.xml","to":"milestones","reason":"FIELD_MISSING","message":"Milestone.occurredAt: missing (element/attribute 'occurredAt')"}
-```
-
-**`invalid.xml`**
-
-```xml
-<Batch><events><ShipmentEvent eventId="1" occurredAt="yesterday"/><ShipmentEvent eventId="2"/></events></Batch>
-```
-
-**`invalid.xml.json`**
-
-```json
-{"file":"invalid.xml","to":"milestones","reason":"VALUE_INVALID","message":"Milestone.occurredAt: invalid timestamp-millis \"yesterday\" (expected an ISO-8601 date-time with Z or an offset)"}
-```
-
-**`broken.xml`**
-
-```xml
-<Batch>
-```
-
-**`broken.xml.json`**
-
-```json
-{"file":"broken.xml","to":"milestones","reason":"XML_MALFORMED","message":"XML parsing failed: com.fasterxml.jackson.core.JsonParseException: Unexpected EOF; was expecting a close tag for element <Batch>\n at [row,col {unknown-source}]: [2,0]\n at [Source: (io.graxa.convert.XmlContent); line: 2, column: 1]"}
-```
-
-### 5. Element text with attributes
-
-Select by the root name using a full regular expression. Each reference
-becomes a record. The second input splits text around a child.
-
-**`routes.yaml`**
-
-```yaml
-applicationId: shipment-check
-dlqTopic: xml-dead
-routes:
-  - from: shipments-xml
-    select: '@root'
-    cases:
-      - matches: 'ShipmentEvent(V[0-9]+)?'
-        to: references
-        rename: {referenceText: "#text"}
-```
-
-**`references-value.avsc`**
-
-```json
-{"type":"record","name":"References","fields":[
-  {"name":"reference","type":{"type":"array","items":{
-    "type":"record","name":"Reference","fields":[
-      {"name":"type","type":"string"},
-      {"name":"referenceText","type":"string"}
-    ]
-  }}}
-]}
-```
-
-**`sample.xml`**
-
-```xml
-<ShipmentEvent><reference type="BOL">NRSL224518873</reference><reference type="PO">4500918277</reference></ShipmentEvent>
-```
-
-**`sample.xml.json`**
-
-```json
-{"file":"sample.xml","select":"@root","selector":"ShipmentEvent","case":0,"matcher":{"matches":"ShipmentEvent(V[0-9]+)?"},"to":"references","record":{"reference":[{"type":"BOL","referenceText":"NRSL224518873"},{"type":"PO","referenceText":"4500918277"}]}}
-```
-
-**`mixed.xml`**
-
-```xml
-<ShipmentEvent><reference type="BOL">left<x/>right</reference></ShipmentEvent>
-```
-
-**`mixed.xml.json`**
-
-```json
-{"file":"mixed.xml","select":"@root","selector":"ShipmentEvent","case":0,"matcher":{"matches":"ShipmentEvent(V[0-9]+)?"},"to":"references","reason":"SHAPE_INVALID","message":"References.reference[].referenceText: mixed text and elements"}
-```
-
-### 6. Strict mode
-
-Here the same input as example 1 reaches its destination schema.
-Strict mode rejects the extra IMO number and names its path.
-
-**`routes.yaml`**
-
-```yaml
-applicationId: shipment-check
-dlqTopic: xml-dead
-routes:
-  - from: shipments-xml
-    to: shipments
-    unknown-fields: strict
-```
-
-**`shipments-value.avsc`**
-
-```json
-{"type":"record","name":"Event","fields":[
-    {"name":"eventId","type":"string"},
-    {"name":"eventType","type":"string"}
-]}
-```
-
-**`sample.xml`**
-
-```xml
-<ShipmentEvent eventId="007" eventType="TRANSPORT.DEPA.ACT"><extensions><vessel imo="9811000"/></extensions></ShipmentEvent>
-```
-
-**`sample.xml.json`**
-
-```json
-{"file":"sample.xml","to":"shipments","reason":"UNKNOWN_FIELDS","message":"Unknown fields: extensions.vessel.@imo"}
-```
-
-### 7. Split a carrier feed by event type
-
-Save `sample.xml` and `other.xml` below together. Run once per case against
-the same snapshot. For live sampling substitute `--topic carrier-feed --count 500`
-for `--from carrier-feed` and remove the filenames. Live runs may see different data.
-
-```bash
-"$TOOLS/suggest-schema.sh" --from carrier-feed --select /eventType --prefix TRANSPORT. \
-  --to carrier.transport --name Milestone --namespace com.example.carrier.transport \
-  --timestamps --unknown-fields capture:extras --out transport sample.xml other.xml
-"$TOOLS/suggest-schema.sh" --from carrier-feed --select /eventType --prefix TRANSPORT. --default \
-  --to carrier.other --name Milestone --namespace com.example.carrier.other \
-  --timestamps --unknown-fields capture:extras --out other sample.xml other.xml
-cp transport/carrier.transport-value.avsc other/carrier.other-value.avsc .
-```
-
-Expect `Selected 1 of 2 samples, excluded 1` and a small-sample warning in each report. The first run excludes the other
-value as `SELECTOR_UNKNOWN`. The second supplies the same prefix to exclude
-transport events. Each generated `routes.yaml` is a **direct** snippet. Combine them under
-one `from` and `select` as below. Repeat all destination options in each case,
-including any generated `rename` and any `recordPath`. There is no inheritance.
-`bookingId` and `podId` stay strings, so their leading zeros survive.
-
-**`routes.yaml`**
-
-```yaml
-applicationId: shipment-check
-dlqTopic: xml-dead
-routes:
-  - from: carrier-feed
-    select: /eventType
-    cases:
-      - prefix: TRANSPORT.
-        to: carrier.transport
-        unknown-fields: capture:extras
-        empty-as-null: false
-      - default: true
-        to: carrier.other
-        unknown-fields: capture:extras
-        empty-as-null: false
-```
-
-**`carrier.transport-value.avsc`**
-
-```json
-{"type": "record", "name": "Milestone", "namespace": "com.example.carrier.transport", "fields":[
-  {"name": "eventId", "type": ["null", "string"], "default": null},
-  {"name": "eventType", "type": ["null", "string"], "default": null},
-  {"name": "occurredAt", "type": ["null", {"type": "long", "logicalType": "timestamp-millis"}], "default": null},
-  {"name": "bookingId", "type": ["null", "string"], "default": null},
-  {"name": "extras", "type": ["null", {"type": "map", "values": "string"}], "default": null}
-]}
-```
-
-**`carrier.other-value.avsc`**
-
-```json
-{"type": "record", "name": "Milestone", "namespace": "com.example.carrier.other", "fields":[
-  {"name": "eventId", "type": ["null", "string"], "default": null},
-  {"name": "eventType", "type": ["null", "string"], "default": null},
-  {"name": "occurredAt", "type": ["null", {"type": "long", "logicalType": "timestamp-millis"}], "default": null},
-  {"name": "podId", "type": ["null", "string"], "default": null},
-  {"name": "extras", "type": ["null", {"type": "map", "values": "string"}], "default": null}
-]}
-```
-
-**`sample.xml`**
-
-```xml
-<ShipmentEvent eventId="007" eventType="TRANSPORT.DEPA.ACT" occurredAt="2026-12-16T15:27:16.650Z" bookingId="00123"/>
-```
-
-**`sample.xml.json`**
-
-```json
-{"file":"sample.xml","select":"/eventType","selector":"TRANSPORT.DEPA.ACT","case":0,"matcher":{"prefix":"TRANSPORT."},"to":"carrier.transport","record":{"eventId":"007","eventType":"TRANSPORT.DEPA.ACT","occurredAt":"2026-12-16T15:27:16.650Z","bookingId":"00123","extras":{}},"extras":{}}
-```
-
-**`other.xml`**
-
-```xml
-<ShipmentEvent eventId="008" eventType="SHIPMENT.DLVD.ACT" occurredAt="2026-12-16T15:28:00Z" podId="003"/>
-```
-
-**`other.xml.json`**
-
-```json
-{"file":"other.xml","select":"/eventType","selector":"SHIPMENT.DLVD.ACT","case":1,"matcher":{"default":true},"to":"carrier.other","record":{"eventId":"008","eventType":"SHIPMENT.DLVD.ACT","occurredAt":"2026-12-16T15:28:00Z","podId":"003","extras":{}},"extras":{}}
-```
-
-```bash
-"$TOOLS/validate-routes.sh" routes.yaml --schemas .
-"$TOOLS/dry-run.sh" routes.yaml --schemas . --from carrier-feed sample.xml other.xml
-```
-
-Replay held-out XML too. Check new paths in `extras`. Register the two reviewed
-schemas as subjects `carrier.transport-value` and `carrier.other-value`, and merge
-the single split route into the app config.
-
-### 8. Kafka key from the XML
-
-By default the output keeps the input record's Kafka key. Here the key is built from
-two XML values instead: the carrier's SCAC and the shipment ID, joined with `|`. Each
-value is trimmed for the key. The Avro field keeps the text as sent. A missing or
-repeated key value sends the original message to the DLQ with the input key.
-
-**`routes.yaml`**
-
-```yaml
-applicationId: shipment-check
-dlqTopic: xml-dead
-routes:
-  - from: shipments-xml
-    to: shipments
-    key: [/carrier/scac, /shipmentId]
-    key-separator: "|"
-```
-
-**`shipments-value.avsc`**
-
-```json
-{"type":"record","name":"Event","fields":[
-    {"name":"eventId","type":"string"},
-    {"name":"shipmentId","type":"string"}
-]}
-```
-
-**`sample.xml`**
-
-```xml
-<ShipmentEvent eventId="007"><shipmentId> SHP-2026-0042 </shipmentId><carrier scac="MAEU"/></ShipmentEvent>
-```
-
-**`sample.xml.json`**
-
-```json
-{"file":"sample.xml","to":"shipments","key":"MAEU|SHP-2026-0042","record":{"eventId":"007","shipmentId":" SHP-2026-0042 "}}
-```
-
-**`missing.xml`**
-
-```xml
-<ShipmentEvent eventId="008"><shipmentId>SHP-2026-0043</shipmentId><carrier/></ShipmentEvent>
-```
-
-**`missing.xml.json`**
-
-```json
-{"file":"missing.xml","to":"shipments","reason":"KEY_MISSING","message":"missing key /carrier/scac"}
-```
-
-**`repeated.xml`**
-
-```xml
-<ShipmentEvent eventId="009"><shipmentId>SHP-2026-0044</shipmentId><carrier scac="MAEU"/><carrier scac="HLCU"/></ShipmentEvent>
-```
-
-**`repeated.xml.json`**
-
-```json
-{"file":"repeated.xml","to":"shipments","reason":"KEY_REPEATED","message":"repeated key /carrier/scac"}
-```

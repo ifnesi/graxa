@@ -31,11 +31,39 @@ sequenceDiagram
     M->>D: browse committed records, filter by reason, source, time
     Note over O,C: fix the cause: route, schema or downstream system
     O->>M: re-drive the selected records
-    M->>In: same bytes, __dlq.errors.* and __dlq.graxa.errors.* removed, __dlq.graxa.redrive.* added (count, from, by, at) in one transaction
+    M->>In: same bytes, __dlq.errors.* and __dlq.graxa.errors.* removed, __dlq.graxa.redrive.* added (count, from, by, at, original.timestamp) in one transaction
     M->>A: who re-drove what, and where Kafka wrote it
     In->>C: consume again
     C-->>C: converts now, or back to the DLQ with the redrive lineage kept
 ```
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Source | The topic, partition and offset a DLQ record came from, read from its `__dlq.errors.*` headers |
+| Re-drive | Send a DLQ record's key and value, unchanged, back to its source topic |
+| Archive | Mark a DLQ record as handled, with an optional note. Archived records cannot be re-driven until unarchived. |
+| Pending | Not archived and ready to re-drive: not re-driven and not blocked. With re-drive off, simply neither archived nor re-driven. |
+| Blocked | Cannot be re-driven: no source header, a source outside the allow-list, a missing topic or no Write access |
+| Re-drives | How many times this exact DLQ record was re-driven |
+| Attempt | How many times the message has failed across re-drives ([details](#attempt-deliveries-and-re-drives)) |
+| Deliveries | `__dlq.errors.delivery.count`: deliveries of the one failed record before it was dead-lettered |
+| Auto-archive | A background sweep that archives untouched messages from a given Attempt on ([details](#auto-archive)) |
+| Audit topic | `graxa.dlq-audit`: every re-drive and archive, with who and when. The app keeps no other state. |
+
+## Where to look
+
+| I want to… | Read |
+|---|---|
+| Try it | [Quick start](#quick-start) |
+| Put it behind a login and connect it to Kafka | [Authentication](#authentication), [Kafka permissions](#kafka-permissions) |
+| Learn the screens | [Using the screens](#using-the-screens) |
+| Know exactly what a re-drive sends | [Browsing and re-drive](#browsing-and-re-drive) |
+| Understand Attempt, Deliveries and Re-drives | [Attempt, Deliveries and Re-drives](#attempt-deliveries-and-re-drives) |
+| Fix a graxa-convert failure | [Fixing a failed graxa-convert message](#fixing-a-failed-graxa-convert-message) |
+| Use it with another DLQ, such as a share group's | [Which headers the app reads](#which-headers-the-app-reads) |
+| Configure, build or deploy it | [Configuration](#configuration), [Building the image](#building-the-image), [Deploying](#deploying) |
 
 ## Quick start
 
@@ -71,8 +99,7 @@ Stop it with Ctrl+C.
 
 The script defaults to `GRAXA_KAFKA_BOOTSTRAP_SERVERS=localhost:9092`. For another
 cluster, export `GRAXA_KAFKA_*` variables or `GRAXA_KAFKA_CONFIG_FILE` first
-([The app towards Kafka](#the-app-towards-kafka)). Use a separate `transactional-id`
-for each concurrent instance, or one instance fences the other's producer.
+([The app towards Kafka](#the-app-towards-kafka)).
 
 If something looks wrong:
 
@@ -170,62 +197,17 @@ no login, so leave it unset there.
 
 ### The app towards Kafka
 
-The Kafka client properties are passed through unchanged, so every mechanism the client
-supports works. Set them as environment variables `GRAXA_KAFKA_<NAME>`, where `_`
-becomes `.`, `__` an underscore and `___` a dash, or put them in a Java properties file
-named by `GRAXA_KAFKA_CONFIG_FILE` (environment variables win). `bootstrap.servers` is
-required. The app adds its own reading and transaction settings on top (`read_committed`,
-no auto-commit, `acks=all`, idempotence, `transactional.id`).
+Kafka client settings come from `GRAXA_KAFKA_*` variables or a properties file named by
+`GRAXA_KAFKA_CONFIG_FILE`, passed to the client unchanged: every mechanism it supports works.
+Examples for SASL/PLAIN, SCRAM, OAuth, mTLS and Confluent Cloud, and how to keep secrets in
+config providers: [docs/connecting.md](../docs/connecting.md). No Schema Registry settings are
+needed.
 
-SASL/PLAIN or SCRAM over TLS:
-
-```properties
-bootstrap.servers=kafka.example.com:9093
-security.protocol=SASL_SSL
-sasl.mechanism=SCRAM-SHA-512            # or PLAIN
-sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required \
-  username="graxa-dlq" password="${file:/secrets/kafka.properties:password}";
-ssl.truststore.type=PEM
-ssl.truststore.location=/tls/ca.crt
-config.providers=file
-config.providers.file.class=org.apache.kafka.common.config.provider.FileConfigProvider
-```
-
-OAuth (`OAUTHBEARER`, client credentials). Kafka 4 only calls token endpoints listed in the
-JVM property `org.apache.kafka.sasl.oauthbearer.allowed.urls`, so pass it in `JAVA_OPTS`:
-
-```properties
-security.protocol=SASL_SSL
-sasl.mechanism=OAUTHBEARER
-sasl.login.callback.handler.class=org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginCallbackHandler
-sasl.oauthbearer.token.endpoint.url=https://login.example.com/oauth2/token
-sasl.jaas.config=org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginModule required \
-  clientId="graxa-dlq" clientSecret="${file:/secrets/oauth.properties:secret}" scope="kafka";
-```
-
-```bash
-JAVA_OPTS=-Dorg.apache.kafka.sasl.oauthbearer.allowed.urls=https://login.example.com/oauth2/token
-```
-
-For **Confluent Cloud** with an identity pool, add the cluster and pool to the JAAS line:
-`extension_logicalCluster="lkc-…" extension_identityPoolId="pool-…"`.
-
-Mutual TLS:
-
-```properties
-security.protocol=SSL
-ssl.keystore.type=PEM
-ssl.keystore.location=/tls/client.pem   # certificate chain and private key
-ssl.truststore.type=PEM
-ssl.truststore.location=/tls/ca.crt
-```
-
-Secrets: reference them with Kafka config providers (`${file:…}`, `${env:…}`, `${dir:…}`)
-as above, so a password never sits in an environment variable or a ConfigMap. Graxa
-resolves the references once at startup.
-
-`graxa-dlq.kafka.principal` (optional) only names the app's principal in the ACL hints
-the page shows, for example "No Write ACL for graxa-dlq on …".
+The app adds its own reading and transaction settings on top (`read_committed`, no
+auto-commit, `acks=all`, idempotence, `transactional.id`). Use a separate
+`graxa-dlq.transactional-id` for each instance that runs at the same time, or one
+fences the other's producer. `graxa-dlq.kafka.principal` (optional) only names the app's
+principal in the ACL hints the page shows, for example "No Write ACL for graxa-dlq on …".
 
 ### Kafka permissions
 
@@ -268,135 +250,148 @@ app Write on it. The page shows **No write access** until both are in place.
 
 ## Using the screens
 
-The **Messages** and **History** tabs sit beside **Gx DLQ Manager** and the Graxa logo in the
-top bar. The highlighted tab uses the full content width. Switching tabs runs a fresh
-search from the first page. Both tabs share the DLQ and date range, and
-each remembers its own filters for that DLQ. The top bar also shows the cluster label, so you
-always see which cluster you are working on, and a person icon that opens the **account menu**:
-who is signed in, **Time zone**, **Auto-refresh**, the light/dark theme and, when
-[`identity.logout-url`](#sign-out) is set, **Sign out**. Every setting there is remembered in
-this browser. The top bar wraps on narrow screens. Message details open on the right. Press Escape to close them.
+### Layout
 
-Use **DLQ topic** in the filter bar to switch queues by topic name.
-**Source topic** lists names seen in the configured source header (for example
-`__dlq.errors.topic`) as you scan pages of this DLQ. You can also enter a
-name directly. The list is independent of re-drive permissions. With no
-configured targets, one banner explains why re-drive is off. You can still
-browse, archive and view history. While re-drive is off, messages that have
-neither been archived nor re-driven appear as **Pending** in the table, drawer
-and status filter. **Destination** in Messages and
-the drawer shows the output the converter selected (the `target.topic` error header). Re-drive sends the original
-bytes back to the source topic instead.
+- The **Messages** and **History** tabs sit in the top bar beside **Gx DLQ Manager** and the
+  Graxa logo. The highlighted tab uses the full content width. Switching tabs runs a fresh
+  search from the first page.
+- Both tabs share the DLQ and the date range, and each remembers its own filters for that DLQ.
+- The top bar shows the cluster label, so you always see which cluster you are working on,
+  and a person icon that opens the **account menu**: who is signed in, **Time zone**,
+  **Auto-refresh**, the light/dark theme and, when [`identity.logout-url`](#sign-out) is set,
+  **Sign out**. Every setting there is remembered in this browser. The top bar wraps on
+  narrow screens.
+- Message details open in a drawer on the right. Press Escape to close it.
+- While the server handles a request, a spinner blocks clicks in the content area and the
+  top progress bar stays visible.
 
-**Range** before From/To picks a rolling window: **Last 15 min**, **1 h**, **6 h**, **24 h**,
-**7 days** or **30 days**. With a window chosen, every search, refresh and auto-refresh moves both
-From and To to the current time. Editing From or To by hand switches to **Custom**: your dates
-stay as entered and only an untouched To follows the current time. Range is shared by both tabs
-and remembered in this browser; a new browser starts at `ui.default-range`.
+### Filters and searching
 
-The round arrow button at the end of the filter bar searches again from the first page.
-**Auto-refresh** in the account menu repeats that for the open tab every 5 s, 10 s, 30 s, 1 min or
-5 min (the choices come from `ui.auto-refresh-options`; default **Off**). It is one setting
-for both tabs: only the tab you are looking at refreshes, and your choice is remembered in this
-browser. To never undo your work, it **pauses** while rows are selected, a later
-page is shown, the message drawer is open or a confirmation dialog is open, and resumes on its
-own afterwards. A fixed **To** time stays fixed, so set none if you want new messages to appear.
-Each refresh scans the DLQ again (up to `ui.scan-limit` records), so prefer longer intervals
-on big queues. An open page with auto-refresh on keeps its session alive.
+- **DLQ topic** switches queues by topic name.
+- **Source topic** lists names seen in the configured source header (for example
+  `__dlq.errors.topic`) as you scan pages of this DLQ. You can also enter a name directly.
+  The list is independent of re-drive permissions.
+- **Reason** offers the DLQ's `reasons` setting.
+- **Range** before From/To picks a rolling window: **Last 15 min**, **1 h**, **6 h**,
+  **24 h**, **7 days** or **30 days**. With a window chosen, every search, refresh and
+  auto-refresh moves both From and To to the current time. Editing From or To by hand
+  switches to **Custom**: your dates stay as entered and only an untouched To follows the
+  current time. Range is shared by both tabs and remembered in this browser; a new browser
+  starts at `ui.default-range`.
+- **Status** defaults to **All**. **Pending** excludes archived, re-driven and blocked rows.
+  **Blocked** includes missing source headers, sources outside the allow-list, missing
+  topics and denied writes. **Archived**, **Re-driven** and **Blocked** may overlap. Status
+  follows the selection box, and is applied during scanning alongside Reason, so the scan
+  limit still applies even if no rows match.
+- Changing a dropdown or completing a date and time searches from the first page. Set dates
+  in the displayed time zone. **Key contains**, **User** and **Target topic** search one
+  second after you stop typing, or immediately on Enter.
+- Each new search moves **To** to the current time until you edit it. Your chosen end time
+  then stays fixed across searches and tab changes.
+- The round arrow (**Refresh**) at the end of the filter bar repeats the search from the
+  first page without changing a filter.
 
-**Status** defaults to **All**. **Pending** excludes archived, re-driven and
-blocked rows. **Blocked** includes missing source headers, sources outside the
-allow-list, missing topics and denied writes. **Archived**, **Re-driven** and
-**Blocked** may overlap. Archived rows are not re-drivable until unarchived. Status is applied during scanning alongside Reason,
-so the scan limit still applies even if no rows match.
-Status follows the selection box. Hover over **Re-driven** to see who re-drove the record and when.
-The Messages tab shows the newest failure first on each page. History shows
-the newest action first. Scroll the History table horizontally to see all columns
-on narrower screens. Click a column heading to sort the current page
-ascending, then descending.
-A third click clears the saved sort and restores the default order. Each tab
-remembers its own sort across searches, refreshes, tab changes and reloads.
-Pagination still follows the original order. Each new page is sorted locally.
-**Previous page** returns to the preceding cursor, including after **Continue**.
-A new search clears the list of previous pages.
+### Auto-refresh
 
-On both tabs, changing a dropdown or completing a date and time searches
-from the first page. Set dates in the displayed time zone. **Key contains**,
-**User** and **Target topic** search one second after you stop typing or immediately
-on Enter. Use the **Refresh** icon to repeat a search without changing a filter.
-Each new search updates **To** to the current time until you edit it. Your
-chosen end time then stays fixed across searches and tab changes.
+**Auto-refresh** in the account menu repeats that search for the open tab every 5 s, 10 s,
+30 s, 1 min or 5 min (the choices come from `ui.auto-refresh-options`; default **Off**). It
+is one setting for both tabs: only the tab you are looking at refreshes, and your choice is
+remembered in this browser. To never undo your work, it **pauses** while rows are selected,
+a later page is shown, the message drawer is open or a confirmation dialog is open, and
+resumes on its own afterwards. A fixed **To** time stays fixed, so set none if you want new
+messages to appear. Each refresh scans the DLQ again (up to `ui.scan-limit` records), so
+prefer longer intervals on big queues. An open page with auto-refresh on keeps its session
+alive.
 
-Click a row to re-read its
-exact offset. The drawer shows the error, message and grouped headers as text.
-**Pretty** switches between formatted and raw text. With `value-format: auto` (the
-default) it formats XML or JSON, whichever the value is, and shows anything else as is:
-plain text, CSV, Avro or other binary data (a share group DLQ can hold any record). Set
-`xml`, `json` or `text` to force one. XML indentation skips
-subtrees containing direct text, CDATA or `xml:space="preserve"`. XML deeper
-than 128 levels, malformed input and values above the pretty-print limit
-appear raw with a note. Values that are not UTF-8 are never formatted: the drawer
-shows them as is, keeping readable text and escaping only the other bytes, for example
-`caf\xe9-1006`.
+### The table
 
-Opening the drawer sends only the preview for long values. **Show all** loads
-the complete text in the selected view. **Copy** requests the full raw text
-even when Pretty is selected or the preview is truncated. If the browser
-blocks clipboard access, turn off Pretty, choose Show all and copy manually.
+- Messages shows the newest failure first on each page; History shows the newest action
+  first. Scroll the History table horizontally to see all columns on narrower screens.
+- Click a column heading to sort the current page ascending, then descending. A third click
+  clears the saved sort and restores the default order. Each tab remembers its own sort
+  across searches, refreshes, tab changes and reloads. Pagination still follows the original
+  order; each new page is sorted locally.
+- A search stops after `ui.scan-limit` records and offers **Continue**. **Previous page**
+  returns to the preceding cursor, including after **Continue**. A new search clears the list
+  of previous pages.
+- **Destination** shows the output the converter selected (the `target.topic` error header).
+  Re-drive sends the original bytes back to the source topic instead.
+- Hover over **Re-driven** to see who re-drove the record and when, and over **Archived** for
+  the user, time and note.
+- With no configured targets, one banner explains why re-drive is off. You can still browse,
+  archive and view history, and messages that have neither been archived nor re-driven
+  appear as **Pending** in the table, the drawer and the status filter.
 
-Confirmation and result dialogs identify each message by key, DLQ topic,
-partition and offset. **Select all on page** includes greyed-out blocked rows. **Archive** counts
-all selected rows. Confirm with an optional plain-text note of up to 500
-characters. A live counter and field error flag oversized notes and prevent
-confirmation until corrected. Already archived rows keep their note. Hover over **Archived**
-for the user, time and note. **Unarchive** counts only archived rows and asks
-for confirmation. Both actions are also available in the message drawer and
-use the same page and action limits as re-drive.
+### Message details
 
-**Re-drive** counts eligible rows that have never been re-driven. If only
-repeats are eligible, the button changes to **Re-drive again** with the repeat
-count. You must still opt in using the checkbox in the dialog. Its confirmation groups skipped rows by
-reason and lists archived messages with the user and note. **Archived messages
-cannot be re-driven**: they are greyed out and skipped, and the drawer disables
-**Re-drive this message**. Unarchive them first. Review the destinations before confirming.
-Check **Re-drive again** only to include previously
-re-driven records. A malformed count header skips just that record. The result
-lists each offset. If commit throws any exception, including a timeout or
-interruption, the outcome is unknown. The server closes the producer with a
-one-second timeout. Check **History**. The affected records stay blocked for
-re-drive (including **Re-drive again**), archive and unarchive until the Kafka
-transaction timeout has elapsed and a fresh audit catch-up succeeds. The server
-initializes the replacement producer before that check. A committed re-drive
-requires **Re-drive again**. If no action was committed, normal eligibility applies.
+Click a row to re-read its exact offset. The drawer shows the error, the message and its
+grouped headers as text.
 
-History filters by latest action, action time, user and re-drive target.
-**User** and **Target topic** offer sorted suggestions from the selected DLQ’s
-audit history across all pages and dates. Pick a suggestion or type any part
-of a value. Matching ignores case.
-A dash indicates that a record has no re-drive destination or copy. Open a row for the original
-message or, after expiry, its audit details. Permissions and retention floors are
-re-checked in the background every minute (`access.refresh-interval`); the next search or
-refresh shows the result. If a check fails, the banner identifies the
-affected topics and time. Cached results remain visible and re-drive is disabled
-until a successful check. The spinner blocks clicks in the content area while
-the server handles a request. The top progress bar remains visible.
+- **Pretty** switches between formatted and raw text. With `value-format: auto` (the
+  default) it formats XML or JSON, whichever the value is, and shows anything else as is:
+  plain text, CSV, Avro or other binary data (a share group DLQ can hold any record). Set
+  `xml`, `json` or `text` to force one. XML indentation skips subtrees containing direct
+  text, CDATA or `xml:space="preserve"`. XML deeper than 128 levels, malformed input and
+  values above the pretty-print limit appear raw with a note.
+- Values that are not UTF-8 are never formatted: the drawer shows them as is, keeping
+  readable text and escaping only the other bytes, for example `caf\xe9-1006`.
+- Opening the drawer sends only the preview for long values. **Show all** loads the complete
+  text in the selected view. **Copy** requests the full raw text even when Pretty is selected
+  or the preview is truncated. If the browser blocks clipboard access, turn off Pretty,
+  choose Show all and copy manually.
 
-The time zone initially follows the browser, falling back to `ui.display-zone`.
-The account menu lets you change the zone without changing the search instants.
-Changing zones updates the table, banners and open drawer without rescanning the DLQ.
-The browser remembers the time zone, theme and selected tab in `dlq-tz`,
-`dlq-theme` and `dlq-tab`.
-The `dlq-sort-messages` and `dlq-sort-history` cookies store the column ID and
-direction, and `dlq-auto-refresh` and `dlq-range` the auto-refresh and time range choices.
-The server reads all seven cookies. They last one year and use
+### Archive and re-drive
+
+Confirmation and result dialogs identify each message by key, DLQ topic, partition and
+offset. **Select all on page** includes greyed-out blocked rows. Archive, Unarchive and
+Re-drive are also available in the message drawer, and all use the same page and action
+limits.
+
+- **Archive** counts all selected rows. Confirm with an optional plain-text note of up to
+  500 characters; a live counter and field error flag oversized notes and prevent
+  confirmation until corrected. Already archived rows keep their note.
+- **Unarchive** counts only archived rows and asks for confirmation.
+- **Re-drive** counts eligible rows that have never been re-driven. If only repeats are
+  eligible, the button changes to **Re-drive again** with the repeat count; you must still
+  opt in with the checkbox in the dialog. Check **Re-drive again** only to include
+  previously re-driven records. The confirmation groups skipped rows by reason and lists
+  archived messages with the user and note. Review the destinations before confirming.
+- **Archived messages cannot be re-driven**: they are greyed out and skipped, and the drawer
+  disables **Re-drive this message**. Unarchive them first.
+- A malformed count header skips just that record. The result lists each offset.
+- **Unknown outcome.** If the commit throws any exception, including a timeout or
+  interruption, the outcome is unknown: the server closes the producer with a one-second
+  timeout, and you should check **History**. The affected records stay blocked for re-drive
+  (including **Re-drive again**), archive and unarchive until the Kafka transaction timeout
+  has elapsed and a fresh audit catch-up succeeds. The server initializes the replacement
+  producer before that check. A committed re-drive then requires **Re-drive again**; if no
+  action was committed, normal eligibility applies.
+
+### History
+
+History filters by latest action, action time, user and re-drive target. **User** and
+**Target topic** offer sorted suggestions from the selected DLQ's audit history across all
+pages and dates. Pick a suggestion or type any part of a value; matching ignores case. A
+dash means a record has no re-drive destination or copy. Open a row for the original message
+or, after expiry, its audit details.
+
+Permissions and retention floors are re-checked in the background every minute
+(`access.refresh-interval`); the next search or refresh shows the result. If a check fails,
+the banner identifies the affected topics and time. Cached results remain visible and
+re-drive is disabled until a successful check.
+
+### Time zone and browser preferences
+
+The time zone initially follows the browser, falling back to `ui.display-zone`. The account
+menu lets you change the zone without changing the search instants: the table, banners and
+open drawer update without rescanning the DLQ.
+
+The browser remembers its choices in seven cookies: `dlq-tz` (time zone), `dlq-theme`,
+`dlq-tab`, `dlq-sort-messages` and `dlq-sort-history` (column ID and direction),
+`dlq-auto-refresh` and `dlq-range`. The server reads all of them. They last one year and use
 path `/`, `SameSite=Strict`, `Secure` and `HttpOnly`. Chrome keeps them on a local
-`http://127.0.0.1` run; browsers that require HTTPS for Secure
-cookies may discard preferences there.
-Clearing a sort deletes its cookie. Invalid sort preferences are ignored.
-
-All sessions share `ui.consumer-pool-size` browsing consumers and one transactional
-producer. Each search or exact read borrows a consumer exclusively. The audit
-reader remains separate. Failed clients are replaced on the next use.
+`http://127.0.0.1` run; browsers that require HTTPS for Secure cookies may discard
+preferences there. Clearing a sort deletes its cookie. Invalid sort preferences are ignored.
 
 ## Browsing and re-drive
 
@@ -408,6 +403,10 @@ range on each record, so a late timestamp cannot hide later offsets with earlier
 timestamps. A later page can contain newer messages. The next cursor
 resumes at each partition's first unconsumed offset, even when no records match
 before `ui.scan-limit`.
+
+All sessions share `ui.consumer-pool-size` browsing consumers and one transactional
+producer. Each search or exact read borrows a consumer exclusively. The audit reader
+remains separate. Failed clients are replaced on the next use.
 
 The server serializes actions, catches up the audit map, refreshes permissions
 and re-reads the selected DLQ offsets. An incomplete access refresh blocks
@@ -438,6 +437,8 @@ the first available source in the order shown below.
 | `by` | Signed-in user |
 | `at` | Re-drive time in UTC, ISO-8601 |
 | `original.timestamp` | Epoch milliseconds from the prior re-drive header, then the error header, then the DLQ record timestamp |
+
+### Attempt, Deliveries and Re-drives
 
 Two counters describe different things, so a message on its second round shows
 **Attempt 2** next to **Deliveries 1**:
@@ -517,23 +518,11 @@ find the messages (filter by reason and time) → open one and read the error �
 **producer**, the **route** or the **schema** → re-drive a few → check the output → re-drive
 the rest, or **archive** with a note what can't be fixed.
 
-| Reason | Meaning | Usually fixed in |
-|---|---|---|
-| `XML_MALFORMED` | not valid XML or not UTF-8 (original bytes kept) | the producer (re-driving the same bytes fails again) |
-| `SELECTOR_MISSING` / `SELECTOR_REPEATED` | the value the route splits on is missing / appears twice | the producer, or the route's `select` |
-| `KEY_MISSING` / `KEY_REPEATED` | the XML value the route takes the Kafka key from is missing / appears twice | the producer, or the route's `key` |
-| `SELECTOR_UNKNOWN` | no case matched that value | the route: add a case or a `default` case |
-| `RECORD_PATH_NOT_FOUND` | the record part of the XML isn't where `recordPath` points | the route (`recordPath`) or the producer |
-| `FIELD_MISSING` | a required field is missing | the schema (make it optional), a `rename`, or the producer |
-| `OUTPUT_TOO_LARGE` | the converted record is larger than the destination topic accepts | the limits (the output topic's `max.message.bytes`; `max.request.size` with the DLQ topic at least as large) or the route (capture less) |
-| `VALUE_INVALID` | a value doesn't fit its type ("abc" for a number, a bad time) | the producer, or the schema's type |
-| `SHAPE_INVALID` | wrong structure (text broken up by tags, text where a group is expected) | the schema (`#text`, record/list) or the producer |
-| `UNKNOWN_FIELDS` | fields the schema doesn't know, on a route with `unknown-fields: strict` | the schema (add optional fields), or switch the route to `capture` |
-
-Details, examples and the commands to check a fix offline (`validate-routes.sh`,
-`dry-run.sh` on the original XML): [graxa-convert CONFIG.md, "From DLQ reason to config
-change"](../graxa-convert/CONFIG.md#from-dlq-reason-to-config-change). Schema changes need
-a graxa-convert restart before re-driving.
+Each reason code, what causes it and where it is fixed (the producer, the route or the
+schema) is in [graxa-convert CONFIG.md · DLQ reasons](../graxa-convert/CONFIG.md#dlq-reasons),
+with worked examples and the commands to check a fix offline (`validate-routes.sh`,
+`dry-run.sh` on the original XML). Schema changes need a graxa-convert restart before
+re-driving.
 
 Good to know:
 - **Setup problems never reach the DLQ.** A missing topic or schema, or an invalid
@@ -544,7 +533,7 @@ Good to know:
   `allowed-targets` equal to them, plus a Write ACL for the app on each. A re-driven
   message is routed again, so a fixed route sends it to the right place.
 - **The Reason filter** lists `dlqs[].reasons` from the config. When graxa-convert gets a new
-  reason code, add it there and to this table.
+  reason code, add it there.
 
 ## Audit and history
 

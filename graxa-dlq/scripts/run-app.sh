@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run graxa-dlq on this machine as a single local user against a Kafka cluster.
 # Defaults to the repository's `docker compose` broker (localhost:9092, PLAINTEXT).
-# Other clusters: export GRAXA_KAFKA_* variables or GRAXA_KAFKA_CONFIG_FILE first (README.md).
+# Other clusters: export GRAXA_KAFKA_* variables or GRAXA_KAFKA_CONFIG_FILE first (docs/connecting.md).
 # Requires JDK 21. Keep credentials off the command line.
 set +x
 set -euo pipefail

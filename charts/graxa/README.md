@@ -115,7 +115,7 @@ Put the routes in the values file as `convert.routes: |` (a multi-line string).
 
 Both apps pass client properties through unchanged, so SASL/PLAIN, SCRAM, OAUTHBEARER, mTLS
 and Schema Registry basic, bearer (OAuth) or mTLS auth all work
-([examples](../../README.md#connecting-to-your-cluster)).
+([examples](../../docs/connecting.md)).
 
 ```yaml
 convert:
@@ -146,6 +146,8 @@ People sign in at a proxy in the same pod. It passes their name in a trusted hea
 app listens only on `127.0.0.1`, so nothing can reach it around the proxy. The account
 menu's **Sign out** goes to the proxy's sign-out path (`dlq.proxy.logoutUrl`, `auto` by
 default). Full background: [graxa-dlq · Authentication](../../graxa-dlq/README.md#authentication).
+
+Keys in this table are under `dlq.proxy`.
 
 | `dlq.proxy.type` | Who signs in | You provide |
 |---|---|---|
@@ -184,7 +186,9 @@ For `openshift`, the Secret's `cookie-secret` can be any non-empty value (for ex
 rule does not apply. The chart's ServiceAccount carries the OAuth redirect annotation that
 sends people back to the Route after login. To use your own (`serviceAccount.create: false`
 and `serviceAccount.name`), annotate it yourself:
-`serviceaccounts.openshift.io/oauth-redirectreference.primary: '{"kind":"OAuthRedirectReference","apiVersion":"v1","reference":{"kind":"Route","name":"<release>-graxa-dlq"}}'`.
+`serviceaccounts.openshift.io/oauth-redirectreference.primary: '{"kind":"OAuthRedirectReference","apiVersion":"v1","reference":{"kind":"Route","name":"<route>"}}'`,
+where `<route>` is the Route's name: `graxa-dlq` for a release named `graxa` (or any release
+name containing `graxa`), otherwise `<release>-graxa-dlq`. `kubectl get route` shows it.
 
 The single-user `local` profile of the Docker Compose demo is refused on Kubernetes on
 purpose: the app stops at startup when it sees one.

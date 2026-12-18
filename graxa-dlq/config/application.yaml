@@ -58,6 +58,7 @@ graxa-dlq:
       error-header-prefix: "__dlq.graxa.errors."
       redrive-header-prefix: "__dlq.graxa.redrive."  # count/from/by/at/original.timestamp
       # Reason filter values; optional, leave out when the records carry no reason.
+      # graxa-convert's codes: graxa-convert/CONFIG.md, "DLQ reasons". Keep this list in step.
       reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID,
                 SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                 UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED, OUTPUT_TOO_LARGE]

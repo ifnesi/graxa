@@ -29,16 +29,16 @@ flowchart LR
 
 | I want to… | Read |
 |---|---|
-| Understand the converter: message flow, DLQ, authentication, running and deploying it | [graxa-convert/README.md](graxa-convert/README.md) |
-| Write or change `routes.yaml`: every setting, matchers, keys, error reasons, worked examples | [graxa-convert/CONFIG.md](graxa-convert/CONFIG.md) |
-| Look up the route grammar quickly | [CONFIG.md · Route grammar](graxa-convert/CONFIG.md#route-grammar) |
-| Draft an Avro schema and routes from XML samples, a live topic or an XSD | [Offline tools](#offline-tools-from-xml-to-a-schema-and-routes) below, then [CONFIG.md · SuggestSchema](graxa-convert/CONFIG.md#suggestschema-cli-options) and [Schema from an XSD](graxa-convert/CONFIG.md#schema-from-an-xsd) |
-| Check routes and samples offline before deploying | [CONFIG.md · ValidateRoutes and DryRun](graxa-convert/CONFIG.md#validateroutes-and-dryrun-offline) |
-| Fix a message that landed in the DLQ | [CONFIG.md · From DLQ reason to config change](graxa-convert/CONFIG.md#from-dlq-reason-to-config-change) |
-| Browse, re-drive and audit DLQ messages; auto-refresh | [graxa-dlq/README.md](graxa-dlq/README.md) |
-| Sign people in and out of the Gx DLQ Manager (OIDC via a login proxy) | [graxa-dlq README · Authentication](graxa-dlq/README.md#authentication), [Sign out](graxa-dlq/README.md#sign-out) |
+| Try it on my laptop | [Quick start](#quick-start), then [examples/README.md](examples/README.md) |
+| Understand the converter: message flow, DLQ headers, size limits, running and deploying it | [graxa-convert/README.md](graxa-convert/README.md) |
+| Write or change `routes.yaml`: every setting, how XML maps to Avro | [graxa-convert/CONFIG.md](graxa-convert/CONFIG.md) ([route grammar](graxa-convert/CONFIG.md#route-grammar)) |
+| Copy a complete, tested configuration | [graxa-convert/WORKED-EXAMPLES.md](graxa-convert/WORKED-EXAMPLES.md) |
+| Draft an Avro schema and routes from XML samples, a live topic or an XSD | [Offline tools](#offline-tools-from-xml-to-a-schema-and-routes) below, then [CONFIG.md · Offline tools](graxa-convert/CONFIG.md#offline-tools) |
+| Know why a message landed in the DLQ and what to change | [CONFIG.md · DLQ reasons](graxa-convert/CONFIG.md#dlq-reasons) |
+| Browse, re-drive, archive and audit DLQ messages | [graxa-dlq/README.md](graxa-dlq/README.md) |
+| Sign people in and out of the Gx DLQ Manager (OIDC via a login proxy) | [graxa-dlq README · Authentication](graxa-dlq/README.md#authentication) |
+| Connect either app to a secured Kafka or Schema Registry | [docs/connecting.md](docs/connecting.md) |
 | Install on Kubernetes or OpenShift with Helm (login proxy, Ingress or Route included) | [charts/graxa/README.md](charts/graxa/README.md) |
-| Try the example logistics and payments messages | [examples/README.md](examples/README.md) |
 | Get editor completion and validation for routes | [graxa-convert/routes.schema.json](graxa-convert/routes.schema.json) (JSON Schema) |
 
 ## Configuring routes at a glance
@@ -94,8 +94,8 @@ The payments route is shortened here: the full rename list is in
 Field mapping comes from the Avro schema itself (same names, or `rename`), including nested
 records, arrays, maps, enums, nullable unions, exact decimals, dates, times, UUIDs and timestamps. Anything that does not
 fit goes to `graxa.dlq` unchanged with a reason such as `FIELD_MISSING`, `VALUE_INVALID` or
-`SELECTOR_UNKNOWN`. The full reference with eight worked examples is in
-[graxa-convert/CONFIG.md](graxa-convert/CONFIG.md#worked-examples).
+`SELECTOR_UNKNOWN`. Every setting is in [graxa-convert/CONFIG.md](graxa-convert/CONFIG.md),
+and eight tested configurations are in [WORKED-EXAMPLES.md](graxa-convert/WORKED-EXAMPLES.md).
 
 ## Quick start
 
@@ -169,84 +169,21 @@ The renames are found for you: `referenceText` is the text of
 `<reference type="BOL">NRSL224518873</reference>`, and `handling-instructions` is not a valid
 Avro name.
 
-Or from an XSD, with the samples filling its open parts. The report flags what needs a
-decision, such as an `xs:decimal` without `totalDigits` (mapped to `double` until you give it
-an exact `decimal(P,S)`):
-
-```bash
-scripts/suggest-schema.sh --xsd ../examples/logistics/xsd/shipment-event.xsd --root ShipmentEvent \
-  --wildcard-elements single --array-fields seal --unknown-fields capture:extras \
-  --out /tmp/shipments-xsd ../examples/logistics/samples
-```
-
-Then check the routes and replay samples before anything touches a cluster:
-
-```bash
-scripts/validate-routes.sh ../examples/routes.yaml --schemas ../examples/schemas
-scripts/dry-run.sh ../examples/routes.yaml --schemas ../examples/schemas \
-  --from payments.credit-transfers.xml --summary ../examples/payments
-```
-
-The whole workflow, split feeds, envelopes and live-topic sampling:
-[graxa-convert README · Offline workflow](graxa-convert/README.md#offline-workflow) and
-[CONFIG.md · SuggestSchema CLI options](graxa-convert/CONFIG.md#suggestschema-cli-options).
+Then `validate-routes.sh` and `dry-run.sh` check the routes and replay
+samples before anything touches a cluster. A quick tour of all three:
+[graxa-convert README · Offline tools](graxa-convert/README.md#offline-tools); every option:
+[CONFIG.md · Offline tools](graxa-convert/CONFIG.md#offline-tools).
 
 ## Connecting to your cluster
 
-Both apps pass Kafka and Schema Registry client properties through **unchanged**, so every
-mechanism the Apache Kafka and Confluent clients support works: SASL/PLAIN, SCRAM,
-OAUTHBEARER (OAuth 2 / OIDC), mTLS, Kerberos, and Schema Registry basic auth, bearer
-tokens (OAuth) or mTLS. Confluent Platform, Confluent Cloud and Apache Kafka alike.
-
-| Source | Kafka | Schema Registry (graxa-convert only) |
-|---|---|---|
-| Properties file | `GRAXA_KAFKA_CONFIG_FILE=/etc/graxa/kafka.properties` | `GRAXA_SR_CONFIG_FILE=/etc/graxa/schema-registry.properties` |
-| Environment (overrides the file) | `GRAXA_KAFKA_<PROPERTY>` | `GRAXA_SR_<PROPERTY>` |
-
-Environment names map to property names by lower-casing and `_` → `.` (`__` → `_`,
-`___` → `-`): `GRAXA_KAFKA_SASL_MECHANISM` → `sasl.mechanism`,
-`GRAXA_SR_BEARER_AUTH_CLIENT_ID` → `bearer.auth.client.id`.
-Keep secrets out of variables with Kafka config providers:
-
-```properties
-config.providers=file
-config.providers.file.class=org.apache.kafka.common.config.provider.FileConfigProvider
-sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required \
-  username="graxa" password="${file:/etc/graxa/secrets.properties:kafka.password}";
-```
-
-OAuth example (Kafka and Schema Registry):
-
-```properties
-# kafka.properties
-bootstrap.servers=broker:9093
-security.protocol=SASL_SSL
-sasl.mechanism=OAUTHBEARER
-sasl.login.callback.handler.class=org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginCallbackHandler
-sasl.oauthbearer.token.endpoint.url=https://idp.example.com/oauth2/token
-sasl.jaas.config=org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginModule required \
-  clientId="graxa-convert" clientSecret="${file:/etc/graxa/secrets.properties:client.secret}" scope="kafka";
-# Confluent Cloud adds: extension_logicalCluster="lkc-..." extension_identityPoolId="pool-..."
-
-# schema-registry.properties
-schema.registry.url=https://schema-registry.example.com
-bearer.auth.credentials.source=OAUTHBEARER
-bearer.auth.issuer.endpoint.url=https://idp.example.com/oauth2/token
-bearer.auth.client.id=graxa-convert
-bearer.auth.client.secret=${file:/etc/graxa/secrets.properties:client.secret}
-bearer.auth.scope=schema_registry
-# Confluent Cloud adds: bearer.auth.logical.cluster=lsrc-... bearer.auth.identity.pool.id=pool-...
-```
-
-Kafka 4.x clients only fetch tokens from allowed URLs: add
-`-Dorg.apache.kafka.sasl.oauthbearer.allowed.urls=https://idp.example.com/oauth2/token`
-to `JAVA_OPTS`. More examples: [graxa-convert/README.md](graxa-convert/README.md#authentication).
+Both apps pass Kafka and Schema Registry client properties to the clients **unchanged**, so
+every mechanism they support works, on Confluent Platform, Confluent Cloud or Apache Kafka.
+Settings, secrets and examples for each mechanism: [docs/connecting.md](docs/connecting.md).
 
 People sign in to graxa-dlq through any OIDC provider (Keycloak, Entra ID, Okta, Google…)
-via an authenticating proxy such as oauth2-proxy: see [graxa-dlq/README.md](graxa-dlq/README.md#authentication).
-The app stores no passwords. Set `graxa-dlq.identity.logout-url` to show a **Sign out** button
-([Sign out](graxa-dlq/README.md#sign-out)). The Docker Compose demo has no login and no Sign out:
-it uses a fixed user, `local-tester`.
+via an authenticating proxy such as oauth2-proxy, and the app stores no passwords:
+see [graxa-dlq/README.md](graxa-dlq/README.md#authentication). The Docker Compose demo has
+no login: it uses a fixed user, `local-tester`.
 
 ## Deploying
 
@@ -273,7 +210,7 @@ graxa-common/    Kafka / Schema Registry client configuration shared by both app
 graxa-convert/   the converter (Kafka Streams) and its offline tools (scripts/)
 graxa-dlq/       the Gx DLQ Manager (Spring Boot + Vaadin)
 charts/graxa/    Helm chart for both apps
-docs/            logo, favicon and screenshots
+docs/            connecting.md (client settings for both apps), logo, favicon, screenshots
 examples/        realistic example messages, XSDs, Avro schemas and routes
 deploy/          Kustomize base for graxa-convert
 ```

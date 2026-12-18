@@ -34,7 +34,7 @@ class ConfigReferenceTest {
     ConfigReferenceTest() throws Exception {}
 
     @Test void everyWorkedExampleValidatesAndReplaysExactly() throws Exception {
-        String doc = Files.readString(Path.of("CONFIG.md"));
+        String doc = Files.readString(Path.of("WORKED-EXAMPLES.md"));
         var reasons = EnumSet.noneOf(ConversionException.Reason.class);
         int examples = 0, inputs = 0;
         for (String section : doc.split("(?m)^### (?=\\d+\\. )")) {

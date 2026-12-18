@@ -38,7 +38,7 @@ tasks.processResources { from("routes.schema.json") }
 tasks.test {
     useJUnitPlatform { includeEngines("junit-jupiter", "jqwik") }
     // These reference tests read files outside src/test. Re-run when the examples or grammar change.
-    inputs.files("CONFIG.md", "routes.schema.json")
+    inputs.files("WORKED-EXAMPLES.md", "routes.schema.json")
     inputs.dir("../examples")
     inputs.dir("../deploy")
 }
