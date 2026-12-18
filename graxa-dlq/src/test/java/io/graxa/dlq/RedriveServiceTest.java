@@ -96,29 +96,41 @@ class RedriveServiceTest {
                 .doesNotContain("private note", "key-1");
     }
 
-    @Test void redriveAndArchivePreserveEachOther() {
+    @Test void archivedMessagesMustBeUnarchivedBeforeRedrive() {
         var archived = AuditRecord.initial(records.get(first)).withArchive(true, "bob", now, "keep me");
         when(audit.find("dead", 0, 1)).thenReturn(archived);
         var one = List.of(first);
+        int sentBefore = producer.history().size();
+        for (boolean again : List.of(false, true))
+            assertThat(service.redrive("dead", one, again, "alice").get(first))
+                    .isEqualTo(new RedriveService.Result(SKIPPED, MainLayout.ARCHIVED_BLOCK));
+        assertThat(producer.history()).hasSize(sentBefore);
+
+        service.archive("dead", one, false, "bob", null);
+        var unarchived = AuditRecord.parse(producer.history().getLast().value());
+        assertThat(unarchived.archived()).isFalse();
+        when(audit.find("dead", 0, 1)).thenReturn(unarchived);
         assertThat(service.redrive("dead", one, false, "alice").get(first).outcome()).isEqualTo(OK);
         var sent = AuditRecord.parse(producer.history().getLast().value());
-        assertThat(sent.archiveNote()).isEqualTo("keep me");
-        assertThat(sent.archivedBy()).isEqualTo("bob");
         assertThat(sent.action()).isEqualTo(AuditRecord.Action.REDRIVE);
         assertThat(sent.redrives()).isOne();
+        assertThat(sent.archivedBy()).isNull();
+    }
+
+    @Test void archivingKeepsRedriveHistory() {
+        var one = List.of(first);
+        assertThat(service.redrive("dead", one, false, "alice").get(first).outcome()).isEqualTo(OK);
+        var sent = AuditRecord.parse(producer.history().getLast().value());
         when(audit.find("dead", 0, 1)).thenReturn(sent);
-        service.archive("dead", one, false, "bob", null);
-        var cleared = AuditRecord.parse(producer.history().getLast().value());
-        assertThat(cleared.redrivenBy()).isEqualTo("alice");
-        assertThat(cleared.targetOffset()).isEqualTo(sent.targetOffset());
-        when(audit.find("dead", 0, 1)).thenReturn(cleared);
         service.archive("dead", one, true, "other", null);
         var latest = AuditRecord.parse(producer.history().getLast().value());
         assertThat(latest.actionBy()).isEqualTo("other");
+        assertThat(latest.archivedBy()).isEqualTo("other");
+        assertThat(latest.redrivenBy()).isEqualTo("alice");
         assertThat(latest.redrivenAt()).isEqualTo(sent.redrivenAt());
         assertThat(latest.redrives()).isOne();
         assertThat(latest.targetTopic()).isEqualTo("input");
-        assertThat(latest.archiveNote()).isNull();
+        assertThat(latest.targetOffset()).isEqualTo(sent.targetOffset());
     }
 
     @Test void archiveLimitsStaleActionsAndTransactionFailure() {
@@ -340,6 +352,10 @@ class RedriveServiceTest {
         assertThat(archived.redrives()).isZero();
         assertThat(archived.attempt()).isEqualTo(5);
         when(audit.find("dead", 0, 1)).thenReturn(archived);
+        service.archive("dead", selected, false, "alice", null); // re-drive needs it unarchived
+        var unarchived = AuditRecord.parse(producer.history().getLast().value());
+        assertThat(unarchived.attempt()).isEqualTo(5);
+        when(audit.find("dead", 0, 1)).thenReturn(unarchived);
         for (int n = 1; n <= 2; n++) {
             service.redrive("dead", selected, true, "alice");
             var events = producer.history();

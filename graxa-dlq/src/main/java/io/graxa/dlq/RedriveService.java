@@ -39,7 +39,7 @@ class RedriveService {
     private final Supplier<Producer<byte[], byte[]>> producers;
     private Producer<byte[], byte[]> producer;
     private boolean initialized;
-    private static final String UNKNOWN_REASON = "Outcome unknown, check History";
+    static final String UNKNOWN_REASON = "Outcome unknown, check History";
     private final Map<String, Instant> uncertainUntil = new HashMap<>();
 
     @Autowired RedriveService(DlqProperties config, AuditService audit, AccessService access,
@@ -148,6 +148,7 @@ class RedriveService {
         boolean archived = previous != null && previous.archived();
         if (action == ARCHIVE) return archived ? "Already archived" : null;
         if (action == UNARCHIVE) return archived ? null : "Not archived";
+        if (archived) return MainLayout.ARCHIVED_BLOCK;
         String reason = switch (check.status(message.dlq(), message.source(), previous != null && previous.redriven())) {
             case READY -> null;
             case REDRIVEN -> again ? null : "Already re-driven by " + previous.redrivenBy() + " at " + previous.redrivenAt();

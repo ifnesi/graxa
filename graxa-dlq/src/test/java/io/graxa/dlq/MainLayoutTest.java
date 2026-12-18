@@ -124,12 +124,15 @@ class MainLayoutTest {
         assertThat(button(app, "Re-drive (0)").isEnabled()).isFalse();
     }
 
-    @Test void archivedMessagesRemainEligibleAndNotesStayPlainText() {
+    @Test void archivedMessagesMustBeUnarchivedBeforeRedriveAndNotesStayPlainText() {
         var archived = AuditRecord.initial(good).withArchive(true, "alice", TO, "<b>done</b>");
         when(audit.find("dead", 0, 1)).thenReturn(archived);
+        var status = app.status(good, access.snapshot(), archived);
+        assertThat(status.selectable()).isFalse();
+        assertThat(status.detail()).isEqualTo(MainLayout.ARCHIVED_BLOCK);
         var dialog = new RedriveDialog(app, List.of(good), redrive, "tester");
-        assertThat(dialog.confirm.isEnabled()).isTrue();
-        assertThat(dialog.getElement().getTextRecursively()).contains("archived by alice: <b>done</b>");
+        assertThat(dialog.confirm.isEnabled()).isFalse();
+        assertThat(dialog.getElement().getTextRecursively()).contains("Archived by alice: <b>done</b>");
         assertThat(find(dialog, Checkbox.class)).isEmpty();
         var both = row.withArchive(true, "alice", TO, "done");
         var badges = find(app.badges(app.status(good, access.snapshot(), both), both), Span.class);
@@ -139,6 +142,8 @@ class MainLayoutTest {
         app.open(good.location(), null);
         var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
         assertThat(button(drawer, "Unarchive").isEnabled()).isTrue();
+        assertThat(button(drawer, "Re-drive this message").isEnabled()).isFalse();
+        assertThat(drawer.getElement().getTextRecursively()).contains(MainLayout.ARCHIVED_BLOCK);
         assertThat(drawer.getElement().getOuterHTML()).contains("&lt;b&gt;done&lt;/b&gt;");
     }
 
@@ -165,7 +170,7 @@ class MainLayoutTest {
         dialog.confirm.click();
         verify(redrive).archive("dead", List.of(denied.location()), true, "tester", "done");
         assertThat(dialog.getHeaderTitle()).isEqualTo("Archive results");
-        assertThat(dialog.getElement().getTextRecursively()).contains("key-2 · dead:0:2 — SKIPPED · already archived")
+        assertThat(dialog.getElement().getTextRecursively()).contains("key-2 · dead:0:2 - SKIPPED · already archived")
                 .doesNotContain("selected messages?");
         assertThat(dialog.getFooter().getElement().getTextRecursively()).isEqualTo("Close");
         var undo = new ArchiveDialog(app, List.of(denied), redrive, "tester", false);
@@ -793,6 +798,7 @@ class MainLayoutTest {
         var clock = mock(Clock.class);
         when(clock.instant()).thenReturn(TO);
         app = new MainLayout(config, access, audit, browser, history, redrive, clock, () -> "tester", build);
+        chooseRange(Duration.ZERO);   // Custom: From stays as it is
         var from = find(app, DateTimePicker.class).getFirst().getValue();
         var tabs = find(app, Tabs.class).getFirst();
         for (int i = 1; i <= 4; i++) {
@@ -806,6 +812,67 @@ class MainLayoutTest {
             if (i <= 2) verify(browser).page(eq("dead"), argThat(q -> now.equals(q.to())), eq(Map.of()));
             else verify(history).page(eq("dead"), any(), eq(now), any(), any(), any(), eq(0));
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private com.vaadin.flow.component.select.Select<Duration> select(String className) {
+        return find(app, com.vaadin.flow.component.select.Select.class).stream()
+                .filter(s -> s.hasClassName(className)).findFirst().orElseThrow();
+    }
+
+    private void chooseRange(Duration window) {
+        var range = select("range");
+        var old = range.getValue();
+        range.setValue(window);
+        ComponentUtil.fireEvent(range, new ComponentValueChangeEvent<>(range, range, old, true));
+    }
+
+    @Test void rangePresetsRollWithTimeOnBothTabsAndEditingSwitchesToCustom() {
+        var clock = mock(Clock.class);
+        when(clock.instant()).thenReturn(TO);
+        app = new MainLayout(config, access, audit, browser, history, redrive, clock, () -> "tester", build);
+        var range = select("range");
+        assertThat(range.getListDataView().getItems().map(range.getItemLabelGenerator()::apply)).containsExactly(
+                "Custom", "Last 15 min", "Last 1 h", "Last 6 h", "Last 24 h", "Last 7 days", "Last 30 days");
+        assertThat(range.getValue()).as("starts at ui.default-range").isEqualTo(Duration.ofHours(24));
+
+        chooseRange(Duration.ofHours(1));
+        verify(response).addCookie(argThat(c -> c.getName().equals(Preferences.RANGE) && c.getValue().equals("PT1H")));
+        var tabs = find(app, Tabs.class).getFirst();
+        for (int i = 1; i <= 4; i++) {
+            tabs.setSelectedIndex(i > 2 ? 1 : 0);
+            var now = TO.plusSeconds(60L * i);
+            when(clock.instant()).thenReturn(now);
+            refresh().click();
+            var fields = find(app, DateTimePicker.class);
+            assertThat(fields.getFirst().getValue()).isEqualTo(LocalDateTime.ofInstant(now.minus(Duration.ofHours(1)), app.zone));
+            assertThat(fields.getLast().getValue()).isEqualTo(LocalDateTime.ofInstant(now, app.zone));
+            assertThat(select("range").getValue()).as("shared by both tabs").isEqualTo(Duration.ofHours(1));
+            if (i <= 2) verify(browser).page(eq("dead"), argThat(q -> now.equals(q.to())
+                    && now.minus(Duration.ofHours(1)).equals(q.from())), eq(Map.of()));
+            else verify(history).page(eq("dead"), eq(now.minus(Duration.ofHours(1))), eq(now), any(), any(), any(), eq(0));
+        }
+
+        // Editing From by hand switches to Custom and keeps the dates as entered.
+        var from = find(app, DateTimePicker.class).getFirst();
+        var old = from.getValue();
+        from.setValue(old.minusDays(2));
+        ComponentUtil.fireEvent(from, new ComponentValueChangeEvent<>(from, from, old, true));
+        assertThat(select("range").getValue()).isEqualTo(Duration.ZERO);
+        verify(response).addCookie(argThat(c -> c.getName().equals(Preferences.RANGE) && c.getMaxAge() == 0));
+        when(clock.instant()).thenReturn(TO.plusSeconds(3600));
+        refresh().click();
+        assertThat(find(app, DateTimePicker.class).getFirst().getValue()).isEqualTo(old.minusDays(2));
+    }
+
+    @Test void rangeCookieIsRestoredOnReloadAndUnknownValuesFallBack() {
+        reload(new Cookie(Preferences.RANGE, "PT168H"));
+        assertThat(select("range").getValue()).isEqualTo(Duration.ofDays(7));
+        assertThat(find(app, DateTimePicker.class).getFirst().getValue())
+                .isEqualTo(LocalDateTime.ofInstant(TO.minus(Duration.ofDays(7)), app.zone));
+        reload(new Cookie(Preferences.RANGE, "PT2H"));
+        assertThat(select("range").getValue()).as("not offered: back to the default").isEqualTo(Duration.ofHours(24));
+        assertThat(TopicView.rangeLabel(Duration.ofDays(7))).isEqualTo("Last 7 days");
     }
 
     @Test void clientEditedEndStaysFixedAcrossSearchesAndTabChanges() {
@@ -843,7 +910,7 @@ class MainLayoutTest {
                 Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
         assertThat(restored.zone).isEqualTo(ZoneId.of("America/New_York"));
         var toggle = find(restored, Button.class).stream().filter(b -> b.hasClassName("theme-toggle")).findFirst().orElseThrow();
-        assertThat(toggle.getText()).isEmpty();
+        assertThat(toggle.getText()).isEqualTo("Light theme");
         assertThat(toggle.getAriaLabel()).contains("Switch to light theme");
         toggle.click();
         assertThat(toggle.getAriaLabel()).contains("Switch to dark theme");
@@ -913,8 +980,8 @@ class MainLayoutTest {
     @Test void incompleteAccessNamesTopicsAndTimeAndBlocksReDrive() {
         when(access.snapshot()).thenReturn(new AccessService.Snapshot(FROM, TO, Set.of("input", "dead"), true,
                 topics, Map.of()));
-        button(app, "Re-check access").click();
-        verify(access).refresh();
+        assertThat(find(app, Button.class)).noneMatch(b -> "Re-check access".equals(b.getText()));
+        app.refresh(); // the next search shows the background check's result
         assertThat(find(app, Div.class)).anyMatch(d -> d.hasClassName("access-banner")
                 && d.getText().contains("Access check incomplete for dead, input at " + app.time(TO)));
         assertThat(button(app, "Select all on page").isEnabled()).isFalse();
@@ -955,7 +1022,7 @@ class MainLayoutTest {
             });
         }
         assertThat(button(tables.getLast(), "Copy").isEnabled()).isFalse();
-        assertThat(button(drawer, "Re-drive this message").isEnabled()).isTrue();
+        assertThat(button(drawer, "Re-drive this message").isEnabled()).isFalse(); // archived: unarchive first
         assertThat(button(drawer, "Unarchive").isEnabled()).isTrue();
         assertThat(find(drawer, Checkbox.class).getFirst().isEnabled()).isFalse();
     }
@@ -985,7 +1052,7 @@ class MainLayoutTest {
         assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 2 · 0 entries");
         button(app, "Previous").click();
         verify(history, times(2)).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
-        assertThat(HistoryView.badge(null, null, false).getText()).isEqualTo("—");
+        assertThat(HistoryView.badge(null, null, false).getText()).isEqualTo("-");
         assertThat(HistoryView.badge(EXPIRED, "input", false).getText()).isEqualTo("Expired from input");
     }
 
@@ -1034,6 +1101,144 @@ class MainLayoutTest {
         assertThat(dialog.confirm.isEnabled()).isFalse();
         assertThat(new ArchiveDialog(app, selected, redrive, "tester", true).confirm.isEnabled()).isFalse();
         assertThat(new ArchiveDialog(app, List.of(good), redrive, "tester", true).confirm.isEnabled()).isTrue();
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void autoRefreshIsOptInRememberedAndPausesWhileSomeoneIsWorking() {
+        assertThat(select("auto-refresh").isVisible()).isFalse();
+        when(config.ui().autoRefreshOptions()).thenReturn(List.of(Duration.ofSeconds(5), Duration.ofMinutes(1)));
+        when(browser.read("dead", good.location())).thenReturn(Optional.of(good));
+        var layout = new MainLayout(config, access, audit, browser, history, redrive,
+                Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
+        var session = mock(VaadinSession.class);
+        var deployment = mock(DeploymentConfiguration.class);
+        when(session.hasLock()).thenReturn(true);
+        when(session.getConfiguration()).thenReturn(deployment);
+        var ui = new UI();
+        ui.getInternals().setSession(session);
+        UI.setCurrent(ui);
+        ui.add(layout);
+        assertThat(ui.getPollInterval()).as("off by default").isEqualTo(-1);
+
+        var every = (com.vaadin.flow.component.select.Select<Duration>) find(layout, com.vaadin.flow.component.select.Select.class)
+                .stream().filter(s -> s.hasClassName("auto-refresh")).findFirst().orElseThrow();
+        assertThat(every.isVisible()).isTrue();
+        assertThat(find(layout, com.vaadin.flow.component.select.Select.class).stream().filter(s -> s.hasClassName("auto-refresh")))
+                .as("one control in the top bar").hasSize(1);
+        assertThat(every.getParent().orElseThrow().hasClassName("settings-panel")).as("inside the account menu").isTrue();
+        assertThat(every.getLabel()).isEqualTo("Auto-refresh");
+        assertThat(every.getListDataView().getItems().map(every.getItemLabelGenerator()::apply))
+                .containsExactly("Off", "Every 5 s", "Every 1 min");
+        assertThat(every.getValue()).isEqualTo(Duration.ZERO);
+
+        layout.setAutoRefresh(Duration.ofSeconds(5));
+        assertThat(ui.getPollInterval()).isEqualTo(5000);
+        verify(response).addCookie(argThat(c -> c.getName().equals(Preferences.AUTO_REFRESH) && c.getValue().equals("PT5S")));
+
+        clearInvocations(browser);
+        layout.autoRefreshTick(ui);
+        verify(browser, times(1)).page(eq("dead"), any(), anyMap());
+
+        Grid<DlqMessage> grid = find(layout, Grid.class).getFirst();
+        grid.select(good);
+        layout.autoRefreshTick(ui);
+        verify(browser, times(1)).page(eq("dead"), any(), anyMap());
+        assertThat(grid.getSelectedItems()).as("selection kept").containsExactly(good);
+        grid.deselectAll();
+
+        layout.open(good.location(), null);
+        layout.autoRefreshTick(ui);
+        verify(browser, times(1)).page(eq("dead"), any(), anyMap());
+        layout.closeDrawer();
+
+        layout.autoRefreshTick(ui);
+        verify(browser, times(2)).page(eq("dead"), any(), anyMap());
+
+        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0))).thenReturn(List.of());
+        find(layout, Tabs.class).getFirst().setSelectedIndex(1);
+        clearInvocations(browser, history);
+        layout.autoRefreshTick(ui);
+        verify(history, times(1)).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
+        verify(browser, never()).page(eq("dead"), any(), anyMap());
+        assertThat(every.getValue()).as("one setting for both tabs").isEqualTo(Duration.ofSeconds(5));
+        assertThat(ui.getPollInterval()).isEqualTo(5000);
+
+        layout.setAutoRefresh(Duration.ZERO);
+        assertThat(ui.getPollInterval()).isEqualTo(-1);
+        layout.autoRefreshTick(ui);
+        verify(browser, never()).page(eq("dead"), any(), anyMap());
+        verify(history, times(1)).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
+        ui.remove(layout);
+        assertThat(ui.getPollInterval()).isEqualTo(-1);
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void autoRefreshCookieRestoresTheChoiceOnReloadForBothTabs() {
+        when(config.ui().autoRefreshOptions()).thenReturn(List.of(Duration.ofSeconds(5), Duration.ofSeconds(10)));
+        var session = mock(VaadinSession.class);
+        var deployment = mock(DeploymentConfiguration.class);
+        when(session.hasLock()).thenReturn(true);
+        when(session.getConfiguration()).thenReturn(deployment);
+        for (var tab : List.of("messages", "history")) {
+            reload(new Cookie(Preferences.AUTO_REFRESH, "PT10S"), new Cookie("dlq-tab", tab));
+            var ui = new UI();
+            ui.getInternals().setSession(session);
+            UI.setCurrent(ui);
+            ui.add(app);
+            var every = select("auto-refresh");
+            assertThat(every.getValue()).as(tab).isEqualTo(Duration.ofSeconds(10));
+            assertThat(ui.getPollInterval()).as(tab + ": the timer runs again after reload").isEqualTo(10_000);
+        }
+        // A value no longer offered (the admin removed it) or garbage falls back to Off.
+        for (var stale : List.of("PT1M", "nonsense", "")) {
+            reload(new Cookie(Preferences.AUTO_REFRESH, stale));
+            var ui = new UI();
+            ui.getInternals().setSession(session);
+            UI.setCurrent(ui);
+            ui.add(app);
+            assertThat(app.autoRefresh()).as(stale).isEqualTo(Duration.ZERO);
+            assertThat(ui.getPollInterval()).as(stale).isEqualTo(-1);
+        }
+        // Choosing Off deletes the cookie instead of storing it.
+        clearInvocations(response);
+        app.setAutoRefresh(Duration.ZERO);
+        verify(response).addCookie(argThat(c -> c.getName().equals(Preferences.AUTO_REFRESH) && c.getMaxAge() == 0));
+    }
+
+    @Test void autoRefreshLabels() {
+        assertThat(TopicView.every(Duration.ZERO)).isEqualTo("Off");
+        assertThat(TopicView.every(Duration.ofSeconds(30))).isEqualTo("30 s");
+        assertThat(TopicView.every(Duration.ofSeconds(90))).isEqualTo("90 s");
+        assertThat(TopicView.every(Duration.ofMinutes(5))).isEqualTo("5 min");
+    }
+
+    @Test void topBarKeepsSettingsInTheAccountMenu() {
+        var bar = find(app, Div.class).stream().filter(d -> d.hasClassName("topbar")).findFirst().orElseThrow();
+        var direct = bar.getChildren().toList();
+        assertThat(direct).hasSize(5);   // brand, tabs, cluster, account button, its menu
+        assertThat(direct.get(2)).isInstanceOf(Span.class).satisfies(c -> assertThat(((Span) c).getText()).isEqualTo("dev"));
+        var account = (Button) direct.get(3);
+        assertThat(account.getAriaLabel()).contains("Account and settings");
+        var menu = (com.vaadin.flow.component.popover.Popover) direct.get(4);
+        assertThat(menu.getTarget()).isSameAs(account);
+        var panel = find(menu, Div.class).stream().filter(d -> d.hasClassName("settings-panel")).findFirst().orElseThrow();
+        assertThat(find(panel, Span.class)).extracting(Span::getText).contains("Signed in as", "tester");
+        assertThat(find(panel, ComboBox.class)).extracting(ComboBox::getLabel).containsExactly("Time zone");
+        assertThat(find(panel, Button.class)).anyMatch(b -> b.hasClassName("theme-toggle"));
+        assertThat(find(panel, com.vaadin.flow.component.select.Select.class)).anyMatch(s -> s.hasClassName("auto-refresh"));
+    }
+
+    @Test void signOutAppearsOnlyWithALogoutUrl() {
+        assertThat(find(app, Anchor.class)).as("no sign-out link without identity.logout-url").isEmpty();
+        when(config.identity()).thenReturn(new DlqProperties.Identity(List.of("X-Forwarded-User"), null, "/oauth2/sign_out"));
+        var layout = new MainLayout(config, access, audit, browser, history, redrive,
+                Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
+        assertThat(find(layout, Anchor.class)).singleElement().satisfies(link -> {
+            assertThat(link.getText()).isEqualTo("Sign out");
+            assertThat(link.getHref()).isEqualTo("/oauth2/sign_out");
+            assertThat(link.isRouterIgnore()).isTrue();
+            assertThat(link.hasClassName("sign-out")).isTrue();
+        });
     }
 
     @Test void pageActionsPassOnlyTheIntendedSelectionToConfirmation() {

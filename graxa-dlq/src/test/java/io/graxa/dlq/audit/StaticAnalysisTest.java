@@ -22,7 +22,7 @@ import static org.mockito.Mockito.verify;
 class StaticAnalysisTest {
     @Test void dlqConfigurationKeepsIndependentCollections() {
         var headers = new ArrayList<>(List.of("X-Test-Identity"));
-        var identity = new DlqProperties.Identity(headers, null);
+        var identity = new DlqProperties.Identity(headers, null, null);
         var reasons = new ArrayList<>(List.of("sample"));
         var targets = new ArrayList<>(List.of("output"));
         var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", reasons,
@@ -43,7 +43,7 @@ class StaticAnalysisTest {
     }
 
     @Test void dlqAccessorsCannotChangeConfiguration() {
-        var identity = new DlqProperties.Identity(new ArrayList<>(List.of("X-Test-Identity")), null);
+        var identity = new DlqProperties.Identity(new ArrayList<>(List.of("X-Test-Identity")), null, null);
         var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", new ArrayList<>(List.of("sample")),
                 DlqProperties.ValueFormat.TEXT, new ArrayList<>(List.of("output")));
         var config = config(identity, new ArrayList<>(List.of(dlq)));
@@ -66,7 +66,7 @@ class StaticAnalysisTest {
                 new DlqProperties.Audit("audit", Duration.ofDays(7), Duration.ofMinutes(1)),
                 "audit-test", identity,
                 new DlqProperties.Ui(1, 20, 5, 200, 250, 100, ZoneOffset.UTC, Duration.ofHours(1),
-                        DataSize.ofKilobytes(32), DataSize.ofKilobytes(8)),
+                        DataSize.ofKilobytes(32), DataSize.ofKilobytes(8), List.of()),
                 new DlqProperties.Branding("Test", "test"),
                 new DlqProperties.Access(Duration.ofMinutes(1)), queues);
     }

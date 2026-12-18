@@ -34,7 +34,8 @@ flowchart LR
 | Draft an Avro schema from samples or an XSD | [CONFIG.md · SuggestSchema](graxa-convert/CONFIG.md#suggestschema-cli-options) |
 | Check routes and samples offline before deploying | [CONFIG.md · ValidateRoutes and DryRun](graxa-convert/CONFIG.md#validateroutes-and-dryrun-offline) |
 | Fix a message that landed in the DLQ | [CONFIG.md · From DLQ reason to config change](graxa-convert/CONFIG.md#from-dlq-reason-to-config-change) |
-| Browse, re-drive and audit DLQ messages; sign people in | [graxa-dlq/README.md](graxa-dlq/README.md) |
+| Browse, re-drive and audit DLQ messages; auto-refresh | [graxa-dlq/README.md](graxa-dlq/README.md) |
+| Sign people in and out of the Gx DLQ Manager (OIDC via a login proxy) | [graxa-dlq README · Authentication](graxa-dlq/README.md#authentication), [Sign out](graxa-dlq/README.md#sign-out) |
 | Try the example logistics and payments messages | [examples/README.md](examples/README.md) |
 | Get editor completion and validation for routes | [graxa-convert/routes.schema.json](graxa-convert/routes.schema.json) (JSON Schema) |
 
@@ -87,7 +88,7 @@ The payments route is shortened here: the full rename list is in
 [examples/routes.yaml](examples/routes.yaml).
 
 Field mapping comes from the Avro schema itself (same names, or `rename`), including nested
-records, arrays, maps, enums, nullable unions and ISO-8601 timestamps. Anything that does not
+records, arrays, maps, enums, nullable unions, exact decimals, dates, times, UUIDs and timestamps. Anything that does not
 fit goes to `graxa.dlq` unchanged with a reason such as `FIELD_MISSING`, `VALUE_INVALID` or
 `SELECTOR_UNKNOWN`. The full reference with eight worked examples is in
 [graxa-convert/CONFIG.md](graxa-convert/CONFIG.md#worked-examples).
@@ -106,7 +107,7 @@ docker compose up -d --build   # Confluent Platform + example topics/schemas + g
 Then send the [example messages](examples/README.md) and watch them convert, or land in the DLQ:
 
 ```bash
-examples/send.sh   # 14 shipment events and 8 payments, 8 of them deliberately broken
+examples/send.sh   # 14 shipment events and 9 payments, 9 of them deliberately broken
 ```
 
 Converted records appear on the output topics (Control Center → Topics), the broken ones on
@@ -176,6 +177,9 @@ to `JAVA_OPTS`. More examples: [graxa-convert/README.md](graxa-convert/README.md
 
 People sign in to graxa-dlq through any OIDC provider (Keycloak, Entra ID, Okta, Google…)
 via an authenticating proxy such as oauth2-proxy: see [graxa-dlq/README.md](graxa-dlq/README.md#authentication).
+The app stores no passwords. Set `graxa-dlq.identity.logout-url` to show a **Sign out** button
+([Sign out](graxa-dlq/README.md#sign-out)). The Docker Compose demo has no login and no Sign out:
+it uses a fixed user, `local-tester`.
 
 ## Deploying
 
@@ -203,7 +207,7 @@ Build and test everything: `./gradlew test` (JDK 21).
 
 - graxa-dlq: roles from OIDC groups (viewer / re-driver), built-in OIDC login without a proxy,
   and a header profile for Kafka Connect dead-letter queues (`__connect.errors.*`).
-- graxa-convert: Avro `decimal` and `date` logical types; a Kafka Connect converter built on the same engine.
+- graxa-convert: a Kafka Connect converter built on the same engine.
 - Helm chart.
 
 ## License

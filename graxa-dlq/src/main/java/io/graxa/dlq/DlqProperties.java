@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.hibernate.validator.constraints.UniqueElements;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
 
@@ -51,15 +52,43 @@ public record DlqProperties(
         public boolean isEvictionIntervalPositive() { return positive(evictionInterval); }
     }
 
-    public record Identity(@NotEmpty List<@NotBlank String> userHeaders, String localUser) {
+    /**
+     * @param logoutUrl optional: where "Sign out" sends the browser, usually the login proxy's
+     *                  sign-out endpoint (oauth2-proxy: /oauth2/sign_out). No button when unset.
+     */
+    public record Identity(@NotEmpty List<@NotBlank String> userHeaders, String localUser, String logoutUrl) {
         public Identity { userHeaders = snapshot(userHeaders); }
+
+        @AssertTrue(message = "identity.logout-url must be a path starting with / or an http(s) URL")
+        public boolean isLogoutUrlSafe() {
+            if (logoutUrl == null) return true;
+            String url = logoutUrl.strip();
+            if (url.isEmpty() || !url.equals(logoutUrl) || url.chars().anyMatch(Character::isISOControl)) return false;
+            if (url.startsWith("/")) return !url.startsWith("//") && !url.startsWith("/\\");
+            try {
+                var uri = java.net.URI.create(url);
+                return uri.getHost() != null && ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()));
+            } catch (IllegalArgumentException invalid) {
+                return false;
+            }
+        }
     }
 
     public record Ui(@NotNull @Positive Integer consumerPoolSize, @NotNull @Positive Integer pageSize, @NotNull @Positive Integer maxRedrive,
                      @NotNull @Positive Integer archiveNoteLimit, @NotNull @Positive Integer searchDebounceMs,
                      @NotNull @Positive Integer scanLimit, @NotNull ZoneId displayZone,
                      @NotNull Duration defaultRange, @NotNull DataSize messageDisplayLimit,
-                     @NotNull DataSize prettyPrintLimit) {
+                     @NotNull DataSize prettyPrintLimit,
+                     @NotNull(message = "ui.auto-refresh-options is required (an empty list turns auto-refresh off)")
+                     List<@NotNull Duration> autoRefreshOptions) {
+        public Ui { autoRefreshOptions = autoRefreshOptions == null ? null : List.copyOf(autoRefreshOptions); }
+
+        @AssertTrue(message = "ui.auto-refresh-options must be distinct and at least 1s each")
+        public boolean isAutoRefreshOptionsValid() {
+            return autoRefreshOptions == null || (autoRefreshOptions.stream().allMatch(d -> d.compareTo(Duration.ofSeconds(1)) >= 0)
+                    && new HashSet<>(autoRefreshOptions).size() == autoRefreshOptions.size());
+        }
+
         @AssertTrue(message = "ui.default-range must be positive")
         public boolean isDefaultRangePositive() { return positive(defaultRange); }
 
@@ -89,11 +118,24 @@ public record DlqProperties(
 
     public record Dlq(@NotBlank String topic, @NotBlank String errorHeaderPrefix,
                       @NotBlank String redriveHeaderPrefix, @NotEmpty List<@NotBlank String> reasons,
-                      @NotNull ValueFormat valueFormat, @NotNull @UniqueElements List<@NotBlank String> allowedTargets) {
+                      @NotNull ValueFormat valueFormat, @NotNull @UniqueElements List<@NotBlank String> allowedTargets,
+                      @PositiveOrZero Integer autoArchiveAttempts) {
+        /** Archive untouched messages automatically from this attempt on; 0 turns it off. */
+        static final int DEFAULT_AUTO_ARCHIVE_ATTEMPTS = 5;
+
+        @ConstructorBinding
         public Dlq {
             reasons = snapshot(reasons);
             allowedTargets = snapshot(allowedTargets);
+            if (autoArchiveAttempts == null) autoArchiveAttempts = DEFAULT_AUTO_ARCHIVE_ATTEMPTS;
         }
+
+        public Dlq(String topic, String errorHeaderPrefix, String redriveHeaderPrefix, List<String> reasons,
+                   ValueFormat valueFormat, List<String> allowedTargets) {
+            this(topic, errorHeaderPrefix, redriveHeaderPrefix, reasons, valueFormat, allowedTargets, null);
+        }
+
+        boolean autoArchives() { return autoArchiveAttempts > 0; }
     }
 
     @AssertTrue(message = "dlqs.topic must be unique and disjoint from audit.topic and dlqs.allowed-targets; " +

@@ -205,6 +205,50 @@ class DlqBrowser {
         });
     }
 
+    /** Records read in offset order from a position, and where the next read starts. */
+    record Batch(List<DlqMessage> messages, Map<Integer, Long> next, boolean complete) {}
+
+    /**
+     * Read forward from {@code from} (partition -> offset; absent: the earliest retained offset)
+     * up to the current end or {@code limit} records, for background work such as auto-archive.
+     */
+    Batch scanFrom(String topic, Map<Integer, Long> from, int limit) {
+        var dlq = configured(topic);
+        return consumers.use(consumer -> {
+            var partitions = consumer.partitionsFor(topic).stream()
+                    .map(p -> new TopicPartition(topic, p.partition())).toList();
+            consumer.assign(partitions);
+            var starts = consumer.beginningOffsets(partitions);
+            var ends = consumer.endOffsets(partitions);
+            for (var p : partitions)
+                consumer.seek(p, Math.max(starts.get(p), from.getOrDefault(p.partition(), 0L)));
+            var messages = new ArrayList<DlqMessage>();
+            var deadline = new PollDeadline();
+            var open = new HashSet<TopicPartition>();
+            for (var p : partitions) if (consumer.position(p) < ends.get(p)) open.add(p);
+            var next = new HashMap<Integer, Long>();
+            partitions.forEach(p -> next.put(p.partition(), consumer.position(p)));
+            while (!open.isEmpty() && messages.size() < limit) {
+                consumer.pause(partitions);
+                consumer.resume(open);
+                for (var r : deadline.poll(consumer)) {
+                    var p = new TopicPartition(r.topic(), r.partition());
+                    if (r.offset() >= ends.get(p) || messages.size() >= limit) continue;
+                    if (r.offset() < next.get(r.partition())) continue;
+                    messages.add(new DlqMessage(dlq, r));
+                    next.put(r.partition(), r.offset() + 1);
+                }
+                // Transaction markers and compacted gaps advance the position without records.
+                for (var p : List.copyOf(open)) {
+                    if (messages.size() < limit) next.put(p.partition(), Math.max(next.get(p.partition()),
+                            Math.min(consumer.position(p), ends.get(p))));
+                    if (next.get(p.partition()) >= ends.get(p)) open.remove(p);
+                }
+            }
+            return new Batch(List.copyOf(messages), Map.copyOf(next), open.isEmpty());
+        });
+    }
+
     private static class PollDeadline {
         private final long timeout = KafkaClients.consumerTimeout(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG).toNanos();
         private long lastRecord = System.nanoTime();

@@ -43,6 +43,11 @@ The repository's `docker compose` stack runs graxa-dlq next to a broker and grax
 The demo uses the `local` profile: no login, a fixed user name. Open http://localhost:8080/
 once `curl http://localhost:8081/actuator/health/readiness` returns `{"status":"UP"}`.
 
+> **No login and no Sign out in the demo.** Without a login proxy there is no session to end,
+> so the **Sign out** button is hidden (it only appears when `identity.logout-url` is set, see
+> [Sign out](#sign-out)). Production always runs behind a login proxy: see
+> [People: a login proxy](#people-a-login-proxy).
+
 ### On your machine
 
 You need Java 21 and a Kafka cluster; `docker compose up -d broker` from the repository
@@ -56,8 +61,9 @@ graxa-dlq/scripts/run-app.sh        # builds the production JAR, then starts it
 curl http://127.0.0.1:8081/actuator/health/readiness     # {"status":"UP"} within a minute
 ```
 
-Open **http://127.0.0.1:8080/**. There is no login locally: the top bar shows the fixed
-user `local-tester` from [scripts/application-local.yaml](scripts/application-local.yaml).
+Open **http://127.0.0.1:8080/**. There is no login locally: the account menu (person icon,
+top right) shows the fixed user `local-tester` from [scripts/application-local.yaml](scripts/application-local.yaml),
+and there is no **Sign out** button.
 Stop it with Ctrl+C.
 
 The script defaults to `GRAXA_KAFKA_BOOTSTRAP_SERVERS=localhost:9092`. For another
@@ -129,6 +135,35 @@ Expose port 4180 through your Service and Ingress, never 8080. Change
 `--openshift-service-account=<sa>` with the OAuth redirect annotation on that ServiceAccount,
 and `--openshift-sar` to require a permission, for example
 `{"namespace":"<ns>","resource":"services","verb":"get"}`. It passes `X-Forwarded-User`.
+
+### Sign out
+
+People sign in at the proxy, so they also sign out there. Set
+`graxa-dlq.identity.logout-url` (environment: `GRAXA_DLQ_IDENTITY_LOGOUT_URL`) to the proxy's
+sign-out address and a **Sign out** button appears in the account menu (person icon, top right). It is a plain
+link: the proxy clears its session cookie and the next request goes through login again.
+Without the setting there is no button.
+
+| Proxy | `logout-url` |
+|---|---|
+| oauth2-proxy | `/oauth2/sign_out` |
+| oauth2-proxy, also ending the identity provider session | `/oauth2/sign_out?rd=<URL-encoded provider logout URL>`, and allow that domain with `--whitelist-domain` |
+| OpenShift OAuth proxy | `/oauth/sign_out` |
+| Other proxies | their sign-out path, or an absolute `https://` URL |
+
+Example for the oauth2-proxy sidecar above with Keycloak, signing out of Keycloak too:
+
+```yaml
+graxa-dlq:
+  identity:
+    user-headers: [X-Forwarded-User, X-Forwarded-Email]
+    logout-url: /oauth2/sign_out?rd=https%3A%2F%2Flogin.example.com%2Frealms%2Fops%2Fprotocol%2Fopenid-connect%2Flogout
+```
+
+Without `rd`, the proxy session ends but the identity provider may sign the person straight
+back in. Only a path starting with `/` or an `http(s)` URL is accepted: anything else (such as
+`javascript:` or `//other.host`) stops the app at startup. The single-user `local` profile has
+no login, so leave it unset there.
 
 ### The app towards Kafka
 
@@ -226,9 +261,11 @@ app Write on it. The page shows **No write access** until both are in place.
 The **Messages** and **History** tabs sit beside **Gx DLQ Manager** and the Graxa logo in the
 top bar. The highlighted tab uses the full content width. Switching tabs runs a fresh
 search from the first page. Both tabs share the DLQ and date range, and
-each remembers its own filters for that DLQ. The top bar also shows the cluster and user,
-with the time zone, **Re-check access** and
-a sun/moon theme toggle. It wraps on narrow screens. Message details open on the right. Press Escape to close them.
+each remembers its own filters for that DLQ. The top bar also shows the cluster label, so you
+always see which cluster you are working on, and a person icon that opens the **account menu**:
+who is signed in, **Time zone**, **Auto-refresh**, the light/dark theme and, when
+[`identity.logout-url`](#sign-out) is set, **Sign out**. Every setting there is remembered in
+this browser. The top bar wraps on narrow screens. Message details open on the right. Press Escape to close them.
 
 Use **DLQ topic** in the filter bar to switch queues by topic name.
 **Source topic** lists names seen in the configured source header (for example
@@ -241,10 +278,26 @@ and status filter. **Destination** in Messages and
 the drawer shows the output the converter selected (the `target.topic` error header). Re-drive sends the original
 bytes back to the source topic instead.
 
+**Range** before From/To picks a rolling window: **Last 15 min**, **1 h**, **6 h**, **24 h**,
+**7 days** or **30 days**. With a window chosen, every search, refresh and auto-refresh moves both
+From and To to the current time. Editing From or To by hand switches to **Custom**: your dates
+stay as entered and only an untouched To follows the current time. Range is shared by both tabs
+and remembered in this browser; a new browser starts at `ui.default-range`.
+
+The round arrow button at the end of the filter bar searches again from the first page.
+**Auto-refresh** in the account menu repeats that for the open tab every 5 s, 10 s, 30 s, 1 min or
+5 min (the choices come from `ui.auto-refresh-options`; default **Off**). It is one setting
+for both tabs: only the tab you are looking at refreshes, and your choice is remembered in this
+browser. To never undo your work, it **pauses** while rows are selected, a later
+page is shown, the message drawer is open or a confirmation dialog is open, and resumes on its
+own afterwards. A fixed **To** time stays fixed, so set none if you want new messages to appear.
+Each refresh scans the DLQ again (up to `ui.scan-limit` records), so prefer longer intervals
+on big queues. An open page with auto-refresh on keeps its session alive.
+
 **Status** defaults to **All**. **Pending** excludes archived, re-driven and
 blocked rows. **Blocked** includes missing source headers, sources outside the
 allow-list, missing topics and denied writes. **Archived**, **Re-driven** and
-**Blocked** may overlap. Status is applied during scanning alongside Reason,
+**Blocked** may overlap. Archived rows are not re-drivable until unarchived. Status is applied during scanning alongside Reason,
 so the scan limit still applies even if no rows match.
 Status follows the selection box. Hover over **Re-driven** to see who re-drove the record and when.
 The Messages tab shows the newest failure first on each page. History shows
@@ -289,8 +342,9 @@ use the same page and action limits as re-drive.
 **Re-drive** counts eligible rows that have never been re-driven. If only
 repeats are eligible, the button changes to **Re-drive again** with the repeat
 count. You must still opt in using the checkbox in the dialog. Its confirmation groups skipped rows by
-reason and lists archived messages with the user and note. Archiving alone
-does not prevent a re-drive. Review the destinations before confirming.
+reason and lists archived messages with the user and note. **Archived messages
+cannot be re-driven**: they are greyed out and skipped, and the drawer disables
+**Re-drive this message**. Unarchive them first. Review the destinations before confirming.
 Check **Re-drive again** only to include previously
 re-driven records. A malformed count header skips just that record. The result
 lists each offset. If commit throws any exception, including a timeout or
@@ -306,14 +360,15 @@ History filters by latest action, action time, user and re-drive target.
 audit history across all pages and dates. Pick a suggestion or type any part
 of a value. Matching ignores case.
 A dash indicates that a record has no re-drive destination or copy. Open a row for the original
-message or, after expiry, its audit details. **Re-check access** refreshes both
-permissions and retention floors. If a check fails, the banner identifies the
+message or, after expiry, its audit details. Permissions and retention floors are
+re-checked in the background every minute (`access.refresh-interval`); the next search or
+refresh shows the result. If a check fails, the banner identifies the
 affected topics and time. Cached results remain visible and re-drive is disabled
 until a successful check. The spinner blocks clicks in the content area while
 the server handles a request. The top progress bar remains visible.
 
 The time zone initially follows the browser, falling back to `ui.display-zone`.
-The top bar lets you change the zone without changing the search instants.
+The account menu lets you change the zone without changing the search instants.
 Changing zones updates the table, banners and open drawer without rescanning the DLQ.
 The browser remembers the time zone, theme and selected tab in `dlq-tz`,
 `dlq-theme` and `dlq-tab`.
@@ -373,9 +428,33 @@ increments only Re-drives and sends the same outgoing count header.
 Messages and the drawer read Attempt directly from the DLQ record whenever
 it is available. A missing count means **1**. An unreadable count shows
 **Invalid count**. New audit entries store `redrives` and `attempt`. Only
-History and its audit-only details show **—** for a missing legacy Attempt.
+History and its audit-only details show **-** for a missing legacy Attempt.
 A prior legacy re-drive shows **1** with a tooltip explaining that the exact
 count is unknown. Archive-only entries show **0**. There is no migration.
+
+### Auto-archive
+
+A message that keeps failing after re-drives would otherwise loop: re-drive, fail, back in the
+DLQ with a higher **Attempt**. Each DLQ entry has `auto-archive-attempts` (default **5**,
+`0` turns it off). In the background, on the access-check schedule (`access.refresh-interval`,
+1 minute), the app reads new records of the DLQ and archives every one whose Attempt is at least
+that number **and that nobody has acted on yet**. Because archived messages cannot be re-driven,
+the loop stops there and a person decides.
+
+- It is a normal archive: an `ARCHIVE` audit entry by **`graxa-dlq (auto-archive)`** with the
+  note `Auto-archived: attempt reached 5`, shown in History and in the **Archived** tooltip.
+  It needs no extra ACLs: Read on the DLQ, Read and Write on the audit topic.
+- People stay in control. A record with any audit entry (re-driven, archived or unarchived by
+  someone) is never auto-archived, so **Unarchive** followed by **Re-drive** always works for a
+  deliberate retry. The re-driven copy that fails again arrives as a new DLQ record with a higher
+  Attempt, and is archived again.
+- Records with an unreadable count header are left alone.
+- Each pass reads at most `ui.scan-limit` records per DLQ and continues on the next pass. The
+  position is kept in memory: after a restart the app reads the DLQ again from its earliest
+  retained offset, skipping everything already in the audit. If an archive fails, the position
+  is kept and the next pass retries; the log says `Auto-archive dlq=… paused`.
+- When the audit entry of an unarchived record expires (`audit.retention`) while the record is
+  still in the DLQ, the record counts as untouched again and may be auto-archived again.
 
 ## Fixing a failed graxa-convert message
 
@@ -446,11 +525,12 @@ the message loses its archive and re-drive history.
 Archive and Unarchive share the re-drive lock and transactional producer. They
 write only to the existing audit topic and require no additional ACLs. Each
 action logs the user, count and DLQ offsets without the message or note.
-Unarchive clears the archive fields and keeps re-drive details. Re-driving
-preserves the archive flag. History keeps one row per record, so a later
+Unarchive clears the archive fields and keeps re-drive details. Archiving keeps
+earlier re-drive details. The server also refuses to re-drive an archived record
+(`Archived: unarchive it before re-driving`), even if the page is stale. History keeps one row per record, so a later
 action replaces the previous action shown there.
 
-Every five minutes and on **Re-check access**, the app checks the configured
+Every minute (`access.refresh-interval`, in the background, once for the whole app), the app checks the configured
 topics and requests the earliest retained offsets for DLQs and targets in one batch. History compares each offset
 with its partition's cached floor, without reading target messages. Below the
 floor means expired. A missing floor or a target removed from the allow-list
@@ -460,8 +540,8 @@ means no access. Availability is an estimate until the next refresh.
 
 [config/application.yaml](config/application.yaml) documents the complete configuration
 and is baked into the image as `/app/config/application.yaml`. Override single values with
-environment variables using Spring's relaxed names (`GRAXA_DLQ_UI_PAGESIZE=50`,
-`GRAXA_DLQ_BRANDING_CLUSTERLABEL=prod`), or mount a complete file in `/config/`
+environment variables using Spring's relaxed names (`GRAXA_DLQ_UI_PAGE_SIZE=50`,
+`GRAXA_DLQ_BRANDING_CLUSTER_LABEL=prod`), or mount a complete file in `/config/`
 (`SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/config/` is set in the image). Kafka
 connection settings never go in this file ([The app towards Kafka](#the-app-towards-kafka)).
 
@@ -484,6 +564,8 @@ disjoint. Selection covers one page per action, subject to both `ui.page-size` a
 | `ui.message-display-limit` | 256 KB | Initial value preview |
 | `ui.pretty-print-limit` | 1 MB | Larger values stay raw |
 | `ui.consumer-pool-size` | 3 | Concurrent browsing and exact reads |
+| `dlqs[].auto-archive-attempts` | 5 | [Auto-archive](#auto-archive) untouched messages from this Attempt on; `0` turns it off. |
+| `ui.auto-refresh-options` | 5 s, 10 s, 30 s, 1 min, 5 min | **Auto-refresh** choices besides Off, each at least 1 s. Remove the short ones to limit load on big queues; `[]` hides the selector. |
 
 ## Building the image
 
@@ -522,7 +604,7 @@ A Deployment needs:
   `transactional-id`.
 
 Check with `curl <pod>:8081/actuator/health/readiness`, then open the page through the proxy:
-the top bar shows your user name.
+the account menu (person icon) shows your user name.
 
 ## Roadmap
 

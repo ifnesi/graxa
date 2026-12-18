@@ -1,24 +1,32 @@
 package io.graxa.dlq;
 
+import com.vaadin.flow.component.UI;
 import com.vaadin.flow.component.applayout.AppLayout;
 import com.vaadin.flow.component.button.Button;
+import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.icon.VaadinIcon;
 import com.vaadin.flow.component.html.*;
 import com.vaadin.flow.component.masterdetaillayout.MasterDetailLayout;
 import com.vaadin.flow.component.notification.Notification;
+import com.vaadin.flow.component.popover.Popover;
+import com.vaadin.flow.component.popover.PopoverPosition;
+import com.vaadin.flow.component.select.Select;
 import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.tabs.Tab;
 import com.vaadin.flow.component.tabs.Tabs;
 import com.vaadin.flow.router.HasDynamicTitle;
 import com.vaadin.flow.router.Route;
+import com.vaadin.flow.shared.Registration;
 import com.vaadin.flow.theme.lumo.Lumo;
 
 import org.springframework.boot.info.BuildProperties;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 
 import static io.graxa.dlq.AccessService.Availability.*;
@@ -43,6 +51,9 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
     private final Tab messages = new Tab("Messages");
     private final Tabs tabs = new Tabs(messages, new Tab("History"));
     private TopicView view;
+    private Duration autoRefresh = Duration.ZERO;
+    private Registration poll;
+    private final Select<Duration> refreshEvery = new Select<>();
     private MessagesView messagesView;
     private HistoryView historyView;
 
@@ -74,9 +85,17 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
             Preferences.save(Preferences.TAB, tabs.getSelectedTab() == messages ? "messages" : "history");
         });
         choose(config.dlqs().getFirst());
-        var recheck = new Button("Re-check access", e -> {
-            access.refresh();
-            refresh();
+        String savedRefresh = Preferences.read(Preferences.AUTO_REFRESH);
+        autoRefresh = autoRefreshChoices().stream().filter(d -> d.toString().equals(savedRefresh))
+                .findFirst().orElse(Duration.ZERO);
+        addAttachListener(e -> {
+            poll = e.getUI().addPollListener(tick -> autoRefreshTick(tick.getSource()));
+            applyPoll(e.getUI());
+        });
+        addDetachListener(e -> {
+            if (poll != null) poll.remove();
+            poll = null;
+            e.getUI().setPollInterval(-1);
         });
         theme.addClassName("theme-toggle");
         setTheme(Lumo.DARK.equals(Preferences.read(Preferences.THEME)));
@@ -84,8 +103,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
             setTheme(!dark);
             Preferences.save(Preferences.THEME, dark ? Lumo.DARK : Lumo.LIGHT);
         });
-        zones.setAriaLabel("Time zone");
-        zones.setTooltipText("Time zone");
+        zones.setLabel("Time zone");
         zones.addClassName("time-zone");
         zones.setItems(Preferences.ZONES);
         zones.setValue(zone.getId());
@@ -117,7 +135,43 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         });
         var cluster = new Span(config.branding().clusterLabel());
         cluster.addClassName("cluster");
-        var top = new Div(brand, tabs, cluster, new Span(user), zones, recheck, theme);
+        var choices = autoRefreshChoices();
+        refreshEvery.addClassName("auto-refresh");
+        refreshEvery.setLabel("Auto-refresh");
+        refreshEvery.setHelperText("Refreshes the open tab. Pauses while rows are selected or a message, "
+                + "a dialog or a later page is open.");
+        refreshEvery.setItems(choices);
+        refreshEvery.setItemLabelGenerator(d -> d.isZero() ? "Off" : "Every " + TopicView.every(d));
+        refreshEvery.setValue(autoRefresh);
+        refreshEvery.setVisible(choices.size() > 1);
+        refreshEvery.addValueChangeListener(e -> {
+            if (e.isFromClient() && e.getValue() != null) setAutoRefresh(e.getValue());
+        });
+        // Account and display settings live in one menu so the top bar stays quiet.
+        var account = new Button(VaadinIcon.USER.create());
+        account.addClassName("account");
+        account.setAriaLabel("Account and settings");
+        account.setTooltipText("Signed in as " + user);
+        var signedIn = new Div(new Span("Signed in as"), new Span(user));
+        signedIn.addClassName("signed-in");
+        var menu = new Popover();
+        menu.setTarget(account);
+        menu.setPosition(PopoverPosition.BOTTOM_END);
+        menu.setModal(false);
+        menu.setAriaLabel("Account and settings");
+        menu.addClassName("settings-menu");
+        var panel = new Div(signedIn, zones, refreshEvery, theme);
+        panel.addClassName("settings-panel");
+        String logout = config.identity().logoutUrl();
+        if (logout != null) {
+            // A plain link, not a router link: the login proxy ends the session and redirects.
+            var signOut = new Anchor(logout, "Sign out");
+            signOut.setRouterIgnore(true);
+            signOut.addClassName("sign-out");
+            panel.add(signOut);
+        }
+        menu.add(panel);
+        var top = new Div(brand, tabs, cluster, account, menu);
         top.addClassName("topbar");
         addToNavbar(top);
         split.setSizeFull();
@@ -131,9 +185,8 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
     private void setTheme(boolean enabled) {
         dark = enabled;
         theme.setIcon((dark ? VaadinIcon.SUN : VaadinIcon.MOON).create());
-        String text = dark ? "Switch to light theme" : "Switch to dark theme";
-        theme.setAriaLabel(text);
-        theme.setTooltipText(text);
+        theme.setText(dark ? "Light theme" : "Dark theme");
+        theme.setAriaLabel(dark ? "Switch to light theme" : "Switch to dark theme");
         getUI().ifPresent(ui -> ui.getElement().getThemeList().set(Lumo.DARK, dark));
     }
 
@@ -167,8 +220,40 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         view.runSearch();
     }
 
-    String time(Instant value) { return value == null ? "—" : time.withZone(zone).format(value); }
+    String time(Instant value) { return value == null ? "-" : time.withZone(zone).format(value); }
     void closeDrawer() { split.setDetail(null); }
+
+    /** Off first, then the configured intervals. */
+    List<Duration> autoRefreshChoices() {
+        var choices = new ArrayList<Duration>();
+        choices.add(Duration.ZERO);
+        var configured = config.ui().autoRefreshOptions();
+        if (configured != null) choices.addAll(configured);
+        return choices;
+    }
+
+    Duration autoRefresh() { return autoRefresh; }
+
+    void setAutoRefresh(Duration every) {
+        autoRefresh = every;
+        if (!every.equals(refreshEvery.getValue())) refreshEvery.setValue(every);
+        Preferences.save(Preferences.AUTO_REFRESH, every.isZero() ? null : every.toString());
+        getUI().ifPresent(this::applyPoll);
+    }
+
+    private void applyPoll(UI ui) {
+        ui.setPollInterval(autoRefresh.isZero() ? -1 : Math.toIntExact(autoRefresh.toMillis()));
+    }
+
+    /**
+     * Refresh the open tab, unless the person is in the middle of something a refresh would
+     * undo: the message panel or a dialog is open, rows are selected, or a later page is shown.
+     */
+    void autoRefreshTick(UI ui) {
+        if (autoRefresh.isZero() || view == null || split.getDetail() != null) return;
+        if (ui.getChildren().anyMatch(c -> c instanceof Dialog dialog && dialog.isOpened())) return;
+        if (view.idle()) view.runSearch();
+    }
     void refresh() {
         closeDrawer();
         view.load();
@@ -184,7 +269,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
             try {
                 message = browser.read(topic, location).orElse(null);
             } catch (RuntimeException failure) {
-                Notification.show("Cannot read " + topic + ". Re-check access.");
+                Notification.show("Cannot read " + topic + ". Access is re-checked automatically: try again shortly.");
                 return;
             }
         }
@@ -204,8 +289,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         var group = new Div();
         group.addClassName("status-badges");
         boolean archived = previous != null && previous.archived();
-        if (!status.label().isEmpty() && (!archived || !status.selectable() || previous.redriven()))
-            group.add(status.badge());
+        if (!status.label().isEmpty() && !archived) group.add(status.badge());
         if (previous != null && previous.redriven() && !status.selectable()) group.add(redriven(previous).badge());
         if (archived) {
             var badge = badge("Archived", "muted");
@@ -249,6 +333,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
     }
 
     static final String REDRIVE_OFF = "Re-drive is off: no target topics are configured for this DLQ";
+    static final String ARCHIVED_BLOCK = "Archived: unarchive it before re-driving";
 
     Status status(DlqMessage message, AccessService.Snapshot check, AuditRecord previous) {
         if (message.dlq().allowedTargets().isEmpty()) {
@@ -256,6 +341,8 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
                 return new Status("Pending", "pending", "Pending", false);
             return new Status("", "muted", REDRIVE_OFF, false);
         }
+        if (previous != null && previous.archived())
+            return new Status("Archived", "muted", ARCHIVED_BLOCK, false);
         String source = message.source();
         return switch (check.status(message.dlq(), source, previous != null && previous.redriven())) {
             case READY -> new Status("Pending", "pending", "Pending", true);

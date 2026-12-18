@@ -23,6 +23,7 @@ graxa-dlq:
   identity:
     user-headers: [X-Forwarded-User, X-Forwarded-Email]
     local-user: local-tester
+    # No logout-url: without a login proxy there is no session to end, so no Sign out button.
   ui:
     consumer-pool-size: 3
     page-size: 100
@@ -34,11 +35,12 @@ graxa-dlq:
     default-range: 24h
     message-display-limit: 256KB
     pretty-print-limit: 1MB
+    auto-refresh-options: [5s, 10s, 30s, 1m, 5m]
   branding:
     title: Gx DLQ Manager
     cluster-label: local
   access:
-    refresh-interval: 5m
+    refresh-interval: 1m
   dlqs:
     - topic: graxa.dlq
       error-header-prefix: "graxa.errors."
@@ -47,4 +49,5 @@ graxa-dlq:
                 SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                 UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED]
       value-format: xml
+      auto-archive-attempts: 5
       allowed-targets: [logistics.shipment-events.xml, payments.credit-transfers.xml]

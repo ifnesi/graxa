@@ -91,6 +91,8 @@ class HistoryView extends TopicView {
 
     @Override void reset() { page = 0; }
 
+    @Override boolean idle() { return page == 0; }
+
     @Override void display(AccessService.Snapshot check, long request, boolean redraw) {
         refreshChoices();
         var rows = app.history.page(dlq.topic(), from(), to(), user.query, target.query, action.getValue(), page);
@@ -107,12 +109,12 @@ class HistoryView extends TopicView {
         grid.addColumn(r -> r.record().reason()).setKey("reason").setHeader("Reason");
         grid.addComponentColumn(r -> MainLayout.redrives(r.record())).setKey("count").setHeader("Re-drives")
                 .setComparator(r -> r.record().redrives());
-        grid.addColumn(r -> Objects.toString(r.record().attempt(), "—")).setKey("attempt").setHeader("Attempt")
+        grid.addColumn(r -> Objects.toString(r.record().attempt(), "-")).setKey("attempt").setHeader("Attempt")
                 .setComparator(Comparator.comparing(r -> r.record().attempt(), Comparator.nullsLast(Integer::compareTo)));
         grid.addColumn(r -> r.record().dlqPartition() + " · " + r.record().dlqOffset()).setKey("dlqPosition").setHeader("DLQ partition · offset")
                 .setComparator(Comparator.comparingInt((Row r) -> r.record().dlqPartition())
                         .thenComparingLong(r -> r.record().dlqOffset()));
-        grid.addColumn(r -> !r.record().redriven() ? "—" : r.record().targetTopic() + " · " + r.record().targetPartition() + " · "
+        grid.addColumn(r -> !r.record().redriven() ? "-" : r.record().targetTopic() + " · " + r.record().targetPartition() + " · "
                 + r.record().targetOffset()).setKey("targetPosition").setHeader("Target · partition · offset")
                 .setComparator(Comparator.comparing((Row r) -> r.record().targetTopic(), Comparator.nullsLast(String::compareTo))
                         .thenComparing(r -> r.record().targetPartition(), Comparator.nullsLast(Integer::compareTo))
@@ -135,7 +137,7 @@ class HistoryView extends TopicView {
     }
 
     static Span badge(Availability state, String topic, boolean dlq) {
-        if (state == null) return new Span("—");
+        if (state == null) return new Span("-");
         return switch (state) {
             case AVAILABLE -> MainLayout.badge("Available", "ok");
             case EXPIRED -> MainLayout.badge("Expired from " + (dlq ? "the DLQ" : topic), "muted");

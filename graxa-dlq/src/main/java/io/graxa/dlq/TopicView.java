@@ -11,6 +11,7 @@ import com.vaadin.flow.data.provider.SortDirection;
 import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.icon.VaadinIcon;
+import com.vaadin.flow.component.select.Select;
 import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.data.value.ValueChangeMode;
 
@@ -20,6 +21,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 
 abstract class TopicView extends Div {
     final MainLayout app;
@@ -31,6 +33,11 @@ abstract class TopicView extends Div {
     final Button refresh = new Button(VaadinIcon.REFRESH.create(), e -> runSearch());
     private final DateTimePicker from = new DateTimePicker("From");
     private final DateTimePicker to = new DateTimePicker("To");
+    /** Rolling windows; ZERO is Custom (the From/To values as entered). */
+    static final List<Duration> RANGES = List.of(Duration.ZERO, Duration.ofMinutes(15), Duration.ofHours(1),
+            Duration.ofHours(6), Duration.ofHours(24), Duration.ofDays(7), Duration.ofDays(30));
+    final Select<Duration> range = new Select<>();
+    private Duration rolling;   // null: Custom
 
     private final String sortCookie;
     private String savedSort;
@@ -57,11 +64,33 @@ abstract class TopicView extends Div {
         to.setStep(Duration.ofSeconds(1));
         from.setValue(LocalDateTime.ofInstant(now.minus(app.config.ui().defaultRange()), zone));
         to.setValue(LocalDateTime.ofInstant(now, zone));
+        String savedRange = Preferences.read(Preferences.RANGE);
+        rolling = RANGES.stream().filter(d -> !d.isZero() && d.toString().equals(savedRange)).findFirst()
+                .orElse(RANGES.contains(app.config.ui().defaultRange()) ? app.config.ui().defaultRange() : null);
+        range.setLabel("Range");
+        range.addClassName("range");
+        range.setItems(RANGES);
+        range.setItemLabelGenerator(TopicView::rangeLabel);
+        range.setValue(rolling == null ? Duration.ZERO : rolling);
+        range.setTooltipText("Last … follows the current time on every refresh. Editing From or To switches to Custom.");
+        range.addValueChangeListener(e -> {
+            if (!e.isFromClient() || e.getValue() == null) return;
+            rolling = e.getValue().isZero() ? null : e.getValue();
+            Preferences.save(Preferences.RANGE, rolling == null ? null : rolling.toString());
+            if (rolling != null) {
+                toEdited = false;
+                runSearch();
+            }
+        });
         from.addValueChangeListener(e -> {
-            if (e.isFromClient() && e.getValue() != null && !from.isInvalid()) runSearch();
+            if (e.isFromClient() && e.getValue() != null && !from.isInvalid()) {
+                custom();
+                runSearch();
+            }
         });
         to.addValueChangeListener(e -> {
             if (e.isFromClient() && e.getValue() != null && !to.isInvalid()) {
+                custom();
                 toEdited = true;
                 runSearch();
             }
@@ -73,7 +102,7 @@ abstract class TopicView extends Div {
         refresh.addThemeVariants(ButtonVariant.LUMO_ICON);
         refresh.setAriaLabel("Refresh");
         refresh.setTooltipText("Refresh");
-        filters.add(topics, from, to);
+        filters.add(topics, range, from, to);
         add(filters, notices, body, footer);
     }
 
@@ -92,8 +121,27 @@ abstract class TopicView extends Div {
         }).setFilter("event.key === 'Enter'").addEventDataPath("event.key").addEventDataPath("event.target.value");
     }
 
+    /** A hand-edited From or To ends the rolling window; the dates stay as entered. */
+    private void custom() {
+        if (rolling == null) return;
+        rolling = null;
+        range.setValue(Duration.ZERO);
+        Preferences.save(Preferences.RANGE, null);
+    }
+
+    static String rangeLabel(Duration d) {
+        if (d.isZero()) return "Custom";
+        if (d.toDays() > 0 && d.toHours() % 24 == 0) return "Last " + (d.toDays() == 1 ? "24 h" : d.toDays() + " days");
+        if (d.toHours() > 0 && d.toMinutes() % 60 == 0) return "Last " + d.toHours() + " h";
+        return "Last " + d.toMinutes() + " min";
+    }
+
     final void runSearch() {
-        if (!toEdited) to.setValue(LocalDateTime.ofInstant(app.clock.instant(), app.zone));
+        var now = app.clock.instant();
+        if (rolling != null) {
+            to.setValue(LocalDateTime.ofInstant(now, app.zone));
+            from.setValue(LocalDateTime.ofInstant(now.minus(rolling), app.zone));
+        } else if (!toEdited) to.setValue(LocalDateTime.ofInstant(now, app.zone));
         reset();
         load();
     }
@@ -102,6 +150,8 @@ abstract class TopicView extends Div {
         from.setValue(previous.from.getValue());
         to.setValue(previous.to.getValue());
         toEdited = previous.toEdited;
+        rolling = previous.rolling;
+        range.setValue(rolling == null ? Duration.ZERO : rolling);
     }
 
     void changeZone(ZoneId next) {
@@ -128,6 +178,15 @@ abstract class TopicView extends Div {
             Preferences.save(sortCookie, savedSort);
         });
     }
+
+    static String every(Duration d) {
+        if (d.isZero()) return "Off";
+        if (d.toSeconds() < 60 || d.toSeconds() % 60 != 0) return d.toSeconds() + " s";
+        return d.toMinutes() + " min";
+    }
+
+    /** True when an automatic refresh would not undo anything: no selection, first page. */
+    abstract boolean idle();
 
     abstract void reset();
     abstract void display(AccessService.Snapshot check, long request, boolean redraw);
@@ -181,7 +240,7 @@ abstract class TopicView extends Div {
         } catch (RuntimeException failure) {
             if (!current(request)) return;
             notices.add(MainLayout.banner("Cannot load " + dlq.topic() + " (" + failure.getClass().getSimpleName()
-                    + "). Re-check access and try again."));
+                    + "). Access is re-checked automatically: try again shortly."));
         }
     }
 }

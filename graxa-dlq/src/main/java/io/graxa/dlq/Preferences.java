@@ -14,6 +14,8 @@ final class Preferences {
     static final String TAB = "dlq-tab";
     static final String THEME = "dlq-theme";
     static final String TIME_ZONE = "dlq-tz";
+    static final String AUTO_REFRESH = "dlq-auto-refresh";
+    static final String RANGE = "dlq-range";
     static final List<String> ZONES = ZoneId.getAvailableZoneIds().stream().sorted().toList();
 
     static String read(String name) {

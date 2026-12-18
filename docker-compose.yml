@@ -223,7 +223,8 @@ services:
       - "8080:8080"   # UI
       - "8082:8081"   # health: http://localhost:8082/actuator/health/readiness (host 8081 is Schema Registry)
     volumes:
-      # Local single-user demo: fixed user "local-tester", re-drive allowed to the example inputs.
+      # Local single-user demo: fixed user "local-tester" (no login, so no Sign out button),
+      # re-drive allowed to the example inputs.
       - ./graxa-dlq/scripts/application-local.yaml:/config/application.yaml:ro
     environment:
       SPRING_PROFILES_ACTIVE: local

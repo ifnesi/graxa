@@ -65,6 +65,7 @@ class DlqBrowserTest {
         when(config.ui()).thenReturn(ui);
         when(config.dlqs()).thenReturn(List.of(DLQ));
         when(config.audit()).thenReturn(new DlqProperties.Audit("audit", null, null));
+        when(config.identity()).thenReturn(new DlqProperties.Identity(List.of("X-Forwarded-User"), null, null));
         return config;
     }
 
@@ -103,6 +104,27 @@ class DlqBrowserTest {
         c.updateBeginningOffsets(Map.of(a, 1L, b, 0L));
         c.updateEndOffsets(Map.of(a, 5L, b, 2L));
         return c;
+    }
+
+    @Test void scanFromReadsForwardInBatchesAndResumes() {
+        var all = browser.scanFrom("dead", Map.of(), 100);
+        assertThat(all.messages()).extracting(m -> m.record().partition() + ":" + m.record().offset())
+                .containsExactlyInAnyOrder("0:1", "0:3", "0:4", "1:0", "1:1");
+        assertThat(all.next()).isEqualTo(Map.of(0, 5L, 1, 2L));
+        assertThat(all.complete()).isTrue();
+
+        var first = browser.scanFrom("dead", Map.of(), 2);
+        assertThat(first.messages()).hasSize(2);
+        assertThat(first.complete()).isFalse();
+        var rest = browser.scanFrom("dead", first.next(), 100);
+        assertThat(rest.complete()).isTrue();
+        assertThat(java.util.stream.Stream.concat(first.messages().stream(), rest.messages().stream())
+                .map(m -> m.record().partition() + ":" + m.record().offset()))
+                .containsExactlyInAnyOrder("0:1", "0:3", "0:4", "1:0", "1:1");
+
+        var nothingNew = browser.scanFrom("dead", Map.of(0, 5L, 1, 2L), 100);
+        assertThat(nothingNew.messages()).isEmpty();
+        assertThat(nothingNew.complete()).isTrue();
     }
 
     @Test void sourceChoicesIncludeFilteredOutRecordsInTheScan() {

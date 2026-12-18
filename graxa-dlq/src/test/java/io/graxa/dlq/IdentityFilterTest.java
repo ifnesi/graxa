@@ -18,7 +18,7 @@ class IdentityFilterTest {
 
     private IdentityFilter filter(String local) {
         var config = mock(DlqProperties.class);
-        when(config.identity()).thenReturn(new DlqProperties.Identity(List.of("First", "Second"), local));
+        when(config.identity()).thenReturn(new DlqProperties.Identity(List.of("First", "Second"), local, null));
         return new IdentityFilter(config, env);
     }
 

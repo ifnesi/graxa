@@ -1,5 +1,5 @@
 # graxa-dlq default configuration. The container image ships this file as /app/config/application.yaml;
-# override single values with environment variables (GRAXA_DLQ_UI_PAGESIZE=50, SERVER_ADDRESS=...)
+# override single values with environment variables (GRAXA_DLQ_UI_PAGE_SIZE=50, SERVER_ADDRESS=...)
 # or mount your own file under /config/ (SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/config/).
 #
 # Kafka connection settings are NOT in this file: set GRAXA_KAFKA_* environment variables or point
@@ -28,6 +28,7 @@ graxa-dlq:
   identity:
     user-headers: [X-Forwarded-User, X-Forwarded-Email]   # set by the login proxy; trusted, in order
     # local-user: only with the `local` profile (single-user demo, see scripts/application-local.yaml)
+    # logout-url: /oauth2/sign_out          # optional "Sign out" button: the login proxy's sign-out endpoint
   ui:
     consumer-pool-size: 3                   # shared by all sessions for browsing and exact reads
     page-size: 100
@@ -39,11 +40,12 @@ graxa-dlq:
     default-range: 24h
     message-display-limit: 256KB            # larger values: first part shown + "show all"
     pretty-print-limit: 1MB                 # larger values shown raw
+    auto-refresh-options: [5s, 10s, 30s, 1m, 5m]   # choices besides Off; each refresh scans the DLQ again, [] hides it
   branding:
     title: Gx DLQ Manager                      # top bar and browser tab
     cluster-label: local                    # shown in the top bar
   access:
-    refresh-interval: 5m                    # how often permissions and offset floors are re-checked
+    refresh-interval: 1m                    # background re-check of permissions and offset floors (one batch for the whole app)
   dlqs:                                     # the ONLY topics the app can read
     - topic: graxa.dlq
       error-header-prefix: "graxa.errors."     # source topic/partition/offset/reason/original.timestamp
@@ -52,6 +54,7 @@ graxa-dlq:
                 SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                 UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED]
       value-format: xml                     # xml | json | text: how to pretty-print
+      auto-archive-attempts: 5                # archive untouched messages from this attempt on (stops re-drive loops); 0 = off
       # The ONLY topics it can re-drive to: graxa-convert's inputs, e.g.
       # [logistics.shipment-events.xml, payments.credit-transfers.xml]. The app's Kafka
       # principal also needs Write on each one.

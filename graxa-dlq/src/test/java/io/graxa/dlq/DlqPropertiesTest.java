@@ -71,8 +71,8 @@ class DlqPropertiesTest {
     private static Stream<String> fields(Class<?> type, String prefix) {
         return Arrays.stream(type.getRecordComponents()).flatMap(field -> {
             String key = prefix + field.getName().replaceAll("([A-Z])", "-$1").toLowerCase(java.util.Locale.ROOT);
-            // Optional settings: a fixed local user and the ACL hint label.
-            if (List.of("localUser", "kafka").contains(field.getName())) return Stream.empty();
+            // Optional settings: a fixed local user, the sign-out link, the ACL hint label and auto-archive (default 5).
+            if (List.of("localUser", "logoutUrl", "kafka", "autoArchiveAttempts").contains(field.getName())) return Stream.empty();
             if (field.getType().isRecord()) return fields(field.getType(), key + ".");
             if (field.getName().equals("dlqs")) return fields(DlqProperties.Dlq.class, key + "[0].");
             return Stream.of(key);
@@ -97,6 +97,35 @@ class DlqPropertiesTest {
                     .satisfies(message -> assertThat(message.replace("-", ""))
                             .containsIgnoringCase(field.replace("-", "")));
         });
+    }
+
+    @Test void logoutUrlAcceptsPathsAndHttpUrlsOnly() {
+        for (String ok : List.of("/oauth2/sign_out", "/oauth2/sign_out?rd=https%3A%2F%2Flogin.example.com%2Flogout",
+                "https://login.example.com/logout", "http://localhost:4180/oauth2/sign_out"))
+            assertThat(new DlqProperties.Identity(List.of("X"), null, ok).isLogoutUrlSafe()).as(ok).isTrue();
+        for (String bad : List.of("", " /x", "javascript:alert(1)", "//evil.example/", "/\\evil.example",
+                "data:text/html,x", "https:///nohost", "oauth2/sign_out", "/x\nSet-Cookie: a=b"))
+            assertThat(new DlqProperties.Identity(List.of("X"), null, bad).isLogoutUrlSafe()).as(bad).isFalse();
+        var values = example();
+        values.setProperty("graxa-dlq.identity.logout-url", "javascript:alert(1)");
+        rejects(values, "logout-url");
+        values.setProperty("graxa-dlq.identity.logout-url", "/oauth2/sign_out");
+        runner(values).run(c -> assertThat(c.getBean(DlqProperties.class).identity().logoutUrl()).isEqualTo("/oauth2/sign_out"));
+    }
+
+    @Test void autoRefreshOptionsAreCheckedAndMayBeEmpty() {
+        var values = example();
+        runner(values).run(c -> assertThat(c.getBean(DlqProperties.class).ui().autoRefreshOptions())
+                .containsExactly(java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(10),
+                        java.time.Duration.ofSeconds(30), java.time.Duration.ofMinutes(1), java.time.Duration.ofMinutes(5)));
+        values.stringPropertyNames().stream().filter(k -> k.startsWith("graxa-dlq.ui.auto-refresh-options"))
+                .forEach(values::remove);
+        values.setProperty("graxa-dlq.ui.auto-refresh-options", "");
+        runner(values).run(c -> assertThat(c.getBean(DlqProperties.class).ui().autoRefreshOptions()).isEmpty());
+        values.setProperty("graxa-dlq.ui.auto-refresh-options", "500ms");
+        rejects(values, "auto-refresh-options");
+        values.setProperty("graxa-dlq.ui.auto-refresh-options", "5s,5s");
+        rejects(values, "auto-refresh-options");
     }
 
     @Test void rejectsEmptyDlqList() {

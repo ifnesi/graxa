@@ -39,7 +39,7 @@ class MessageDrawer extends Div {
             add(MainLayout.banner(switch (availability) {
                 case NO_ACCESS -> "No access to " + topic;
                 case EXPIRED -> "This message is no longer in " + topic + " (expired by retention)";
-                case AVAILABLE -> "No record remains at this offset in " + topic + ". Re-check access and retention.";
+                case AVAILABLE -> "No record remains at this offset in " + topic + ". Check retention; access is re-checked automatically.";
             }));
             return;
         }
@@ -53,7 +53,9 @@ class MessageDrawer extends Div {
         var change = new Button(archived ? "Unarchive" : "Archive",
                 e -> app.confirmArchive(List.of(message), !archived));
         change.setEnabled(app.canArchive(check, topic));
-        add(new Div(drive, change), new Hr(), new H4("Error"), new Pre(value(message.error("exception.message"))),
+        var buttons = new Div(drive, change);
+        buttons.addClassName("drawer-buttons");
+        add(buttons, new Hr(), new H4("Error"), new Pre(value(message.error("exception.message"))),
                 new Details("Stack trace", new Pre(value(message.error("exception.stacktrace")))), new Hr(), new H4("Message"));
         content(message, app.config.ui());
         add(new Hr(), new H4("Headers"));
@@ -121,7 +123,7 @@ class MessageDrawer extends Div {
         facts.add(new Span("Status"), app.badges(app.status(message, app.access.snapshot(), audit), audit));
     }
 
-    private static String value(Object value) { return Objects.toString(value, "—"); }
+    private static String value(Object value) { return Objects.toString(value, "-"); }
     private void fact(String name, Object value) { facts.add(new Span(name), new Span(value(value))); }
 
     private static Button copy(String text) {

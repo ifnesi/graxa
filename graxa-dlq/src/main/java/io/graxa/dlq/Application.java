@@ -20,7 +20,7 @@ public class Application implements AppShellConfigurator {
 
     @Override
     public void configurePage(AppShellSettings settings) {
-        settings.addFavIcon("icon", ICON, "256x256");
+        settings.addFavIcon("icon", ICON, "256x171");
         settings.addLink("apple-touch-icon", ICON);
     }
 }

@@ -22,8 +22,8 @@ class RedriveDialog extends ActionDialog {
             if (!status.selectable()) blocked.put(m.location(), status.label());
             else if (audit != null && audit.redriven()) repeats.add(m);
             String detail = status.selectable() ? " → " + m.source() : " · " + status.label();
-            if (audit != null && audit.archived())
-                detail += " · archived by " + audit.archivedBy()
+            if (audit != null && audit.archived()) // blocked: the status says why, this says by whom
+                detail = " · Archived by " + audit.archivedBy()
                         + (audit.archiveNote() == null ? "" : ": " + audit.archiveNote());
             if (status.selectable() && audit != null && audit.redriven()) detail += " · Already re-driven";
             add(new Paragraph(identify(m) + detail));

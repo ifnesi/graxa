@@ -21,6 +21,7 @@ class MessagesView extends TopicView {
     private DlqBrowser.Search query;
     private DlqBrowser.Page currentPage;
     private final Set<String> sources = new TreeSet<>();
+    private boolean selected;
 
     MessagesView(MainLayout app, DlqProperties.Dlq dlq) {
         super(app, dlq, Preferences.MESSAGES_SORT);
@@ -49,7 +50,10 @@ class MessagesView extends TopicView {
     @Override void clearResults() {
         super.clearResults();
         currentPage = null;
+        selected = false;
     }
+
+    @Override boolean idle() { return previous.isEmpty() && !selected; }
 
     @Override void reset() { previous.clear(); cursor = Map.of(); query = null; }
 
@@ -115,6 +119,7 @@ class MessagesView extends TopicView {
         all.setEnabled(writable && !rows.isEmpty());
         grid.addSelectionListener(e -> {
             var selected = e.getAllSelectedItems();
+            this.selected = !selected.isEmpty();
             int count = selected.size();
             var eligible = selected.stream().filter(m -> states.get(m).selectable()).toList();
             long defaults = eligible.stream().filter(m -> !audits.containsKey(m) || !audits.get(m).redriven()).count();
@@ -155,6 +160,6 @@ class MessagesView extends TopicView {
 
     static String sourceLocation(DlqMessage message) {
         return String.join(" · ", List.of("topic", "partition", "offset").stream()
-                .map(k -> Objects.requireNonNullElse(message.error(k), "—")).toList());
+                .map(k -> Objects.requireNonNullElse(message.error(k), "-")).toList());
     }
 }

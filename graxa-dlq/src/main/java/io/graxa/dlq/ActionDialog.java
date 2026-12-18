@@ -32,7 +32,7 @@ abstract class ActionDialog extends Dialog {
         setHeaderTitle(action + " results");
         for (var message : selected) {
             var result = results.get(message.location());
-            add(new Paragraph(identify(message) + " — " + result.outcome()
+            add(new Paragraph(identify(message) + " - " + result.outcome()
                     + (result.reason() == null ? "" : " · " + result.reason())));
         }
         getFooter().removeAll();

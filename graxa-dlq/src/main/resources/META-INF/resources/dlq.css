@@ -84,12 +84,11 @@ vaadin-app-layout::part(content) { height: 100%; box-sizing: border-box; }
 .topbar { box-sizing: border-box; width: 100%; min-height: var(--dlq-toolbar-height); padding: .5rem 1rem; gap: .4rem .85rem; flex-wrap: wrap; anchor-name: --dlq-topbar; }
 .topbar > * { max-width: 100%; overflow-wrap: anywhere; }
 .brand { display: flex; align-items: center; gap: .5rem; }
-.brand-logo { width: 2.25rem; height: 2.25rem; flex: none; }
+.brand-logo { height: 2.25rem; width: auto; flex: none; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.2; font-weight: 700; font-size: 1.1rem; letter-spacing: -.01em; }
 .brand-version { color: var(--dlq-status-muted); font-size: .75rem; font-weight: 500; }
 .topbar vaadin-tab { white-space: nowrap; }
 .topbar vaadin-tab[selected] { color: var(--dlq-accent); font-weight: 650; box-shadow: inset 0 -3px var(--dlq-accent); }
-.topbar .theme-toggle { min-width: var(--lumo-size-m); padding: 0; margin: 0; }
 .status-badges { display: flex; align-items: center; gap: .35rem; }
 .cluster { margin-inline-start: auto; padding: .2rem .65rem; border-radius: 999px; background: var(--dlq-page); border: 1px solid var(--dlq-border); font-size: .8rem; font-weight: 600; }
 .topic-view { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 1.25rem; gap: .85rem; min-width: 0; }
@@ -97,7 +96,9 @@ vaadin-app-layout::part(content) { height: 100%; box-sizing: border-box; }
 .filters { flex-wrap: wrap; align-items: end; padding: .75rem 1rem 1rem; }
 .filters :is(vaadin-text-field,vaadin-combo-box) { flex: 1 1 11rem; }
 .filters vaadin-date-time-picker { width: 20rem; }
-.filters vaadin-button, .actions vaadin-button { margin: 0; }
+.actions vaadin-button { margin: 0; }
+/* Same outer spacing as the fields (Lumo --lumo-space-xs above and below), so bottoms line up. */
+.filters vaadin-button { margin: var(--lumo-space-xs) 0; }
 .results { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 12rem; }
 .results:empty, .topic-view > div:empty { display: none; }
 .actions { padding: .75rem 1rem; flex-wrap: wrap; }
@@ -126,7 +127,6 @@ vaadin-grid::part(blocked) { background: var(--dlq-row-hover, var(--dlq-page)); 
 .headers { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; }
 .message-drawer pre { font: .82rem/1.55 ui-monospace, "SF Mono", "JetBrains Mono", monospace; padding: .75rem; background: var(--dlq-page); border: 1px solid var(--dlq-border); border-radius: 8px; overflow: auto; max-height: 45vh; margin: 0; }
 .message-drawer .actions { padding-inline: 0; }
-.topbar .time-zone { width: 13rem; }
 .filters .topic-picker { flex-basis: 20rem; }
 
 /* Flow's connection indicator runs in the browser while the server is busy.
@@ -169,3 +169,16 @@ vaadin-grid vaadin-checkbox:not([disabled]):not([checked])::part(checkbox) {
 vaadin-button.primary[disabled] { background: var(--dlq-page); color: var(--dlq-status-muted); opacity: .7; }
 .message-drawer hr { margin: .6rem 0; border: 0; border-top: 1px solid var(--dlq-border); }
 .message-drawer :is(h4, h5) { margin-block: .4rem; }
+.drawer-buttons vaadin-button + vaadin-button { margin-inline-start: 2px; }
+.settings-panel .sign-out { display: inline-flex; align-items: center; height: var(--lumo-size-m); padding: 0 .9rem; border-radius: var(--lumo-border-radius-m); background: var(--lumo-contrast-5pct); color: var(--dlq-accent); font-weight: 500; text-decoration: none; white-space: nowrap; }
+.settings-panel .sign-out:hover { background: var(--lumo-contrast-10pct); }
+.settings-panel .sign-out:focus-visible { outline: 2px solid var(--lumo-primary-color-50pct); outline-offset: 1px; }
+.filters vaadin-select.range { flex: 0 0 9.5rem; }
+/* Account menu: user, display settings and sign out in one popover. */
+.topbar .account { min-width: var(--lumo-size-m); padding: 0; margin: 0; }
+.settings-panel { display: flex; flex-direction: column; gap: .75rem; width: 17rem; padding: .25rem; }
+.settings-panel > :is(vaadin-combo-box, vaadin-select, vaadin-button) { width: 100%; margin: 0; }
+.signed-in { display: flex; flex-direction: column; padding-bottom: .6rem; border-bottom: 1px solid var(--dlq-border); }
+.signed-in > :first-child { color: var(--dlq-status-muted); font-size: .8rem; }
+.signed-in > :last-child { font-weight: 600; overflow-wrap: anywhere; }
+.settings-panel .theme-toggle { justify-content: flex-start; }
