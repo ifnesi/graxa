@@ -154,6 +154,9 @@ final class XmlContent extends StreamReaderDelegate {
                 long attributes = group.stream().filter(n -> n.attribute).count();
                 for (int i = 0; i < group.size(); i++) {
                     Node child = group.get(i);
+                    // A nil node without attributes adds nothing: skip it before building its path,
+                    // so many nil leaves under a long path cost no copying.
+                    if (child.nil && child.children.isEmpty()) continue;
                     long count = child.attribute ? attributes : group.size() - attributes;
                     long index = child.attribute ? i : i - attributes;
                     String part = (child.attribute ? "@" : "") + name.replace(".", "\\.")
