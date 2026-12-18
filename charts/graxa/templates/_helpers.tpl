@@ -23,9 +23,9 @@
 {{- printf "%s-dlq" (include "graxa.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{/* Common labels. app.kubernetes.io/instance comes with "graxa.selector": a key twice breaks strict YAML. */}}
 {{- define "graxa.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
-app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/part-of: graxa
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
@@ -60,6 +60,18 @@ app.kubernetes.io/instance: {{ $root.Release.Name }}
 {{- $client.existingSecret -}}
 {{- else if $client.files -}}
 {{- printf "%s-%s-client" (include "graxa.fullname" $root) (index . 2) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Path of one client properties file, or "": include "graxa.clientFile" (list $client $client.kafkaFile).
+A Secret the chart creates sets it only if the file is in client.files; an existing Secret is trusted to hold it.
+*/}}
+{{- define "graxa.clientFile" -}}
+{{- $client := index . 0 -}}
+{{- $name := index . 1 -}}
+{{- if and $name (or $client.existingSecret (hasKey ($client.files | default dict) $name)) -}}
+{{- printf "/etc/graxa/%s" $name -}}
 {{- end -}}
 {{- end -}}
 
@@ -108,6 +120,7 @@ app.kubernetes.io/instance: {{ $root.Release.Name }}
 {{- if not $p.openshift.image -}}{{- fail "dlq.proxy.openshift.image is required: oc get istag -n openshift oauth-proxy:v4.4 -o jsonpath='{.image.dockerImageReference}'" -}}{{- end -}}
 {{- if not $p.openshift.existingSecret -}}{{- fail "dlq.proxy.openshift.existingSecret is required (cookie-secret)" -}}{{- end -}}
 {{- if not .Values.dlq.route.enabled -}}{{- fail "dlq.route.enabled is required with proxy.type openshift (the OAuth redirect points at the Route)" -}}{{- end -}}
+{{- if and (not .Values.dlq.serviceAccount.create) (not .Values.dlq.serviceAccount.name) -}}{{- fail "dlq.serviceAccount: with proxy.type openshift, create it or name one annotated with serviceaccounts.openshift.io/oauth-redirectreference (charts/graxa/README.md)" -}}{{- end -}}
 {{- end -}}
 {{- if and .Values.dlq.ingress.enabled (eq $p.type "openshift") -}}
 {{- fail "dlq.ingress: with proxy.type openshift use dlq.route (the proxy serves TLS and needs the Route for its OAuth redirect)" -}}

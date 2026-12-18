@@ -58,11 +58,11 @@ spec:
           imagePullPolicy: {{ $c.image.pullPolicy }}
           env:
             - {name: GRAXA_ROUTES_FILE, value: /config/routes.yaml}
-            {{- if and $secret $c.client.kafkaFile }}
-            - {name: GRAXA_KAFKA_CONFIG_FILE, value: {{ printf "/etc/graxa/%s" $c.client.kafkaFile | quote }}}
+            {{- with include "graxa.clientFile" (list $c.client $c.client.kafkaFile) }}
+            - {name: GRAXA_KAFKA_CONFIG_FILE, value: {{ . | quote }}}
             {{- end }}
-            {{- if and $secret $c.client.schemaRegistryFile }}
-            - {name: GRAXA_SR_CONFIG_FILE, value: {{ printf "/etc/graxa/%s" $c.client.schemaRegistryFile | quote }}}
+            {{- with include "graxa.clientFile" (list $c.client $c.client.schemaRegistryFile) }}
+            - {name: GRAXA_SR_CONFIG_FILE, value: {{ . | quote }}}
             {{- end }}
             - {name: JAVA_OPTS, value: {{ $c.javaOpts | quote }}}
             {{- with $c.env }}

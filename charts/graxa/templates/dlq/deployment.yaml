@@ -63,8 +63,8 @@ spec:
           image: {{ include "graxa.image" (list . $d.image) | quote }}
           imagePullPolicy: {{ $d.image.pullPolicy }}
           env:
-            {{- if and $secret $d.client.kafkaFile }}
-            - {name: GRAXA_KAFKA_CONFIG_FILE, value: {{ printf "/etc/graxa/%s" $d.client.kafkaFile | quote }}}
+            {{- with include "graxa.clientFile" (list $d.client $d.client.kafkaFile) }}
+            - {name: GRAXA_KAFKA_CONFIG_FILE, value: {{ . | quote }}}
             {{- end }}
             {{- if eq $p.type "none" }}
             # No sidecar: listen on the pod IP. Only your authenticating proxy may reach it.

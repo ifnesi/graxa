@@ -31,12 +31,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
-      - name: Lint and render every example
+      - name: Lint, render and validate every example
+        # helm lint and helm template accept duplicate keys and wrong fields; kubeconform -strict does not.
+        # OpenShift's Route has no upstream schema and is skipped.
         run: |
+          set -euo pipefail   # a failed helm template must fail the step, not feed kubeconform nothing
           helm lint --strict charts/graxa --set-file convert.routes=examples/routes.yaml
           for f in charts/graxa/examples/*.yaml; do
+            echo "== $f"
             helm lint --strict charts/graxa --set-file convert.routes=examples/routes.yaml -f "$f"
-            helm template graxa charts/graxa --set-file convert.routes=examples/routes.yaml -f "$f" > /dev/null
+            helm template graxa charts/graxa --set-file convert.routes=examples/routes.yaml -f "$f" \
+              | docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 -strict -summary -ignore-missing-schemas -
           done
 
   images:
