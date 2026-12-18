@@ -14,8 +14,6 @@ import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
-import java.time.DateTimeException;
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -122,11 +120,8 @@ public final class XmlToAvro {
 
     private static void check(Schema s, String path, Set<String> records, Set<String> fields,
                               Map<String, String> rename, Consumer<String> error) {
-        Object logical = s.getObjectProp("logicalType");
-        boolean timestamp = s.getType() == Schema.Type.LONG
-                && ("timestamp-millis".equals(logical) || "timestamp-micros".equals(logical));
-        if ((logical != null && !timestamp) || s.getType() == Schema.Type.FIXED)
-            error.accept(path + ": unsupported " + (logical == null ? "fixed" : logical));
+        String problem = Logical.problem(s);
+        if (problem != null) error.accept(path + ": " + problem);
         switch (s.getType()) {
             case RECORD -> {
                 if (!records.add(s.getFullName())) return;
@@ -251,7 +246,7 @@ public final class XmlToAvro {
         return result.toString();
     }
 
-    private static String preview(String t) {
+    static String preview(String t) {
         return t.codePointCount(0, t.length()) <= 100 ? t : t.substring(0, t.offsetByCodePoints(0, 100)) + "…";
     }
 
@@ -290,6 +285,7 @@ public final class XmlToAvro {
                 if (consumed.attributesOnly(n, key)) n = XML.getNodeFactory().textNode("");
             }
         }
+        if (s.getLogicalType() != null) return Logical.convert(s, text(n, path), path);
         switch (s.getType()) {
             case ENUM: {
                 String t = text(n, path).trim();
@@ -298,11 +294,7 @@ public final class XmlToAvro {
             }
             case STRING: return text(n, path);
             case INT: return number(path, "int", text(n, path), Integer::valueOf);
-            case LONG: {
-                String raw = text(n, path);
-                String logical = s.getProp("logicalType");
-                return logical == null ? number(path, "long", raw, Long::valueOf) : timestamp(raw, logical, path);
-            }
+            case LONG: return number(path, "long", text(n, path), Long::valueOf);
             case FLOAT: return number(path, "float", text(n, path), Float::valueOf);
             case DOUBLE: return number(path, "double", text(n, path), Double::valueOf);
             case BOOLEAN: {
@@ -369,25 +361,7 @@ public final class XmlToAvro {
     }
 
     static long parseTimestamp(String raw, String logical) {
-        Instant instant = OffsetDateTime.parse(raw.trim()).toInstant();
-        if ("timestamp-millis".equals(logical)) return instant.toEpochMilli();
-
-        long seconds = instant.getEpochSecond();
-        long micros = instant.getNano() / 1_000;
-        // Shift the fraction before multiplying to avoid intermediate overflow near Long.MIN_VALUE.
-        if (seconds < 0) {
-            seconds++;
-            micros -= 1_000_000;
-        }
-        return Math.addExact(Math.multiplyExact(seconds, 1_000_000L), micros);
-    }
-
-    private static long timestamp(String raw, String logical, String path) {
-        try {
-            return parseTimestamp(raw, logical);
-        } catch (DateTimeException | ArithmeticException e) {
-            throw new ConversionException(VALUE_INVALID, path + ": invalid " + logical + " \"" + preview(raw) + "\"");
-        }
+        return Logical.epoch(OffsetDateTime.parse(raw.trim()).toInstant(), "timestamp-millis".equals(logical));
     }
 
     /** Parses a number; a bad value names the field: "Event.value: not a double: \"abc\"". */

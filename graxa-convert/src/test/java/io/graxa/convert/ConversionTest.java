@@ -119,10 +119,12 @@ class ConversionTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "{'type':'fixed','name':'Size','size':2}",
-            "{'type':'bytes','logicalType':'decimal','precision':5}",
-            "{'type':'long','logicalType':'time-micros'}",
-            "{'type':'string','logicalType':'uuid'}",
-            "['null',{'type':'array','items':{'type':'map','values':{'type':'int','logicalType':'date'}}}]"
+            "{'type':'fixed','name':'Amt','size':8,'logicalType':'decimal','precision':10,'scale':2}",
+            "{'type':'bytes','logicalType':'decimal'}",
+            "{'type':'bytes','logicalType':'decimal','precision':2,'scale':3}",
+            "{'type':'long','logicalType':'date'}",
+            "{'type':'string','logicalType':'money'}",
+            "['null',{'type':'array','items':{'type':'map','values':{'type':'long','logicalType':'timestamp-nanos'}}}]"
     })
     void rejectsUnsupportedSchema(String type) {
         Schema s = schema(type.replace('\'', '"'));

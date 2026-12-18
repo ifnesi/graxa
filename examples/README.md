@@ -66,7 +66,8 @@ Every case sets **`key: /shipmentId`**, so all events of one shipment share a Ka
 `payments.credit-transfers.xml` carries `pacs.008` FI-to-FI customer credit transfers in a
 business message envelope: an `<AppHdr>` (with `MsgDefIdr`) beside a `<Document>`. There is
 no XSD here; the schema was written by hand as the contract consumers want: readable field
-names, an enum for the charge bearer, a decimal amount kept as a string, `acceptedAt` as
+names, an enum for the charge bearer, the amount as an exact Avro `decimal(18,5)` (the ISO 20022
+limits), the settlement date as an Avro `date`, the UETR as a `uuid`, `acceptedAt` as
 `timestamp-millis`, and IBAN or other account identifiers as optional alternatives.
 
 The route **selects on `/AppHdr/MsgDefIdr`** (`prefix: pacs.008.`), converts the single
@@ -88,6 +89,7 @@ instead of being converted without it.
 | `purpose-code-not-in-schema` | `UNKNOWN_FIELDS`: `Purp.Cd` is not in the contract |
 | `batch-two-transactions` | `SHAPE_INVALID`: the record path matches two transactions |
 | `missing-amount` | `FIELD_MISSING` |
+| `amount-too-many-decimals` | `VALUE_INVALID`: `1250.004375` has six decimal places, the schema allows five, and amounts are never rounded |
 
 The Kafka key is the payment's **UETR** (`key: /Document/FIToFICstmrCdtTrf/CdtTrfTxInf/PmtId/UETR`,
 a pointer from the root element like `select`, not from `recordPath`). The EndToEndId would be

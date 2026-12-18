@@ -71,13 +71,13 @@ public final class ValidateRoutes {
     }
 
     private static Map<String, Input> report(List<String> errors, PrintStream err) {
-        for (String message : errors) err.println("ERROR " + line(message) + " — " + hint(message));
+        for (String message : errors) err.println("ERROR " + line(message) + " - " + hint(message));
         return Map.of();
     }
 
     static void problem(PrintStream err, String source, Exception error) {
         String message = String.valueOf(error.getMessage());
-        err.println("ERROR " + line(source + ": " + message) + " — " + hint(message));
+        err.println("ERROR " + line(source + ": " + message) + " - " + hint(message));
     }
 
     private static String line(String text) {

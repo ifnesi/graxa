@@ -149,7 +149,8 @@ class ExamplesEndToEndTest {
                 Map.entry("payments/invalid/status-report-pacs002.xml", "SELECTOR_UNKNOWN"),
                 Map.entry("payments/invalid/purpose-code-not-in-schema.xml", "UNKNOWN_FIELDS"),
                 Map.entry("payments/invalid/batch-two-transactions.xml", "SHAPE_INVALID"),
-                Map.entry("payments/invalid/missing-amount.xml", "FIELD_MISSING")));
+                Map.entry("payments/invalid/missing-amount.xml", "FIELD_MISSING"),
+                Map.entry("payments/invalid/amount-too-many-decimals.xml", "VALUE_INVALID")));
         var files = new TreeSet<String>();
         for (Path file : XmlInputs.expand(List.of(EXAMPLES.resolve("logistics"), EXAMPLES.resolve("payments"))))
             if (!file.toString().contains("/xsd/")) files.add(EXAMPLES.relativize(file).toString());
@@ -200,7 +201,14 @@ class ExamplesEndToEndTest {
         var payment = read("payments.credit-transfers", "e91d6c28-7b40-4a3f-85e2-0f9c3b16a7d5"); // the UETR
         var amount = (GenericRecord) payment.get("amount");
         assertEquals("USD", amount.get("currency").toString());
-        assertEquals("48750.00", amount.get("value").toString(), "amounts stay exact text");
+        var value = ((java.nio.ByteBuffer) amount.get("value")).duplicate();
+        byte[] unscaled = new byte[value.remaining()];
+        value.get(unscaled);
+        assertEquals(new java.math.BigDecimal("48750.00000"),
+                new java.math.BigDecimal(new java.math.BigInteger(unscaled), 5), "decimal(18,5), exact");
+        assertEquals(java.time.LocalDate.parse("2026-12-17").toEpochDay(), ((Integer) payment.get("settlementDate")).longValue());
+        assertEquals("e91d6c28-7b40-4a3f-85e2-0f9c3b16a7d5",
+                ((GenericRecord) payment.get("paymentId")).get("uetr").toString());
         assertEquals("SHAR", payment.get("chargeBearer").toString());
         assertEquals(OffsetDateTime.parse("2026-12-16T10:39:51Z").toInstant().toEpochMilli(), payment.get("acceptedAt"));
         var account = (GenericRecord) ((GenericRecord) payment.get("creditorAccount")).get("id");

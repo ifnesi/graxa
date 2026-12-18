@@ -124,6 +124,14 @@ public final class DryRun {
     // Follow the writer schema so a real field named "string" is never mistaken for a union tag.
     private static JsonNode plain(Schema schema, JsonNode value) {
         if (value.isNull()) return value;
+        if (schema.getLogicalType() != null) {
+            // Avro JSON carries bytes as ISO-8859-1 text and dates/times as numbers.
+            Object raw = schema.getType() == Schema.Type.BYTES
+                    ? value.asText().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)
+                    : value.isNumber() ? value.numberValue() : null;
+            String shown = raw == null ? null : Logical.display(schema, raw);
+            if (shown != null) return JSON.getNodeFactory().textNode(shown);
+        }
         switch (schema.getType()) {
             case UNION -> {
                 for (Schema branch : schema.getTypes()) {
@@ -147,13 +155,6 @@ public final class DryRun {
                 var map = JSON.createObjectNode();
                 value.properties().forEach(e -> map.set(e.getKey(), plain(schema.getValueType(), e.getValue())));
                 return map;
-            }
-            case LONG -> {
-                long epoch = value.longValue();
-                if ("timestamp-millis".equals(schema.getProp("logicalType")))
-                    return JSON.getNodeFactory().textNode(Instant.ofEpochMilli(epoch).toString());
-                if ("timestamp-micros".equals(schema.getProp("logicalType")))
-                    return JSON.getNodeFactory().textNode(Instant.ofEpochSecond(epoch / 1_000_000, epoch % 1_000_000 * 1000).toString());
             }
         }
         return value;

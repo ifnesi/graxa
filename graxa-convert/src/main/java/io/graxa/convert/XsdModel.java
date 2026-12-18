@@ -270,7 +270,7 @@ final class XsdModel {
             case XSConstants.BOOLEAN_DT -> "boolean";
             case XSConstants.FLOAT_DT -> "float";
             case XSConstants.DOUBLE_DT -> "double";
-            case XSConstants.DECIMAL_DT -> "double";
+            case XSConstants.DECIMAL_DT -> decimal(type, location);
             case XSConstants.INT_DT, XSConstants.SHORT_DT, XSConstants.BYTE_DT,
                  XSConstants.UNSIGNEDSHORT_DT, XSConstants.UNSIGNEDBYTE_DT -> "int";
             case XSConstants.LONG_DT, XSConstants.UNSIGNEDINT_DT -> "long";
@@ -280,8 +280,24 @@ final class XsdModel {
                 yield "long";
             }
             case XSConstants.DATETIME_DT -> "timestamp-millis";
+            case XSConstants.DATE_DT -> "date";
+            case XSConstants.TIME_DT -> "time-millis";
             default -> "string";
         };
+    }
+
+    /** xs:decimal with totalDigits is an exact Avro decimal; without it the precision is unknown. */
+    private String decimal(XSSimpleTypeDefinition type, String location) {
+        String total = type.getLexicalFacetValue(XSSimpleTypeDefinition.FACET_TOTALDIGITS);
+        String fraction = type.getLexicalFacetValue(XSSimpleTypeDefinition.FACET_FRACTIONDIGITS);
+        if (total == null) {
+            report.add("xsd " + location + ": xs:decimal without totalDigits mapped to double (inexact);"
+                    + " set a decimal logical type with your precision for exact amounts");
+            return "double";
+        }
+        int precision = Integer.parseInt(total.trim());
+        int scale = fraction == null ? 0 : Math.min(Integer.parseInt(fraction.trim()), precision);
+        return "decimal(" + precision + "," + scale + ")";
     }
 
     private static String facets(XSSimpleTypeDefinition type) {

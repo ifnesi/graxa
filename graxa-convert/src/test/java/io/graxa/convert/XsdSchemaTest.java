@@ -211,7 +211,7 @@ class XsdSchemaTest {
         assertEquals(Schema.Type.BOOLEAN, optional(order, "active").getType());
         assertEquals("XSD default true", order.getField("active").doc());
         assertEquals("timestamp-millis", order.getField("placed").schema().getLogicalType().getName());
-        assertEquals(Schema.Type.STRING, optional(order, "day").getType(), "xs:date stays a string");
+        assertEquals("date", optional(order, "day").getLogicalType().getName(), "xs:date is an Avro date");
         optional(order, "email"); // a choice branch is never required
         optional(order, "phone");
         Schema line = order.getField("Line").schema().getElementType();
@@ -238,6 +238,47 @@ class XsdSchemaTest {
         var first = (GenericRecord) ((List<?>) record.get("Line")).getFirst();
         assertEquals(9.5, ((GenericRecord) first.get("price")).get("priceText"));
         assertEquals("n", ((GenericRecord) first.get("Note")).get("noteText").toString());
+    }
+
+    @Test void exactDecimalsDatesAndTimesFromXsdAndSamples() throws Exception {
+        String xsd = xml("payment.xsd", """
+                <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+                  <xs:simpleType name="Amount">
+                    <xs:restriction base="xs:decimal"><xs:totalDigits value="18"/><xs:fractionDigits value="5"/></xs:restriction>
+                  </xs:simpleType>
+                  <xs:element name="Payment">
+                    <xs:complexType>
+                      <xs:sequence>
+                        <xs:element name="amount" type="Amount"/>
+                        <xs:element name="units"><xs:simpleType>
+                          <xs:restriction base="xs:decimal"><xs:totalDigits value="4"/></xs:restriction>
+                        </xs:simpleType></xs:element>
+                        <xs:element name="rate" type="xs:decimal"/>
+                        <xs:element name="settles" type="xs:date"/>
+                        <xs:element name="cutOff" type="xs:time"/>
+                      </xs:sequence>
+                    </xs:complexType>
+                  </xs:element>
+                </xs:schema>""");
+        Schema payment = generate("--xsd", xsd, "--required-from-xsd");
+        var amount = (org.apache.avro.LogicalTypes.Decimal) payment.getField("amount").schema().getLogicalType();
+        assertEquals(18, amount.getPrecision());
+        assertEquals(5, amount.getScale());
+        assertEquals(0, ((org.apache.avro.LogicalTypes.Decimal) payment.getField("units").schema().getLogicalType()).getScale());
+        assertEquals(Schema.Type.DOUBLE, payment.getField("rate").schema().getType(), "no totalDigits: precision unknown");
+        assertTrue(read("report.txt").contains("xs:decimal without totalDigits mapped to double"), read("report.txt"));
+        assertEquals("date", payment.getField("settles").schema().getLogicalType().getName());
+        assertEquals("time-millis", payment.getField("cutOff").schema().getLogicalType().getName());
+        var record = converter(payment).convert("""
+                <Payment><amount>1250.5</amount><units>12</units><rate>0.25</rate>
+                  <settles>2026-12-16</settles><cutOff>16:30:00</cutOff></Payment>""");
+        assertEquals((int) java.time.LocalDate.parse("2026-12-16").toEpochDay(), record.get("settles"));
+        assertEquals(59_400_000, record.get("cutOff"));
+
+        String sample = xml("dated.xml", "<Payment><settles>2026-12-16</settles><note>2026-99-99</note></Payment>");
+        Schema inferred = generate("--timestamps", sample);
+        assertEquals("date", optional(inferred, "settles").getLogicalType().getName());
+        assertEquals(Schema.Type.STRING, optional(inferred, "note").getType(), "not a real date");
     }
 
     @Test void recordPathWalksTheDeclaredEnvelope() throws Exception {

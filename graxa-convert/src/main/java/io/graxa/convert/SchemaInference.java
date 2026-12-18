@@ -14,6 +14,7 @@ import static com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
 final class SchemaInference {
     private static final Set<String> IDS = Set.of("uid", "id", "version", "mmsi", "imo", "callsign");
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z_0-9]*");
+    private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
     private final boolean timestamps;
     private final boolean required;
     private final Set<String> strings;
@@ -167,6 +168,10 @@ final class SchemaInference {
             catch (NumberFormatException overflow) { return "string"; }
         }
         if (XmlToAvro.DECIMAL.matcher(value).matches() && Double.isFinite(Double.parseDouble(value))) return "double";
+        if (timestamps && DATE.matcher(value).matches()) {
+            try { java.time.LocalDate.parse(value); return "date"; }
+            catch (DateTimeException ignored) { /* ordinary text */ }
+        }
         if (timestamps && value.contains("T")) {
             try { XmlToAvro.parseTimestamp(value, "timestamp-millis"); return "timestamp-millis"; }
             catch (DateTimeException | ArithmeticException ignored) { /* ordinary text */ }
@@ -217,9 +222,17 @@ final class SchemaInference {
         return name;
     }
 
+    private static final Pattern DECIMAL_TYPE = Pattern.compile("decimal\\((\\d+),(\\d+)\\)");
+
     private static JsonNode scalar(String type) {
-        return type.equals("timestamp-millis") ? instance.objectNode().put("type", "long").put("logicalType", type)
-                : instance.textNode(type);
+        var decimal = DECIMAL_TYPE.matcher(type);
+        if (decimal.matches()) return instance.objectNode().put("type", "bytes").put("logicalType", "decimal")
+                .put("precision", Integer.parseInt(decimal.group(1))).put("scale", Integer.parseInt(decimal.group(2)));
+        return switch (type) {
+            case "timestamp-millis" -> instance.objectNode().put("type", "long").put("logicalType", type);
+            case "date", "time-millis" -> instance.objectNode().put("type", "int").put("logicalType", type);
+            default -> instance.textNode(type);
+        };
     }
 
     private static ObjectNode field(String name, JsonNode type, boolean mandatory) {

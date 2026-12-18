@@ -249,8 +249,14 @@ the same property. Avoid that ambiguity when designing scalar fields.
 | `float`, `double` | Trim and parse signed decimals with an optional exponent | Hex, type suffixes, NaN and non-finite results including overflow give `VALUE_INVALID`. |
 | `boolean` | Trim, then accept true/false in any case or 1/0 | Other tokens give `VALUE_INVALID`. |
 | `long` with `timestamp-millis` or `timestamp-micros` | ISO-8601 with Z or an offset, converted to epoch units. Discard finer fractional digits. | Missing offset, invalid date or overflow gives `VALUE_INVALID`. |
+| `long` with `local-timestamp-millis` or `local-timestamp-micros` | Trim, ISO-8601 date-time **without** offset (`2026-12-16T09:30:00`), wall-clock time as written. Discard finer fractional digits. | An offset or `Z`, an invalid date or overflow gives `VALUE_INVALID`. Use `timestamp-*` when the source sends offsets. |
+| `bytes` with `decimal` (precision, scale) | Trim, plain decimal (`-1250.5`, `.5`, `12.`; no exponent, no grouping), scaled exactly to the schema's scale. Trailing zeros beyond the scale are accepted (`1.250000` with scale 2). | More significant decimals than the scale, more digits than the precision allows, or bad syntax gives `VALUE_INVALID`. Never rounded. Startup rejects decimal without a valid precision and scale. |
+| `int` with `date` | Trim, `YYYY-MM-DD`, days since 1970-01-01. | A time, offset or invalid date (`2026-02-30`) gives `VALUE_INVALID`. |
+| `int` with `time-millis`, `long` with `time-micros` | Trim, `hh:mm[:ss[.fraction]]` without offset, time since midnight. Discard finer fractional digits. | An offset or invalid time gives `VALUE_INVALID`. |
+| `string` with `uuid` | Trim, 8-4-4-4-12 hex digits; kept as sent (case preserved). | Other text, including braces or no hyphens, gives `VALUE_INVALID`. |
 | `enum` | Trim and match a symbol exactly | Unknown symbol gives `VALUE_INVALID`. |
 | `bytes` | UTF-8 bytes of the text | No base64 decoding. |
+| Other logical types, `fixed` | Not supported. | Startup fails, naming the field: for example `timestamp-nanos`, `duration`, `decimal` on `fixed`, or a logical type on the wrong base type (`date` on `long`). |
 | Record | Map fields recursively. Use `#text` for own text beside attributes. An empty element (`<extensions/>`) is a record with every field absent. | Wrong shape or split text gives `SHAPE_INVALID`. |
 | Array | Each repeated occurrence becomes one item. Wrap a singleton in a one-item array. | A missing array follows the normal missing-field rule. |
 | Map | One container with named entries. Parse each entry by the map value type. | Empty container gives an empty map, including nullable maps. Text or multiple containers give `SHAPE_INVALID`. |
@@ -320,7 +326,9 @@ values. Indexes start at zero.
 | Schema problem | Converter message |
 |---|---|
 | Non-record root | `schema must be a record: <fullName>` |
-| Fixed, unsupported logical type or timestamp on the wrong base type | `<path>: unsupported <type>` |
+| Fixed or unsupported logical type | `<path>: unsupported fixed`, `<path>: unsupported logicalType <name>` |
+| Logical type on the wrong base type | `<path>: logicalType date must annotate int, not long` |
+| Decimal without a valid precision and scale | `<path>: decimal needs precision >= 1 and 0 <= scale <= precision` |
 | Capture field missing from root | `unknown-fields capture field missing: <field>` |
 | Wrong capture type | `unknown-fields capture field <field> must be a map<string> or nullable map<string>` |
 | Unknown key in rename | `unknown rename field: <field>` |
@@ -538,7 +546,7 @@ lower camel case, for example `Note` becomes `noteText` and `reference` becomes
 | `--from logistics.shipment-events.xml` | Set the file-mode input topic. Default is `sample-xml`. In topic mode the topic supplies it. |
 | `--to logistics.shipment-events` | Choose a distinct Kafka destination. The default lowercases the input, replaces underscores with dashes and appends `-avro`. |
 | `--name ShipmentEvent`, `--namespace com.example.logistics` | Override the root record name and namespace. Defaults to the selected element’s Avro-safe local name and no namespace. Omit both with `--base`. |
-| `--timestamps` | Infer timestamp-millis for ISO-8601 values with offsets. Otherwise keep them as strings. |
+| `--timestamps` | Infer timestamp-millis for ISO-8601 values with offsets, and `date` for `YYYY-MM-DD` values. Otherwise keep them as strings. |
 | `--string-fields code,zip` | Keep additional names as strings. Defaults already protect `uid`, `id`, `mmsi`, `imo`, `callsign`, `version` and names ending in `Id`, `_id`, `Version` or `_version`. |
 | `--unknown-fields capture:extras` | Set the route policy. Default is drop. Capture adds an optional string map. |
 | `--required-if-always-present` | Require a field only when present in every message and parent instance. Default is optional with a null default. With `--xsd` it applies only to fields the XSD does not declare. |
@@ -594,9 +602,12 @@ scripts/suggest-schema.sh --xsd ../examples/logistics/xsd/shipment-event.xsd --r
 | `xs:int`, `xs:short`, `xs:byte`, `xs:unsignedShort`, `xs:unsignedByte` | `int` |
 | `xs:long`, `xs:unsignedInt`; `xs:integer` and its unbounded subtypes | `long` (the report flags unbounded integers: values beyond 64 bits go to the DLQ) |
 | `xs:float`, `xs:double` | `float`, `double` (`INF` and `NaN` are rejected, as for every float) |
-| `xs:decimal` | `double` |
-| `xs:dateTime` | `timestamp-millis` (a value without a time zone is rejected with `VALUE_INVALID`; use `--string-fields` for such a field) |
-| Everything else (`xs:string`, `xs:date`, `xs:anyURI`, lists, enumerations) | `string`. Enumerations stay strings because a new Avro enum symbol breaks compatibility. |
+| `xs:decimal` with `totalDigits` | exact `decimal` on `bytes`, precision = `totalDigits`, scale = `fractionDigits` (0 if absent) |
+| `xs:decimal` without `totalDigits` | `double`, with a report line: the precision is unknown. For amounts, change the field to a `decimal` with your precision. |
+| `xs:dateTime` | `timestamp-millis` (a value without a time zone is rejected with `VALUE_INVALID`; use `local-timestamp-millis` or `--string-fields` for such a field) |
+| `xs:date` | `date` (a value with a time zone such as `2026-12-16Z` is rejected; use `--string-fields` for such a field) |
+| `xs:time` | `time-millis` (same rule for time zones) |
+| Everything else (`xs:string`, `xs:anyURI`, lists, enumerations) | `string`. Enumerations stay strings because a new Avro enum symbol breaks compatibility. |
 | Union of simple types | The common type, `double` for mixed numbers, otherwise `string` |
 | `maxOccurs` above 1, or an element repeated in the content model | Array |
 | Simple content with attributes, or mixed content | Record with a `"#text"` field (`priceText`, `referenceText`) |
@@ -961,7 +972,7 @@ routes:
 **`invalid.xml.json`**
 
 ```json
-{"file":"invalid.xml","to":"milestones","reason":"VALUE_INVALID","message":"Milestone.occurredAt: invalid timestamp-millis \"yesterday\""}
+{"file":"invalid.xml","to":"milestones","reason":"VALUE_INVALID","message":"Milestone.occurredAt: invalid timestamp-millis \"yesterday\" (expected an ISO-8601 date-time with Z or an offset)"}
 ```
 
 **`broken.xml`**

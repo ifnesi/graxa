@@ -180,8 +180,12 @@ including for a nullable map. Scalar text, text next to attributes (`<labels a="
 containers are rejected. For a scalar field, only the element's own text is used: child
 elements inside it are ignored, and text split by child elements
 (`<d>left<b/>right</d>`) is rejected (mixed content is not supported).
-Startup rejects non-record roots and fixed types. The only supported logical types
-are `timestamp-millis` and `timestamp-micros` on `long`, including inside collections or unions.
+Startup rejects non-record roots and fixed types. Supported logical types, also inside
+collections or unions: `decimal` on `bytes` (exact: more decimals than the scale go to the DLQ,
+never rounded), `date` and `time-millis` on `int`, `time-micros` on `long`, `uuid` on `string`,
+`timestamp-millis`/`-micros` (needs Z or an offset) and `local-timestamp-millis`/`-micros`
+(no offset) on `long`. Any other logical type stops startup. Details per type:
+[XML to Avro types](CONFIG.md#xml-to-avro-types).
 
 - [Envelope](CONFIG.md#4-envelope-renamed-attribute-and-timestamp) · `recordPath: /events/ShipmentEvent/0`
   selects the first repeated event. `rename: {carrierScac: carrier-scac}` reads

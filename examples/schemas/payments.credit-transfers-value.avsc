@@ -26,7 +26,10 @@
             "name": "uetr",
             "type": [
               "null",
-              "string"
+              {
+                "type": "string",
+                "logicalType": "uuid"
+              }
             ],
             "default": null,
             "doc": "Unique end-to-end transaction reference (UUID)"
@@ -47,8 +50,13 @@
           },
           {
             "name": "value",
-            "type": "string",
-            "doc": "Decimal amount as sent, kept as text so no rounding can happen"
+            "type": {
+              "type": "bytes",
+              "logicalType": "decimal",
+              "precision": 18,
+              "scale": 5
+            },
+            "doc": "Exact decimal amount: ISO 20022 allows 18 digits, 5 after the point. Never rounded: more decimals go to the DLQ"
           }
         ]
       },
@@ -56,8 +64,11 @@
     },
     {
       "name": "settlementDate",
-      "type": "string",
-      "doc": "Interbank settlement date (ISO 8601 date)"
+      "type": {
+        "type": "int",
+        "logicalType": "date"
+      },
+      "doc": "Interbank settlement date"
     },
     {
       "name": "acceptedAt",
