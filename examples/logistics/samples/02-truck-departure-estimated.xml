@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="1d0b7a35-90c4-4a7e-8f52-61e3c9b0d4f7" schemaVersion="1.2"
+               eventType="TRANSPORT.DEPA.EST" occurredAt="2026-12-15T16:30:00+01:00" recordedAt="2026-12-15T09:12:48.551+01:00" source="tms">
+  <shipmentId>ALPX-2026-118204</shipmentId>
+  <carrier scac="ALPX" name="Alpine Express Logistik"/>
+  <location unLocode="CHBSL" facility="Basel Kleinhüningen Terminal" name="Basel"/>
+  <reference type="PO">4500918277</reference>
+  <grossWeight unit="KGM">7840</grossWeight>
+  <pieces>22</pieces>
+  <extensions>
+    <delay reasonCode="CONGESTION" minutes="95"/>
+  </extensions>
+</ShipmentEvent>

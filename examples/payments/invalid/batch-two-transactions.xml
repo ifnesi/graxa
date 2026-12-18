@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BusinessMessage xmlns="urn:example:payments:envelope:1">
+  <AppHdr xmlns="urn:example:payments:head:1">
+    <Fr><FIId><FinInstnId><BICFI>BKCCCHZZ</BICFI></FinInstnId></FIId></Fr>
+    <To><FIId><FinInstnId><BICFI>BKDDCHBB</BICFI></FinInstnId></FIId></To>
+    <BizMsgIdr>BKCCCHZZ-0000918400</BizMsgIdr>
+    <MsgDefIdr>pacs.008.001.08</MsgDefIdr>
+    <CreDt>2026-12-16T15:30:00+01:00</CreDt>
+  </AppHdr>
+  <Document xmlns="urn:example:payments:pacs008:1">
+    <FIToFICstmrCdtTrf>
+      <GrpHdr>
+        <MsgId>BKCCCHZZ-0000918400</MsgId>
+        <CreDtTm>2026-12-16T15:30:00+01:00</CreDtTm>
+        <NbOfTxs>2</NbOfTxs>
+        <SttlmInf><SttlmMtd>CLRG</SttlmMtd></SttlmInf>
+      </GrpHdr>
+      <CdtTrfTxInf>
+        <PmtId><EndToEndId>RENT-2026-12-A</EndToEndId></PmtId>
+        <IntrBkSttlmAmt Ccy="CHF">2100.00</IntrBkSttlmAmt>
+        <IntrBkSttlmDt>2026-12-17</IntrBkSttlmDt>
+        <ChrgBr>SLEV</ChrgBr>
+        <Dbtr><Nm>Seeblick Hotel Betriebs AG</Nm></Dbtr>
+        <DbtrAcct><Id><IBAN>CH9300762011623852957</IBAN></Id></DbtrAcct>
+        <DbtrAgt><FinInstnId><BICFI>BKCCCHZZ</BICFI></FinInstnId></DbtrAgt>
+        <CdtrAgt><FinInstnId><BICFI>BKDDCHBB</BICFI></FinInstnId></CdtrAgt>
+        <Cdtr><Nm>Immobilien Pilatus GmbH</Nm></Cdtr>
+        <CdtrAcct><Id><IBAN>CH4431999123000889012</IBAN></Id></CdtrAcct>
+      </CdtTrfTxInf>
+      <CdtTrfTxInf>
+        <PmtId><EndToEndId>RENT-2026-12-B</EndToEndId></PmtId>
+        <IntrBkSttlmAmt Ccy="CHF">1850.00</IntrBkSttlmAmt>
+        <IntrBkSttlmDt>2026-12-17</IntrBkSttlmDt>
+        <ChrgBr>SLEV</ChrgBr>
+        <Dbtr><Nm>Seeblick Hotel Betriebs AG</Nm></Dbtr>
+        <DbtrAcct><Id><IBAN>CH9300762011623852957</IBAN></Id></DbtrAcct>
+        <DbtrAgt><FinInstnId><BICFI>BKCCCHZZ</BICFI></FinInstnId></DbtrAgt>
+        <CdtrAgt><FinInstnId><BICFI>BKDDCHBB</BICFI></FinInstnId></CdtrAgt>
+        <Cdtr><Nm>Garagen Kriens AG</Nm></Cdtr>
+        <CdtrAcct><Id><IBAN>CH0209000000250097798</IBAN></Id></CdtrAcct>
+      </CdtTrfTxInf>
+    </FIToFICstmrCdtTrf>
+  </Document>
+</BusinessMessage>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="0e8a6d3f-5c71-4b29-9f04-c2e1b7a95d38" schemaVersion="1.2"
+               eventType="TRANSPORT.DEPA.ACT" occurredAt="2026-12-16T10:00:00Z">
+  <shipmentId>NRSL2612000481</shipmentId>
+  <carrier scac="NRSL"/>
+  <location unLocode="SG

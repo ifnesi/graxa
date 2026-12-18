@@ -1,0 +1,20 @@
+# graxa-dlq image. Build from the repository root (the build needs graxa-common):
+#   docker build -f graxa-dlq/Dockerfile -t graxa-dlq .
+# Runs as any non-root UID (OpenShift restricted-v2 included) and writes only to /tmp.
+FROM gradle:9.9.4-jdk21 AS build
+WORKDIR /src
+COPY . .
+# The Vaadin plugin builds the production frontend bundle (it downloads Node when needed).
+RUN gradle --no-daemon :graxa-dlq:test :graxa-dlq:bootJar -Pvaadin.productionMode=true
+
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+COPY --from=build /src/graxa-dlq/build/libs/graxa-dlq.jar /app/graxa-dlq.jar
+# Defaults, found by Spring Boot as ./config/application.yaml. Override single values with
+# environment variables, or mount a file in /config/ that wins over the defaults.
+COPY --from=build /src/graxa-dlq/config/application.yaml /app/config/application.yaml
+ENV SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/config/
+USER 1001
+# 8080: the UI (behind the login proxy). 8081: health probes only.
+EXPOSE 8080 8081
+ENTRYPOINT ["sh", "-c", "exec java ${JAVA_OPTS:-} -jar /app/graxa-dlq.jar"]

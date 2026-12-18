@@ -1,0 +1,12 @@
+# graxa-convert base. Use it from an overlay that sets the namespace, the image digest
+# and your own routes.yaml, and creates Secret graxa-convert-client (secret.example.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+# routes.yaml → ConfigMap graxa-convert-routes-<hash>: changing the routes gives a new name,
+# so the Deployment rolls and the app restarts with the new routes.
+configMapGenerator:
+  - name: graxa-convert-routes
+    files:
+      - routes.yaml

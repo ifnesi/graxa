@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BusinessMessage xmlns="urn:example:payments:envelope:1">
+  <AppHdr xmlns="urn:example:payments:head:1">
+    <Fr><FIId><FinInstnId><BICFI>BKEEGB2L</BICFI></FinInstnId></FIId></Fr>
+    <To><FIId><FinInstnId><BICFI>BKGGGB22</BICFI></FinInstnId></FIId></To>
+    <BizMsgIdr>BKEEGB2L-20261217-00311</BizMsgIdr>
+    <MsgDefIdr>pacs.008.001.08</MsgDefIdr>
+    <CreDt>2026-12-17T08:01:12Z</CreDt>
+  </AppHdr>
+  <Document xmlns="urn:example:payments:pacs008:1">
+    <FIToFICstmrCdtTrf>
+      <GrpHdr>
+        <MsgId>BKEEGB2L-20261217-00311</MsgId>
+        <CreDtTm>2026-12-17T08:01:12Z</CreDtTm>
+        <NbOfTxs>1</NbOfTxs>
+        <SttlmInf><SttlmMtd>CLRG</SttlmMtd></SttlmInf>
+      </GrpHdr>
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>NOTPROVIDED</EndToEndId>
+          <UETR>07a2f5d9-c18e-4b63-9d47-e2b0a6c3f815</UETR>
+        </PmtId>
+        <IntrBkSttlmAmt Ccy="GBP">312.40</IntrBkSttlmAmt>
+        <IntrBkSttlmDt>2026-12-17</IntrBkSttlmDt>
+        <AccptncDtTm>2026-12-17T08:01:09.330Z</AccptncDtTm>
+        <ChrgBr>DEBT</ChrgBr>
+        <Dbtr><Nm>J Okafor</Nm></Dbtr>
+        <DbtrAcct><Id><IBAN>GB33BUKB20201555555555</IBAN></Id></DbtrAcct>
+        <DbtrAgt><FinInstnId><BICFI>BKEEGB2L</BICFI></FinInstnId></DbtrAgt>
+        <CdtrAgt><FinInstnId><BICFI>BKGGGB22</BICFI></FinInstnId></CdtrAgt>
+        <Cdtr><Nm>Ashdown Lettings</Nm></Cdtr>
+        <CdtrAcct><Id><IBAN>GB94BARC10201530093459</IBAN></Id></CdtrAcct>
+      </CdtTrfTxInf>
+    </FIToFICstmrCdtTrf>
+  </Document>
+</BusinessMessage>

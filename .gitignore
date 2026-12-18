@@ -1,0 +1,17 @@
+build/
+.gradle/
+*.class
+*.log
+.idea/
+*.iml
+.vscode/
+.DS_Store
+.env
+graxa-dlq/src/main/frontend/generated/
+graxa-dlq/src/main/bundles/
+graxa-dlq/package.json
+graxa-dlq/package-lock.json
+graxa-dlq/node_modules/
+graxa-dlq/tsconfig.json
+graxa-dlq/types.d.ts
+graxa-dlq/vite.*.ts

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- No eventType: the route cannot choose a destination (SELECTOR_MISSING). -->
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="b8e0f3c2-1a7d-4f69-8c25-e4d90b6a3f17" schemaVersion="1.2" occurredAt="2026-12-16T10:00:00Z">
+  <shipmentId>NRSL2612000481</shipmentId>
+  <carrier scac="NRSL"/>
+  <location unLocode="SGSIN"/>
+</ShipmentEvent>

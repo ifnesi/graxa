@@ -1,0 +1,97 @@
+package io.graxa.convert;
+
+import org.apache.avro.generic.GenericRecord;
+import org.apache.kafka.common.header.Headers;
+import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.streams.processor.api.FixedKeyProcessor;
+import org.apache.kafka.streams.processor.api.FixedKeyProcessorContext;
+import org.apache.kafka.streams.processor.api.FixedKeyRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.stream.Collectors;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+public final class DeadLetter implements FixedKeyProcessor<String, DeadLetter.Result, byte[]> {
+    /** key: the output key taken from the XML, or null to keep the input key. */
+    public record Result(GenericRecord avro, String target, byte[] original, ConversionException error, String key) {
+        public Result(GenericRecord avro, String target, byte[] original, ConversionException error) {
+            this(avro, target, original, error, null);
+        }
+
+        public String xml() { return XmlToAvro.decode(original); }
+    }
+
+    private static final Logger log = LoggerFactory.getLogger(DeadLetter.class);
+    public static final String PREFIX = "graxa.errors.";
+    private final String applicationId;
+    private FixedKeyProcessorContext<String, byte[]> context;
+
+    public DeadLetter(String applicationId) { this.applicationId = applicationId; }
+
+    @Override
+    public void init(FixedKeyProcessorContext<String, byte[]> context) { this.context = context; }
+
+    @Override
+    public void process(FixedKeyRecord<String, Result> record) {
+        Result result = record.value();
+        var m = context.recordMetadata().orElseThrow();
+        log.warn("{}-{} offset {} -> {} selected for DLQ: {}", m.topic(), m.partition(), m.offset(),
+                result.target(), result.error().reason(), result.error().getCause());
+        long failureTime = context.currentSystemTimeMs();
+        Headers headers = headers(record.headers(), result, applicationId, m.topic(), m.partition(), m.offset(),
+                record.timestamp(), failureTime);
+        context.forward(record.withHeaders(headers).withValue(result.original()).withTimestamp(failureTime));
+    }
+
+    static Headers headers(Headers original, Result result, String app, String topic, int partition, long offset,
+                           long originalTimestamp, long failureTime) {
+        Budget h = new Budget();
+        original.forEach(header -> {
+            if (!header.key().startsWith(PREFIX)) h.headers.add(header);
+        });
+        ConversionException e = result.error();
+        h.put("reason", e.reason().name(), 64);
+        h.put("topic", topic, 249);
+        h.put("partition", String.valueOf(partition), 16);
+        h.put("offset", String.valueOf(offset), 20);
+        if (result.target() != null) h.put("target.topic", result.target(), 249);
+        h.put("exception.class.name", e.getClass().getName(), 128);
+        h.put("timestamp", Instant.ofEpochMilli(failureTime).toString(), 64);
+        h.put("original.timestamp", Long.toString(originalTimestamp), 20);
+        h.put("application.id", app, 512);
+        h.put("exception.message", e.getMessage(), MESSAGE_LIMIT);
+        h.put("exception.stacktrace", Arrays.stream(e.getStackTrace()).limit(10)
+                .map(StackTraceElement::toString).collect(Collectors.joining("\n")), 4096);
+        return h.headers;
+    }
+
+    private static final int MESSAGE_LIMIT = 1024;
+
+    static String message(ConversionException error) {
+        return new String(truncate(error.getMessage(), MESSAGE_LIMIT), UTF_8);
+    }
+
+    private static byte[] truncate(String value, int limit) {
+        byte[] bytes = value.getBytes(UTF_8);
+        if (bytes.length <= limit) return bytes;
+        while (limit > 0 && (bytes[limit] & 0xc0) == 0x80) limit--;
+        return Arrays.copyOf(bytes, limit);
+    }
+
+    private static final class Budget {
+        final Headers headers = new RecordHeaders();
+        int remaining = 4096;
+
+        void put(String name, String value, int limit) {
+            String key = PREFIX + name;
+            remaining -= key.getBytes(UTF_8).length + 10; // reserve both Kafka length varints
+            byte[] bytes = truncate(value, Math.min(limit, remaining));
+            headers.add(key, bytes);
+            remaining -= bytes.length;
+        }
+    }
+}

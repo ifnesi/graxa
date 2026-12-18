@@ -1,0 +1,58 @@
+# graxa-dlq default configuration. The container image ships this file as /app/config/application.yaml;
+# override single values with environment variables (GRAXA_DLQ_UI_PAGESIZE=50, SERVER_ADDRESS=...)
+# or mount your own file under /config/ (SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/config/).
+#
+# Kafka connection settings are NOT in this file: set GRAXA_KAFKA_* environment variables or point
+# GRAXA_KAFKA_CONFIG_FILE at a client.properties file (see README.md, "The app towards Kafka").
+server:
+  # Only a login proxy in the same pod (or host) should reach the app: it trusts the identity
+  # headers below. Bind wider (SERVER_ADDRESS=0.0.0.0) only when every request passes that proxy.
+  address: 127.0.0.1
+  port: 8080
+management:                    # health probes on their own port, reachable by the kubelet
+  server:
+    address: 0.0.0.0
+    port: 8081
+  endpoints.web.exposure.include: health   # nothing else exposed on this port
+  endpoints.web.discovery.enabled: false
+  endpoint.health.probes.enabled: true
+  endpoint.health.group.readiness.include: readinessState,audit
+graxa-dlq:
+  kafka:
+    principal: graxa-dlq                    # optional: the app's Kafka principal, shown in ACL hints
+  audit:
+    topic: graxa.dlq-audit
+    retention: 14d                          # in-memory eviction age
+    eviction-interval: 1h
+  transactional-id: graxa-dlq
+  identity:
+    user-headers: [X-Forwarded-User, X-Forwarded-Email]   # set by the login proxy; trusted, in order
+    # local-user: only with the `local` profile (single-user demo, see scripts/application-local.yaml)
+  ui:
+    consumer-pool-size: 3                   # shared by all sessions for browsing and exact reads
+    page-size: 100
+    max-redrive: 500
+    archive-note-limit: 500
+    search-debounce-ms: 1000
+    scan-limit: 20000                       # records scanned per search page
+    display-zone: UTC                       # default; each user can pick another zone
+    default-range: 24h
+    message-display-limit: 256KB            # larger values: first part shown + "show all"
+    pretty-print-limit: 1MB                 # larger values shown raw
+  branding:
+    title: Gx DLQ Manager                      # top bar and browser tab
+    cluster-label: local                    # shown in the top bar
+  access:
+    refresh-interval: 5m                    # how often permissions and offset floors are re-checked
+  dlqs:                                     # the ONLY topics the app can read
+    - topic: graxa.dlq
+      error-header-prefix: "graxa.errors."     # source topic/partition/offset/reason/original.timestamp
+      redrive-header-prefix: "graxa.redrive."  # count/from/by/at/original.timestamp
+      reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID,
+                SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
+                UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED]
+      value-format: xml                     # xml | json | text: how to pretty-print
+      # The ONLY topics it can re-drive to: graxa-convert's inputs, e.g.
+      # [logistics.shipment-events.xml, payments.credit-transfers.xml]. The app's Kafka
+      # principal also needs Write on each one.
+      allowed-targets: []

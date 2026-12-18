@@ -1,0 +1,229 @@
+{
+  "type": "record",
+  "name": "CreditTransfer",
+  "namespace": "com.example.payments",
+  "doc": "One customer credit transfer (pacs.008 CdtTrfTxInf), with readable field names",
+  "fields": [
+    {
+      "name": "paymentId",
+      "type": {
+        "type": "record",
+        "name": "PaymentId",
+        "fields": [
+          {
+            "name": "instructionId",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null
+          },
+          {
+            "name": "endToEndId",
+            "type": "string"
+          },
+          {
+            "name": "uetr",
+            "type": [
+              "null",
+              "string"
+            ],
+            "default": null,
+            "doc": "Unique end-to-end transaction reference (UUID)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "amount",
+      "type": {
+        "type": "record",
+        "name": "Amount",
+        "fields": [
+          {
+            "name": "currency",
+            "type": "string",
+            "doc": "ISO 4217 currency code"
+          },
+          {
+            "name": "value",
+            "type": "string",
+            "doc": "Decimal amount as sent, kept as text so no rounding can happen"
+          }
+        ]
+      },
+      "doc": "Interbank settlement amount"
+    },
+    {
+      "name": "settlementDate",
+      "type": "string",
+      "doc": "Interbank settlement date (ISO 8601 date)"
+    },
+    {
+      "name": "acceptedAt",
+      "type": [
+        "null",
+        {
+          "type": "long",
+          "logicalType": "timestamp-millis"
+        }
+      ],
+      "default": null,
+      "doc": "When the debtor agent accepted the payment"
+    },
+    {
+      "name": "chargeBearer",
+      "type": {
+        "type": "enum",
+        "name": "ChargeBearer",
+        "symbols": [
+          "DEBT",
+          "CRED",
+          "SHAR",
+          "SLEV"
+        ]
+      }
+    },
+    {
+      "name": "debtor",
+      "type": {
+        "type": "record",
+        "name": "Party",
+        "fields": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "address",
+            "type": [
+              "null",
+              {
+                "type": "record",
+                "name": "PostalAddress",
+                "fields": [
+                  {
+                    "name": "town",
+                    "type": [
+                      "null",
+                      "string"
+                    ],
+                    "default": null
+                  },
+                  {
+                    "name": "country",
+                    "type": [
+                      "null",
+                      "string"
+                    ],
+                    "default": null,
+                    "doc": "ISO 3166 country code"
+                  }
+                ]
+              }
+            ],
+            "default": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "debtorAccount",
+      "type": {
+        "type": "record",
+        "name": "Account",
+        "fields": [
+          {
+            "name": "id",
+            "type": {
+              "type": "record",
+              "name": "AccountId",
+              "fields": [
+                {
+                  "name": "iban",
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "default": null
+                },
+                {
+                  "name": "other",
+                  "type": [
+                    "null",
+                    {
+                      "type": "record",
+                      "name": "OtherAccountId",
+                      "fields": [
+                        {
+                          "name": "id",
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  ],
+                  "default": null,
+                  "doc": "Account number when there is no IBAN"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "debtorAgent",
+      "type": {
+        "type": "record",
+        "name": "Agent",
+        "fields": [
+          {
+            "name": "institution",
+            "type": {
+              "type": "record",
+              "name": "Institution",
+              "fields": [
+                {
+                  "name": "bic",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "creditorAgent",
+      "type": "Agent"
+    },
+    {
+      "name": "creditor",
+      "type": "Party"
+    },
+    {
+      "name": "creditorAccount",
+      "type": "Account"
+    },
+    {
+      "name": "remittance",
+      "type": [
+        "null",
+        {
+          "type": "record",
+          "name": "Remittance",
+          "fields": [
+            {
+              "name": "unstructured",
+              "type": {
+                "type": "array",
+                "items": "string"
+              }
+            }
+          ]
+        }
+      ],
+      "default": null
+    }
+  ]
+}

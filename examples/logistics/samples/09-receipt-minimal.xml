@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="06d4a9e1-8b37-4c52-9f10-e3a7b2c64d98" schemaVersion="1.0"
+               eventType="SHIPMENT.RECE.ACT" occurredAt="2026-12-12T08:00:00Z">
+  <shipmentId>ALPX-2026-118204</shipmentId>
+  <carrier scac="ALPX"/>
+  <location unLocode="CHBSL"/>
+</ShipmentEvent>

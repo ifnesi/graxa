@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BusinessMessage xmlns="urn:example:payments:envelope:1">
+  <AppHdr xmlns="urn:example:payments:head:1">
+    <Fr><FIId><FinInstnId><BICFI>BKEEGB2L</BICFI></FinInstnId></FIId></Fr>
+    <To><FIId><FinInstnId><BICFI>BKFFCLRM</BICFI></FinInstnId></FIId></To>
+    <BizMsgIdr>BKEEGB2L-20261216-77120</BizMsgIdr>
+    <MsgDefIdr>pacs.008.001.08</MsgDefIdr>
+    <CreDt>2026-12-16T10:40:19.870Z</CreDt>
+  </AppHdr>
+  <Document xmlns="urn:example:payments:pacs008:1">
+    <FIToFICstmrCdtTrf>
+      <GrpHdr>
+        <MsgId>BKEEGB2L-20261216-77120</MsgId>
+        <CreDtTm>2026-12-16T10:40:19.870Z</CreDtTm>
+        <NbOfTxs>1</NbOfTxs>
+        <SttlmInf><SttlmMtd>INDA</SttlmMtd></SttlmInf>
+      </GrpHdr>
+      <CdtTrfTxInf>
+        <PmtId>
+          <InstrId>GB-TRX-55120934</InstrId>
+          <EndToEndId>PO-88412-FINAL</EndToEndId>
+          <UETR>e91d6c28-7b40-4a3f-85e2-0f9c3b16a7d5</UETR>
+        </PmtId>
+        <IntrBkSttlmAmt Ccy="USD">48750.00</IntrBkSttlmAmt>
+        <IntrBkSttlmDt>2026-12-17</IntrBkSttlmDt>
+        <AccptncDtTm>2026-12-16T10:39:51Z</AccptncDtTm>
+        <ChrgBr>SHAR</ChrgBr>
+        <Dbtr>
+          <Nm>Thornbury Fresh Imports Ltd</Nm>
+          <PstlAdr><TwnNm>Bristol</TwnNm><Ctry>GB</Ctry></PstlAdr>
+        </Dbtr>
+        <DbtrAcct><Id><IBAN>GB29NWBK60161331926819</IBAN></Id></DbtrAcct>
+        <DbtrAgt><FinInstnId><BICFI>BKEEGB2L</BICFI></FinInstnId></DbtrAgt>
+        <CdtrAgt><FinInstnId><BICFI>BKFFCLRM</BICFI></FinInstnId></CdtrAgt>
+        <Cdtr>
+          <Nm>Exportadora Valle Central SpA</Nm>
+          <PstlAdr><TwnNm>Rancagua</TwnNm><Ctry>CL</Ctry></PstlAdr>
+        </Cdtr>
+        <CdtrAcct><Id><Othr><Id>00-412-77810-04</Id></Othr></Id></CdtrAcct>
+        <RmtInf>
+          <Ustrd>PO CHL-88412 cherries 20x40RH</Ustrd>
+          <Ustrd>BL NRSL224519004</Ustrd>
+        </RmtInf>
+      </CdtTrfTxInf>
+    </FIToFICstmrCdtTrf>
+  </Document>
+</BusinessMessage>

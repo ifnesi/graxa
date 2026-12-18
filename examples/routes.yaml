@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=../graxa-convert/routes.schema.json
+# Graxa example routes: two XML sources, four Avro topics, one dead-letter queue.
+# Field reference: ../graxa-convert/CONFIG.md. Each output topic's value schema is the
+# subject "<to>-value" in Schema Registry (here: schemas/<to>-value.avsc).
+applicationId: graxa-convert
+dlqTopic: graxa.dlq
+
+routes:
+  # Carrier tracking events, split by event type. The selector is the root's eventType
+  # attribute, e.g. TRANSPORT.DEPA.ACT. First match wins.
+  - from: logistics.shipment-events.xml
+    select: /eventType
+    cases:
+      - prefix: TRANSPORT.DEPA.          # actual, estimated and planned departures
+        to: logistics.shipment-departures
+        key: /shipmentId                 # all events of one shipment share a key, so a partition
+        rename:
+          referenceText: "#text"           # <reference type="BOL">NRSL224518873</reference>
+          grossWeightText: "#text"         # <grossWeight unit="KGM">21480.5</grossWeight>
+          handlingInstructions: handling-instructions
+        unknown-fields: capture:extras     # vendor extensions land in the extras map
+      - equals: TRANSPORT.ARRI.ACT       # actual arrivals only; estimates fall through
+        to: logistics.shipment-arrivals
+        key: /shipmentId
+        rename:
+          referenceText: "#text"
+          grossWeightText: "#text"
+          handlingInstructions: handling-instructions
+        unknown-fields: capture:extras
+      - default: true                    # every other milestone
+        to: logistics.shipment-events
+        key: /shipmentId
+        rename:
+          referenceText: "#text"
+          grossWeightText: "#text"
+          handlingInstructions: handling-instructions
+        unknown-fields: capture:extras
+
+  # ISO 20022-style credit transfers in a business message envelope. Only pacs.008 is
+  # converted; any other message definition (a pacs.002 status report) goes to the DLQ.
+  - from: payments.credit-transfers.xml
+    select: /AppHdr/MsgDefIdr
+    cases:
+      - prefix: pacs.008.
+        to: payments.credit-transfers
+        recordPath: /Document/FIToFICstmrCdtTrf/CdtTrfTxInf
+        # Kafka key: the UETR, unique per payment (EndToEndId can be the placeholder NOTPROVIDED).
+        # Pointers start at the root element, like select, not at recordPath.
+        key: /Document/FIToFICstmrCdtTrf/CdtTrfTxInf/PmtId/UETR
+        unknown-fields: strict             # payments must never lose a field silently
+        rename:                            # avroField: XML name
+          paymentId: PmtId
+          instructionId: InstrId
+          endToEndId: EndToEndId
+          uetr: UETR
+          amount: IntrBkSttlmAmt
+          currency: Ccy
+          value: "#text"
+          settlementDate: IntrBkSttlmDt
+          acceptedAt: AccptncDtTm
+          chargeBearer: ChrgBr
+          debtor: Dbtr
+          creditor: Cdtr
+          name: Nm
+          address: PstlAdr
+          town: TwnNm
+          country: Ctry
+          debtorAccount: DbtrAcct
+          creditorAccount: CdtrAcct
+          id: Id
+          iban: IBAN
+          other: Othr
+          debtorAgent: DbtrAgt
+          creditorAgent: CdtrAgt
+          institution: FinInstnId
+          bic: BICFI
+          remittance: RmtInf
+          unstructured: Ustrd

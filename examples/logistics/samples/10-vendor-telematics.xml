@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" xmlns:tx="urn:example:telematics:vendor" eventId="a41f7c90-d256-4e8b-93c0-1b5e6a7f2d84" schemaVersion="1.2"
+               eventType="EQUIPMENT.GTIN.ACT" occurredAt="2026-12-16T07:31:22Z" source="iot-gateway">
+  <shipmentId>NRSL2612000502</shipmentId>
+  <equipment containerId="NRMU7730164" isoType="45R1"/>
+  <carrier scac="NRSL" name="Nordsee Lines"/>
+  <location unLocode="CLSAI" lat="-33.5872" lon="-71.6102"/>
+  <extensions>
+    <temperature actual="-0.6" setpoint="-0.5"/>
+    <tx:geofence zone="SAI-GATE-3" dwellSeconds="412"/>
+  </extensions>
+</ShipmentEvent>

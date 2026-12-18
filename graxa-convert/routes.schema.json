@@ -1,0 +1,277 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "graxa-convert routes",
+  "description": "Use ValidateRoutes for cross-topic rules, case order, RE2 regexes, and Avro field checks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "applicationId",
+    "dlqTopic",
+    "routes"
+  ],
+  "properties": {
+    "applicationId": {
+      "$ref": "#/$defs/nonblank"
+    },
+    "dlqTopic": {
+      "$ref": "#/$defs/nonblank"
+    },
+    "routes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "if": {
+          "anyOf": [
+            {
+              "required": [
+                "select"
+              ]
+            },
+            {
+              "required": [
+                "cases"
+              ]
+            }
+          ]
+        },
+        "then": {
+          "$ref": "#/$defs/conditional"
+        },
+        "else": {
+          "$ref": "#/$defs/direct"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "nonblank": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "literal": {
+      "type": "string",
+      "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+    },
+    "pointer": {
+      "type": "string",
+      "pattern": "^(?:/(?:[^~/]|~[01])*)*$"
+    },
+    "recordPath": {
+      "$ref": "#/$defs/pointer",
+      "default": ""
+    },
+    "rename": {
+      "type": "object",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/literal"
+          },
+          {
+            "anyOf": [
+              {
+                "const": "#text"
+              },
+              {
+                "not": {
+                  "pattern": "#"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "unknownFields": {
+      "type": "string",
+      "pattern": "^(drop|strict|capture:[A-Za-z_][A-Za-z0-9_]*)$",
+      "default": "drop"
+    },
+    "emptyAsNull": {
+      "type": "boolean",
+      "default": true
+    },
+    "direct": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/nonblank"
+        },
+        "to": {
+          "$ref": "#/$defs/nonblank"
+        },
+        "recordPath": {
+          "$ref": "#/$defs/recordPath"
+        },
+        "rename": {
+          "$ref": "#/$defs/rename"
+        },
+        "unknown-fields": {
+          "$ref": "#/$defs/unknownFields"
+        },
+        "empty-as-null": {
+          "$ref": "#/$defs/emptyAsNull"
+        },
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "key-separator": {
+          "$ref": "#/$defs/keySeparator"
+        }
+      }
+    },
+    "conditional": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "select",
+        "cases"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/nonblank"
+        },
+        "select": {
+          "anyOf": [
+            {
+              "const": "@root"
+            },
+            {
+              "$ref": "#/$defs/pointer",
+              "minLength": 1
+            }
+          ]
+        },
+        "cases": {
+          "type": "array",
+          "description": "First match wins. A default must be last.",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/case"
+          },
+          "contains": {
+            "type": "object",
+            "required": [
+              "default"
+            ]
+          },
+          "minContains": 0,
+          "maxContains": 1
+        }
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "to"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "equals"
+          ]
+        },
+        {
+          "required": [
+            "prefix"
+          ]
+        },
+        {
+          "required": [
+            "matches"
+          ]
+        },
+        {
+          "required": [
+            "in"
+          ]
+        },
+        {
+          "required": [
+            "default"
+          ]
+        }
+      ],
+      "properties": {
+        "equals": {
+          "$ref": "#/$defs/literal"
+        },
+        "prefix": {
+          "$ref": "#/$defs/literal"
+        },
+        "matches": {
+          "$ref": "#/$defs/nonblank",
+          "description": "Full RE2 regular expression, compiled at startup."
+        },
+        "in": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/literal"
+          }
+        },
+        "default": {
+          "const": true
+        },
+        "to": {
+          "$ref": "#/$defs/nonblank"
+        },
+        "recordPath": {
+          "$ref": "#/$defs/recordPath"
+        },
+        "rename": {
+          "$ref": "#/$defs/rename"
+        },
+        "unknown-fields": {
+          "$ref": "#/$defs/unknownFields"
+        },
+        "empty-as-null": {
+          "$ref": "#/$defs/emptyAsNull"
+        },
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "key-separator": {
+          "$ref": "#/$defs/keySeparator"
+        }
+      }
+    },
+    "key": {
+      "description": "The output record's Kafka key. input (default): the input key, unchanged. A JSON Pointer from the root element: one XML value (attribute or element text), trimmed. A list of pointers: their values joined with key-separator. The DLQ always keeps the input key.",
+      "default": "input",
+      "anyOf": [
+        {
+          "const": "input"
+        },
+        {
+          "$ref": "#/$defs/pointer"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/pointer"
+          }
+        }
+      ]
+    },
+    "keySeparator": {
+      "type": "string",
+      "minLength": 1,
+      "default": ":",
+      "description": "Joins the values of a key list."
+    }
+  }
+}

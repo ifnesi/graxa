@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="3b7d1f94-6e28-4a03-bc59-a8e2f4061c87" schemaVersion="1.2"
+               eventType="SHIPMENT.DLVD.ACT" occurredAt="2026-12-17T10:12:00+01:00" recordedAt="2026-12-17T10:13:55.402+01:00" source="driver-app">
+  <shipmentId>ALPX-2026-117950</shipmentId>
+  <carrier scac="ALPX" name="Alpine Express Logistik"/>
+  <location facility="Logistikzentrum Ost, Rampe 7" name="Winterthur" lat="47.4988" lon="8.7241"/>
+  <reference type="PO">4500917702</reference>
+  <reference type="DN">80024471</reference>
+  <pieces>14</pieces>
+  <extensions>
+    <proofOfDelivery>
+      <signedBy>M. Keller</signedBy>
+      <signedAt>2026-12-17T10:11:38+01:00</signedAt>
+    </proofOfDelivery>
+    <handling-instructions>Deliver to ramp 7 only, call 30 minutes ahead.</handling-instructions>
+  </extensions>
+</ShipmentEvent>

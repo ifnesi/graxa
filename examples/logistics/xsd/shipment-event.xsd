@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Shipment tracking event, as a carrier or visibility platform would publish it.
+     Self-made example in the spirit of carrier track-and-trace messages; not a published standard.
+     Entry point: includes the carrier extensions (same namespace) and imports the common types. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           targetNamespace="urn:example:logistics:tracking:1"
+           xmlns="urn:example:logistics:tracking:1"
+           xmlns:cmn="urn:example:common:types:1"
+           elementFormDefault="qualified">
+
+  <xs:import namespace="urn:example:common:types:1" schemaLocation="common-types.xsd"/>
+  <xs:include schemaLocation="extensions.xsd"/>
+
+  <xs:element name="ShipmentEvent" type="ShipmentEventType">
+    <xs:annotation><xs:documentation>One milestone in the life of a shipment</xs:documentation></xs:annotation>
+  </xs:element>
+
+  <!-- What every event has, whatever it describes. -->
+  <xs:complexType name="BaseEventType">
+    <xs:attribute name="eventId" type="xs:string" use="required"/>
+    <xs:attribute name="schemaVersion" use="required">
+      <xs:simpleType>
+        <xs:restriction base="xs:decimal"><xs:minInclusive value="1.0"/></xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="occurredAt" type="xs:dateTime" use="required">
+      <xs:annotation><xs:documentation>When the milestone happened: a time stamp with UTC designator or offset</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="recordedAt" type="xs:dateTime">
+      <xs:annotation><xs:documentation>When the carrier's system recorded it</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="ShipmentEventType">
+    <xs:complexContent>
+      <xs:extension base="BaseEventType">
+        <xs:sequence>
+          <xs:element name="shipmentId" type="xs:string"/>
+          <xs:element name="equipment" minOccurs="0" type="EquipmentType"/>
+          <xs:element name="carrier" type="CarrierType"/>
+          <xs:element name="location" type="LocationType"/>
+          <xs:element name="reference" type="ReferenceType" minOccurs="0" maxOccurs="unbounded"/>
+          <xs:group ref="MeasurementsGroup"/>
+          <xs:element name="extensions" minOccurs="0">
+            <xs:annotation><xs:documentation>Carrier-specific details</xs:documentation></xs:annotation>
+            <xs:complexType>
+              <xs:sequence>
+                <xs:any namespace="##any" processContents="lax" minOccurs="0" maxOccurs="unbounded"/>
+              </xs:sequence>
+            </xs:complexType>
+          </xs:element>
+        </xs:sequence>
+        <xs:attribute name="eventType" type="EventTypeCode" use="required"/>
+        <xs:attribute name="source" type="xs:string"/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+
+  <xs:simpleType name="EventTypeCode">
+    <xs:annotation><xs:documentation>CLASS.CODE.CLASSIFIER, for example TRANSPORT.DEPA.ACT (actual departure) or TRANSPORT.ARRI.EST (estimated arrival)</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="(TRANSPORT|EQUIPMENT|SHIPMENT)\.[A-Z]{4}\.(ACT|EST|PLN)"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="TransportMode">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="VESSEL"/>
+      <xs:enumeration value="RAIL"/>
+      <xs:enumeration value="TRUCK"/>
+      <xs:enumeration value="BARGE"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="EquipmentType">
+    <xs:attribute name="containerId" type="xs:string" use="required"/>
+    <xs:attribute name="isoType" type="xs:string"/>
+    <xs:attribute name="emptyIndicator" type="xs:boolean"/>
+  </xs:complexType>
+
+  <xs:complexType name="CarrierType">
+    <xs:attribute name="scac" type="cmn:Scac" use="required"/>
+    <xs:attribute name="name" type="xs:string"/>
+  </xs:complexType>
+
+  <!-- Closed: no wildcard, so attributes outside the XSD are unknown fields. -->
+  <xs:complexType name="LocationType">
+    <xs:attribute name="unLocode" type="cmn:UnLocode"/>
+    <xs:attribute name="facility" type="xs:string"/>
+    <xs:attribute name="name" type="xs:string"/>
+    <xs:attribute name="lat" type="cmn:Latitude"/>
+    <xs:attribute name="lon" type="cmn:Longitude"/>
+  </xs:complexType>
+
+  <!-- Element text beside an attribute: <reference type="BOL">MAEU224518873</reference>. -->
+  <xs:complexType name="ReferenceType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="type" type="xs:string" use="required"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <xs:group name="MeasurementsGroup">
+    <xs:sequence>
+      <xs:element name="grossWeight" minOccurs="0">
+        <xs:complexType>
+          <xs:simpleContent>
+            <xs:extension base="xs:decimal">
+              <xs:attribute name="unit" type="cmn:WeightUnit" use="required"/>
+            </xs:extension>
+          </xs:simpleContent>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="pieces" type="xs:int" minOccurs="0"/>
+    </xs:sequence>
+  </xs:group>
+</xs:schema>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="c2e95b07-7f1a-4d38-a6c4-93b8e0f15d72" schemaVersion="1.2"
+               eventType="TRANSPORT.ARRI.EST" occurredAt="2027-01-16T05:00:00+01:00" recordedAt="2026-12-16T11:02:37.900Z" source="carrier-api">
+  <shipmentId>NRSL2612000481</shipmentId>
+  <equipment containerId="NRSU4471203" isoType="45G1" emptyIndicator="false"/>
+  <carrier scac="NRSL" name="Nordsee Lines"/>
+  <location unLocode="NLRTM" name="Rotterdam"/>
+  <reference type="BOL">NRSL224518873</reference>
+  <extensions>
+    <vessel imo="9811000" name="NORDSEE AURORA" voyage="051W" flag=""/>
+    <delay reasonCode="WEATHER" minutes="720"/>
+  </extensions>
+</ShipmentEvent>

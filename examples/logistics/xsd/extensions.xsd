@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Carrier extensions: global elements that a ShipmentEvent's <extensions> admits through its
+     wildcard. Carriers send any combination; none is referenced by shipment-event.xsd directly. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           targetNamespace="urn:example:logistics:tracking:1"
+           xmlns="urn:example:logistics:tracking:1"
+           xmlns:cmn="urn:example:common:types:1"
+           elementFormDefault="qualified">
+
+  <xs:import namespace="urn:example:common:types:1" schemaLocation="common-types.xsd"/>
+
+  <xs:element name="vessel">
+    <xs:annotation><xs:documentation>Vessel carrying the equipment on a sea leg</xs:documentation></xs:annotation>
+    <xs:complexType>
+      <xs:attribute name="imo" type="xs:string" use="required"/>
+      <xs:attribute name="name" type="xs:string"/>
+      <xs:attribute name="voyage" type="xs:string"/>
+      <xs:attribute name="flag" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="seal">
+    <xs:complexType>
+      <xs:attribute name="number" type="xs:string" use="required"/>
+      <xs:attribute name="source" type="SealSource"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:simpleType name="SealSource">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="CARRIER"/>
+      <xs:enumeration value="SHIPPER"/>
+      <xs:enumeration value="CUSTOMS"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:element name="temperature">
+    <xs:annotation><xs:documentation>Reefer reading; telematics vendors add their own attributes</xs:documentation></xs:annotation>
+    <xs:complexType>
+      <xs:attribute name="setpoint" type="xs:decimal"/>
+      <xs:attribute name="actual" type="xs:decimal" use="required"/>
+      <xs:attribute name="unit" type="xs:string" default="CEL"/>
+      <xs:anyAttribute processContents="lax"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="customs">
+    <xs:complexType>
+      <xs:attribute name="status" type="xs:string" use="required"/>
+      <xs:attribute name="declarationId" type="xs:string"/>
+      <xs:attribute name="releasedAt" type="xs:dateTime"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="delay">
+    <xs:complexType>
+      <xs:attribute name="reasonCode" type="xs:string" use="required"/>
+      <xs:attribute name="minutes" type="xs:int"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="proofOfDelivery">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="signedBy" type="xs:string"/>
+        <xs:element name="signedAt" type="xs:dateTime"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="handling-instructions" type="xs:string"/>
+
+  <xs:element name="plannedRoute">
+    <xs:annotation><xs:documentation>Remaining legs as planned by the carrier</xs:documentation></xs:annotation>
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="leg" maxOccurs="unbounded">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="port" minOccurs="2" maxOccurs="unbounded">
+                <xs:complexType>
+                  <xs:attribute name="unLocode" type="cmn:UnLocode" use="required"/>
+                  <xs:attribute name="eta" type="xs:dateTime"/>
+                </xs:complexType>
+              </xs:element>
+            </xs:sequence>
+            <xs:attribute name="mode" type="TransportMode" use="required"/>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

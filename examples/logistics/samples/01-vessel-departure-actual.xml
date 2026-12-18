@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="e7c1f0a2-5b8d-4e61-9a3f-0c2d7e4b9a11" schemaVersion="1.2"
+               eventType="TRANSPORT.DEPA.ACT" occurredAt="2026-12-14T06:42:00Z" recordedAt="2026-12-14T06:44:13.207Z" source="carrier-api">
+  <shipmentId>NRSL2612000481</shipmentId>
+  <equipment containerId="NRSU4471203" isoType="45G1" emptyIndicator="false"/>
+  <carrier scac="NRSL" name="Nordsee Lines"/>
+  <location unLocode="CNSHA" facility="Yangshan Deep Water Port, Phase IV" name="Shanghai" lat="30.6267" lon="122.0647"/>
+  <reference type="BOL">NRSL224518873</reference>
+  <reference type="BKG">SHA0091442</reference>
+  <grossWeight unit="KGM">21480.5</grossWeight>
+  <pieces>1180</pieces>
+  <extensions>
+    <vessel imo="9811000" name="NORDSEE AURORA" voyage="051W" flag="DE"/>
+    <seal number="CN7741802" source="CARRIER"/>
+    <seal number="SH-44102" source="SHIPPER"/>
+    <plannedRoute>
+      <leg mode="VESSEL">
+        <port unLocode="CNSHA"/>
+        <port unLocode="SGSIN" eta="2026-12-19T14:00:00+08:00"/>
+        <port unLocode="NLRTM" eta="2027-01-16T05:00:00+01:00"/>
+      </leg>
+      <leg mode="BARGE">
+        <port unLocode="NLRTM"/>
+        <port unLocode="DEDUI" eta="2027-01-19T12:00:00+01:00"/>
+      </leg>
+    </plannedRoute>
+  </extensions>
+</ShipmentEvent>

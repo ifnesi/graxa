@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BusinessMessage xmlns="urn:example:payments:envelope:1">
+  <AppHdr xmlns="urn:example:payments:head:1">
+    <Fr><FIId><FinInstnId><BICFI>BKAAATWW</BICFI></FinInstnId></FIId></Fr>
+    <To><FIId><FinInstnId><BICFI>BKAAATWW</BICFI></FinInstnId></FIId></To>
+    <BizMsgIdr>BKAAATWW-26121600502</BizMsgIdr>
+    <MsgDefIdr>pacs.008.001.08</MsgDefIdr>
+    <CreDt>2026-12-16T11:05:00+01:00</CreDt>
+  </AppHdr>
+  <Document xmlns="urn:example:payments:pacs008:1">
+    <FIToFICstmrCdtTrf>
+      <GrpHdr>
+        <MsgId>BKAAATWW-26121600502</MsgId>
+        <CreDtTm>2026-12-16T11:05:00+01:00</CreDtTm>
+        <NbOfTxs>1</NbOfTxs>
+        <SttlmInf><SttlmMtd>CLRG</SttlmMtd></SttlmInf>
+      </GrpHdr>
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>SAL-2026-12-118</EndToEndId>
+          <UETR>5c0e8b17-d6a4-4f92-a3e1-78b2c9f04d63</UETR>
+        </PmtId>
+        <IntrBkSttlmAmt Ccy="EUR">3920.00</IntrBkSttlmAmt>
+        <IntrBkSttlmDt>2026-12-16</IntrBkSttlmDt>
+        <ChrgBr>SLEV</ChrgBr>
+        <Dbtr><Nm>Hofmann Werkzeugbau GmbH</Nm></Dbtr>
+        <DbtrAcct><Id><IBAN>AT611904300234573201</IBAN></Id></DbtrAcct>
+        <DbtrAgt><FinInstnId><BICFI>BKAAATWW</BICFI></FinInstnId></DbtrAgt>
+        <CdtrAgt><FinInstnId><BICFI>BKAAATWW</BICFI></FinInstnId></CdtrAgt>
+        <Cdtr><Nm>Lukas Steiner</Nm></Cdtr>
+        <CdtrAcct><Id><IBAN>AT483200000012345864</IBAN></Id></CdtrAcct>
+        <Purp><Cd>SALA</Cd></Purp>
+      </CdtTrfTxInf>
+    </FIToFICstmrCdtTrf>
+  </Document>
+</BusinessMessage>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- shipmentId is required by the Avro schema (FIELD_MISSING). -->
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="4c19e7b0-3f52-48d6-a0e1-9b7c5d2f8a63" schemaVersion="1.2"
+               eventType="TRANSPORT.DEPA.ACT" occurredAt="2026-12-16T10:00:00Z">
+  <carrier scac="NRSL"/>
+  <location unLocode="SGSIN"/>
+</ShipmentEvent>

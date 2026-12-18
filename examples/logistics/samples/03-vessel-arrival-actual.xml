@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="8f4a2c61-3e07-4b9d-b1a8-5d6f0e7c2b39" schemaVersion="1.2"
+               eventType="TRANSPORT.ARRI.ACT" occurredAt="2026-12-16T04:18:00+01:00" recordedAt="2026-12-16T04:25:02.030+01:00" source="carrier-api">
+  <shipmentId>NRSL2611009917</shipmentId>
+  <equipment containerId="NRSU2209851" isoType="22G1" emptyIndicator="false"/>
+  <carrier scac="NRSL" name="Nordsee Lines"/>
+  <location unLocode="NLRTM" facility="Maasvlakte II, Rotterdam World Gateway" name="Rotterdam" lat="51.9575" lon="4.0186"/>
+  <reference type="BOL">NRSL224470129</reference>
+  <grossWeight unit="KGM">18200</grossWeight>
+  <extensions>
+    <vessel imo="9811012" name="NORDSEE BOREALIS" voyage="048E" flag="DE"/>
+    <customs status="HOLD" declarationId="26NL0000441871AB"/>
+  </extensions>
+</ShipmentEvent>

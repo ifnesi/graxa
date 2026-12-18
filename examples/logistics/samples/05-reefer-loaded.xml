@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="5a9e3d18-2c46-47f0-8b1e-d7a40c6f9e25" schemaVersion="1.2"
+               eventType="EQUIPMENT.LOAD.ACT" occurredAt="2026-12-13T22:05:41Z" source="terminal-edi">
+  <shipmentId>NRSL2612000502</shipmentId>
+  <equipment containerId="NRMU7730164" isoType="45R1" emptyIndicator="false"/>
+  <carrier scac="NRSL" name="Nordsee Lines"/>
+  <location unLocode="CLSAI" facility="San Antonio Terminal Internacional" name="San Antonio" lat="-33.5939" lon="-71.6156"/>
+  <reference type="BOL">NRSL224519004</reference>
+  <reference type="BKG">SAI0007731</reference>
+  <reference type="PO">CHL-88412</reference>
+  <grossWeight unit="KGM">26110</grossWeight>
+  <pieces>20</pieces>
+  <extensions>
+    <temperature setpoint="-0.5" actual="-0.4" unit="CEL" probeId="RTX-30519" humidity="88"/>
+    <seal number="CL5521907" source="CUSTOMS"/>
+    <handling-instructions>Cherries, keep at -0.5 °C, ventilation 15 m³/h, do not stow near heat sources.</handling-instructions>
+  </extensions>
+</ShipmentEvent>

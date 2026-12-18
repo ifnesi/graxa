@@ -1,0 +1,7 @@
+**/build/
+**/.gradle/
+.git/
+vol/
+**/node_modules/
+graxa-dlq/src/main/frontend/generated/
+**/.DS_Store

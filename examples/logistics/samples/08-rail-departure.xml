@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="9e62c0d7-b815-4f3a-a29d-46c1e7f08b53" schemaVersion="1.2"
+               eventType="TRANSPORT.DEPA.ACT" occurredAt="2026-12-16T21:55:00+01:00" source="rail-operator">
+  <shipmentId>RHNR-77310442</shipmentId>
+  <equipment containerId="RHNU5501928" isoType="45G1"/>
+  <carrier scac="RHNR" name="Rhein Rail Cargo"/>
+  <location unLocode="DEDUI" facility="duisport logport I" name="Duisburg"/>
+  <reference type="BKG">DUI-26-55193</reference>
+  <extensions/>
+</ShipmentEvent>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- occurredAt has no UTC designator or offset, so the instant is unknown (VALUE_INVALID). -->
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="72d5c1a8-e940-4b3f-a617-0f8c2e9d5b46" schemaVersion="1.2"
+               eventType="TRANSPORT.ARRI.ACT" occurredAt="2026-12-16T09:30:00">
+  <shipmentId>RHNR-77310442</shipmentId>
+  <carrier scac="RHNR"/>
+  <location unLocode="CHBSL"/>
+</ShipmentEvent>

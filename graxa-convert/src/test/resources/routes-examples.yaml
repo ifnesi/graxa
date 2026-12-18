@@ -1,0 +1,29 @@
+applicationId: graxa-convert
+dlqTopic: graxa.dlq
+routes:
+  # 1) Direct: <Envelope><Order><OrderID>..</OrderID>..</Order></Envelope> → erp.orders
+  - from: erp.orders-xml
+    to: erp.orders
+    recordPath: /Order
+    rename:
+      orderId: OrderID
+  # 2a) By a value: <Envelope><Header><Kind>order</Kind></Header><Body>..</Body></Envelope>
+  - from: erp.events-xml
+    select: /Header/Kind
+    cases:
+      - equals: order
+        to: erp.orders
+        recordPath: /Body/Order
+        rename:
+          orderId: OrderID
+      - equals: cancellation
+        to: erp.cancellations
+        recordPath: /Body/Cancellation
+  # 2b) By the root element's name: <Order>..</Order> or <Cancellation>..</Cancellation>
+  - from: erp.mixed-xml
+    select: '@root'
+    cases:
+      - equals: Order
+        to: erp.orders
+      - equals: Cancellation
+        to: erp.cancellations

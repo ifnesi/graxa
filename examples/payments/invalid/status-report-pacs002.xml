@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BusinessMessage xmlns="urn:example:payments:envelope:1">
+  <AppHdr xmlns="urn:example:payments:head:1">
+    <Fr><FIId><FinInstnId><BICFI>BKBBDEFF</BICFI></FinInstnId></FIId></Fr>
+    <To><FIId><FinInstnId><BICFI>BKAAATWW</BICFI></FinInstnId></FIId></To>
+    <BizMsgIdr>BKBBDEFF-ST-26121600018</BizMsgIdr>
+    <MsgDefIdr>pacs.002.001.10</MsgDefIdr>
+    <CreDt>2026-12-16T09:15:40+01:00</CreDt>
+  </AppHdr>
+  <Document xmlns="urn:example:payments:pacs008:1">
+    <FIToFIPmtStsRpt>
+      <GrpHdr>
+        <MsgId>BKBBDEFF-ST-26121600018</MsgId>
+        <CreDtTm>2026-12-16T09:15:40+01:00</CreDtTm>
+      </GrpHdr>
+      <TxInfAndSts>
+        <OrgnlEndToEndId>INV-2026-4471</OrgnlEndToEndId>
+        <OrgnlUETR>4f8c2a71-93d0-4e5b-b6a2-1c7e09d35f48</OrgnlUETR>
+        <TxSts>ACCC</TxSts>
+      </TxInfAndSts>
+    </FIToFIPmtStsRpt>
+  </Document>
+</BusinessMessage>

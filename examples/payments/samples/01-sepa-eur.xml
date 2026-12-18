@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BusinessMessage xmlns="urn:example:payments:envelope:1">
+  <AppHdr xmlns="urn:example:payments:head:1">
+    <Fr><FIId><FinInstnId><BICFI>BKAAATWW</BICFI></FinInstnId></FIId></Fr>
+    <To><FIId><FinInstnId><BICFI>BKBBDEFF</BICFI></FinInstnId></FIId></To>
+    <BizMsgIdr>BKAAATWW-26121600431</BizMsgIdr>
+    <MsgDefIdr>pacs.008.001.08</MsgDefIdr>
+    <CreDt>2026-12-16T09:15:02.123+01:00</CreDt>
+  </AppHdr>
+  <Document xmlns="urn:example:payments:pacs008:1">
+    <FIToFICstmrCdtTrf>
+      <GrpHdr>
+        <MsgId>BKAAATWW-26121600431</MsgId>
+        <CreDtTm>2026-12-16T09:15:02.123+01:00</CreDtTm>
+        <NbOfTxs>1</NbOfTxs>
+        <SttlmInf><SttlmMtd>CLRG</SttlmMtd></SttlmInf>
+      </GrpHdr>
+      <CdtTrfTxInf>
+        <PmtId>
+          <InstrId>INSTR-0098812</InstrId>
+          <EndToEndId>INV-2026-4471</EndToEndId>
+          <UETR>4f8c2a71-93d0-4e5b-b6a2-1c7e09d35f48</UETR>
+        </PmtId>
+        <IntrBkSttlmAmt Ccy="EUR">1250.00</IntrBkSttlmAmt>
+        <IntrBkSttlmDt>2026-12-16</IntrBkSttlmDt>
+        <AccptncDtTm>2026-12-16T09:14:58.004+01:00</AccptncDtTm>
+        <ChrgBr>SLEV</ChrgBr>
+        <Dbtr>
+          <Nm>Hofmann Werkzeugbau GmbH</Nm>
+          <PstlAdr><TwnNm>Graz</TwnNm><Ctry>AT</Ctry></PstlAdr>
+        </Dbtr>
+        <DbtrAcct><Id><IBAN>AT611904300234573201</IBAN></Id></DbtrAcct>
+        <DbtrAgt><FinInstnId><BICFI>BKAAATWW</BICFI></FinInstnId></DbtrAgt>
+        <CdtrAgt><FinInstnId><BICFI>BKBBDEFF</BICFI></FinInstnId></CdtrAgt>
+        <Cdtr>
+          <Nm>Rheinland Stahlhandel AG</Nm>
+          <PstlAdr><TwnNm>Köln</TwnNm><Ctry>DE</Ctry></PstlAdr>
+        </Cdtr>
+        <CdtrAcct><Id><IBAN>DE89370400440532013000</IBAN></Id></CdtrAcct>
+        <RmtInf><Ustrd>Invoice 2026-4471, customer 10442</Ustrd></RmtInf>
+      </CdtTrfTxInf>
+    </FIToFICstmrCdtTrf>
+  </Document>
+</BusinessMessage>

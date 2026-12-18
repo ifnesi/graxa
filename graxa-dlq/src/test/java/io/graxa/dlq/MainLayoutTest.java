@@ -1,0 +1,1096 @@
+package io.graxa.dlq;
+
+import com.vaadin.flow.component.Component;
+import com.vaadin.flow.component.UI;
+import com.vaadin.flow.function.DeploymentConfiguration;
+import com.vaadin.flow.server.VaadinSession;
+import com.vaadin.flow.component.ComponentUtil;
+import com.vaadin.flow.component.AbstractField.ComponentValueChangeEvent;
+import com.vaadin.flow.component.tabs.Tab;
+import com.vaadin.flow.component.tabs.Tabs;
+import com.vaadin.flow.component.button.Button;
+import com.vaadin.flow.component.checkbox.Checkbox;
+import com.vaadin.flow.component.grid.Grid;
+import com.vaadin.flow.component.grid.GridSortOrder;
+import com.vaadin.flow.component.combobox.ComboBox;
+import com.vaadin.flow.component.datetimepicker.DateTimePicker;
+import com.vaadin.flow.component.textfield.TextField;
+import com.vaadin.flow.data.value.ValueChangeMode;
+import com.vaadin.flow.dom.DomEvent;
+import com.vaadin.flow.internal.CurrentInstance;
+import com.vaadin.flow.internal.nodefeature.ElementListenerMap;
+import tools.jackson.databind.node.JsonNodeFactory;
+import com.vaadin.flow.server.VaadinRequest;
+import com.vaadin.flow.server.VaadinResponse;
+import jakarta.servlet.http.Cookie;
+import org.mockito.ArgumentCaptor;
+import com.vaadin.flow.component.html.Anchor;
+import com.vaadin.flow.component.html.Image;
+import com.vaadin.flow.component.html.Div;
+import com.vaadin.flow.component.html.H4;
+import com.vaadin.flow.component.html.H5;
+import com.vaadin.flow.component.html.Pre;
+import com.vaadin.flow.component.html.Span;
+import com.vaadin.flow.component.masterdetaillayout.MasterDetailLayout;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.info.BuildProperties;
+import org.springframework.util.unit.DataSize;
+
+import java.time.*;
+import java.util.*;
+import java.util.stream.Stream;
+
+import static io.graxa.dlq.AccessService.Availability.*;
+import static io.graxa.dlq.DlqBrowserTest.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+class MainLayoutTest {
+    private final DlqProperties config = config(5, 10, 5);
+    private final AccessService access = mock(AccessService.class);
+    private final DlqBrowser browser = mock(DlqBrowser.class);
+    private final AuditService audit = mock(AuditService.class);
+    private final HistoryService history = mock(HistoryService.class);
+    private final RedriveService redrive = mock(RedriveService.class);
+    private final DlqMessage good = message(0, 1, 10, "input");
+    private final DlqMessage denied = message(0, 2, 20, "blocked");
+    private final AuditRecord row = new AuditRecord("dead", 0, 1, "key", "bad", "input", 0, 4, 1, "tester", TO);
+    private final Map<String, AccessService.Permission> topics = new HashMap<>();
+    private final BuildProperties build = mock(BuildProperties.class);
+    private MainLayout app;
+
+    private final VaadinResponse response = mock(VaadinResponse.class);
+
+    @BeforeEach void setup() {
+        when(build.getVersion()).thenReturn("2.3.4");
+        CurrentInstance.set(VaadinResponse.class, response);
+        when(config.branding()).thenReturn(new DlqProperties.Branding("Queue monitor", "dev"));
+        when(config.kafka()).thenReturn(new DlqProperties.Kafka("reader"));
+        when(config.ui().defaultRange()).thenReturn(Duration.ofDays(1));
+        when(config.ui().displayZone()).thenReturn(ZoneOffset.UTC);
+        when(config.ui().messageDisplayLimit()).thenReturn(DataSize.ofBytes(100));
+        when(config.ui().prettyPrintLimit()).thenReturn(DataSize.ofBytes(100));
+        var full = new AccessService.Permission(false, true, true, true);
+        topics.put("dead", full);
+        topics.put("input", full);
+        topics.put("audit", full);
+        topics.put("blocked", new AccessService.Permission(false, true, true, false));
+        when(access.snapshot()).thenReturn(new AccessService.Snapshot(TO, null, Set.of(), true, topics,
+                Map.of(new TopicPartition("dead", 0), 0L)));
+        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(new DlqBrowser.Page(List.of(good, denied), Map.of(), null));
+        app = new MainLayout(config, access, audit, browser, history, redrive, Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
+    }
+
+    @AfterEach void clearUi() { CurrentInstance.clearAll(); }
+
+    private Stream<Component> tree(Component root) {
+        return Stream.concat(Stream.of(root), root.getChildren().flatMap(this::tree));
+    }
+
+    private <T> List<T> find(Component root, Class<T> type) {
+        return tree(root).filter(type::isInstance).map(type::cast).toList();
+    }
+
+    private Button button(Component root, String text) {
+        return find(root, Button.class).stream().filter(b -> text.equals(b.getText())).findFirst().orElseThrow();
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void selectAllIncludesBlockedForArchiveButOnlyCountsEligibleForRedrive() {
+        assertThat(app.getPageTitle()).isEqualTo("Queue monitor");
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("tester");
+        assertThat(find(app, Div.class)).anyMatch(d -> d.hasClassName("access-banner") && d.getText().contains("blocked"));
+        Grid<DlqMessage> grid = find(app, Grid.class).getFirst();
+        assertThat(grid.getColumns().getFirst().getHeaderComponent().getElement().getText()).isEqualTo("Status");
+        assertThat(grid.isItemSelectable(denied)).isTrue();
+        assertThat(grid.getPartNameGenerator().apply(denied)).isEqualTo("blocked");
+        assertThat(app.status(denied, access.snapshot(), null).badge().getClassNames()).contains("badge", "error");
+        assertThat(app.status(good, access.snapshot(), null).badge().getClassNames()).contains("pending");
+        button(app, "Select all on page").click();
+        assertThat(grid.getSelectedItems()).containsExactlyInAnyOrder(good, denied);
+        assertThat(button(app, "Archive (2)").isEnabled()).isTrue();
+        assertThat(button(app, "Re-drive (1)").isEnabled()).isTrue();
+        var dialog = new RedriveDialog(app, List.of(good, denied), redrive, "tester");
+        assertThat(dialog.getElement().getTextRecursively())
+                .contains("1 of 2 will be re-driven · 1 skipped: 1 No write access");
+        assertThat(dialog.confirm.isEnabled()).isTrue();
+        grid.deselect(good);
+        assertThat(button(app, "Archive (1)").isEnabled()).isTrue();
+        assertThat(button(app, "Re-drive (0)").isEnabled()).isFalse();
+    }
+
+    @Test void archivedMessagesRemainEligibleAndNotesStayPlainText() {
+        var archived = AuditRecord.initial(good).withArchive(true, "alice", TO, "<b>done</b>");
+        when(audit.find("dead", 0, 1)).thenReturn(archived);
+        var dialog = new RedriveDialog(app, List.of(good), redrive, "tester");
+        assertThat(dialog.confirm.isEnabled()).isTrue();
+        assertThat(dialog.getElement().getTextRecursively()).contains("archived by alice: <b>done</b>");
+        assertThat(find(dialog, Checkbox.class)).isEmpty();
+        var both = row.withArchive(true, "alice", TO, "done");
+        var badges = find(app.badges(app.status(good, access.snapshot(), both), both), Span.class);
+        assertThat(badges).extracting(Span::getText).containsExactly("Re-driven", "Archived");
+        assertThat(badges.getLast().getElement().getAttribute("title")).contains("alice", app.time(TO), "done");
+        when(browser.read("dead", good.location())).thenReturn(Optional.of(good));
+        app.open(good.location(), null);
+        var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
+        assertThat(button(drawer, "Unarchive").isEnabled()).isTrue();
+        assertThat(drawer.getElement().getOuterHTML()).contains("&lt;b&gt;done&lt;/b&gt;");
+    }
+
+    @Test void archiveConfirmationIncludesBlockedRowsAndLimitsNotes() {
+        var dialog = new ArchiveDialog(app, List.of(denied), redrive, "tester", true);
+        var note = find(dialog, com.vaadin.flow.component.textfield.TextArea.class).getFirst();
+        assertThat(dialog.getHeaderTitle()).isEqualTo("Confirm Archive");
+        assertThat(dialog.confirm.isDisableOnClick()).isTrue();
+        assertThat(dialog.getFooter().getElement().getTextRecursively()).contains("Cancel", "Archive");
+        assertThat(dialog.getElement().getTextRecursively()).contains("Archive 1 selected message?", "key-2 · dead:0:2", "keep their existing note");
+        assertThat(note.getValueChangeMode()).isEqualTo(ValueChangeMode.EAGER);
+        assertThat(note.getHelperText()).isEqualTo("0/500");
+        note.setValue("x".repeat(520));
+        assertThat(note.isInvalid()).isTrue();
+        assertThat(note.getErrorMessage()).contains("500");
+        assertThat(note.getHelperText()).isEqualTo("520/500");
+        assertThat(dialog.confirm.isEnabled()).isFalse();
+        note.setValue("x".repeat(500));
+        assertThat(note.isInvalid()).isFalse();
+        assertThat(dialog.confirm.isEnabled()).isTrue();
+        note.setValue("done");
+        when(redrive.archive("dead", List.of(denied.location()), true, "tester", "done"))
+                .thenReturn(Map.of(denied.location(), new RedriveService.Result(RedriveService.Outcome.SKIPPED, "already archived")));
+        dialog.confirm.click();
+        verify(redrive).archive("dead", List.of(denied.location()), true, "tester", "done");
+        assertThat(dialog.getHeaderTitle()).isEqualTo("Archive results");
+        assertThat(dialog.getElement().getTextRecursively()).contains("key-2 · dead:0:2 — SKIPPED · already archived")
+                .doesNotContain("selected messages?");
+        assertThat(dialog.getFooter().getElement().getTextRecursively()).isEqualTo("Close");
+        var undo = new ArchiveDialog(app, List.of(denied), redrive, "tester", false);
+        assertThat(undo.getElement().getTextRecursively()).contains("Re-drive details are kept");
+        assertThat(undo.confirm.getText()).isEqualTo("Unarchive");
+        assertThat(find(undo, com.vaadin.flow.component.textfield.TextArea.class)).isEmpty();
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void filtersReachTheScannerAndHistoryAndUnarchiveCountsOnlyArchivedRows() {
+        when(audit.find("dead", 0, 2)).thenReturn(AuditRecord.initial(denied).withArchive(true, "alice", TO, null));
+        ComboBox<DlqBrowser.StatusFilter> status = find(app, ComboBox.class).stream()
+                .filter(c -> "Status".equals(c.getLabel())).findFirst().orElseThrow();
+        assertThat(status.getValue()).isEqualTo(DlqBrowser.StatusFilter.ALL);
+        status.setValue(DlqBrowser.StatusFilter.BLOCKED);
+        verify(browser).page(eq("dead"), argThat(q -> q.status() == DlqBrowser.StatusFilter.BLOCKED), eq(Map.of()));
+        button(app, "Select all on page").click();
+        assertThat(button(app, "Unarchive (1)").isEnabled()).isTrue();
+        find(app, Tabs.class).getFirst().setSelectedIndex(1);
+        ComboBox<AuditRecord.Action> action = find(app, ComboBox.class).stream()
+                .filter(c -> "Action".equals(c.getLabel())).findFirst().orElseThrow();
+        action.setValue(AuditRecord.Action.UNARCHIVE);
+        verify(history).page(eq("dead"), any(), any(), isNull(), isNull(), eq(AuditRecord.Action.UNARCHIVE), eq(0));
+    }
+
+    @Test void repeatsAreAvailableButExcludedFromDefaultCount() {
+        var fresh = message(0, 3, 30, "input");
+        when(audit.find("dead", 0, 1)).thenReturn(row);
+        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(
+                new DlqBrowser.Page(List.of(good, denied, fresh), Map.of(), null));
+        app.refresh();
+        button(app, "Select all on page").click();
+        assertThat(button(app, "Re-drive (1)").isEnabled()).isTrue();
+        this.<DlqMessage>activeGrid().deselect(fresh);
+        assertThat(button(app, "Re-drive again (1)").isEnabled()).isTrue();
+        var dialog = new RedriveDialog(app, List.of(good, denied), redrive, "tester");
+        assertThat(dialog.confirm.isEnabled()).isFalse();
+        find(dialog, Checkbox.class).getFirst().setValue(true);
+        assertThat(dialog.confirm.isEnabled()).isTrue();
+    }
+
+    @Test void messagesAndDrawerReadAttemptFromHeadersDespiteLegacyAuditEntries() {
+        var legacy = AuditRecord.parse("""
+                {"dlqTopic":"dead","dlqPartition":0,"dlqOffset":1,"redriveCount":9,
+                 "redrivenBy":"tester","redrivenAt":"2026-12-01T00:00:00Z"}
+                """.getBytes(UTF_8));
+        assertThat(legacy.attempt()).isNull();
+        when(audit.find("dead", 0, 1)).thenReturn(legacy);
+        when(audit.find("dead", 0, 2)).thenReturn(AuditRecord.initial(denied)
+                .withArchive(true, "tester", TO, null, null));
+        good.record().headers().add("retry.count", "3".getBytes(UTF_8));
+        app.refresh();
+        Grid<DlqMessage> grid = activeGrid();
+        var column = grid.getColumnByKey("attempt");
+        var renderer = column.getRenderer().render(column.getElement(), grid.getDataCommunicator().getKeyMapper(), "attempt");
+        var data = JsonNodeFactory.instance.objectNode();
+        var generator = renderer.getDataGenerator().orElseThrow();
+        generator.generateData(good, data);
+        assertThat(data.values().iterator().next().asString()).isEqualTo("4");
+        generator.generateData(denied, data);
+        assertThat(data.values().iterator().next().asString()).isEqualTo("1");
+        grid.sort(GridSortOrder.asc(column).build());
+        assertThat(grid.getListDataView().getItems()).containsExactly(denied, good);
+        for (var message : List.of(good, denied)) {
+            when(browser.read("dead", message.location())).thenReturn(Optional.of(message));
+            app.open(message.location(), null);
+            var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
+            assertThat(find(drawer, Span.class)).extracting(Span::getText)
+                    .containsSubsequence("Attempt", message == good ? "4" : "1");
+        }
+    }
+
+    @Test void drawerDistinguishesAttemptFromReDrivesAndBindsEscapeToClose() {
+        good.record().headers().add("retry.count", "3".getBytes(UTF_8));
+        when(browser.read("dead", good.location())).thenReturn(Optional.of(good));
+        app.open(good.location(), null);
+        var split = find(app, MasterDetailLayout.class).getFirst();
+        var drawer = (MessageDrawer) split.getDetail();
+        assertThat(find(drawer, Span.class)).extracting(Span::getText)
+                .containsSubsequence("Re-drives", "0", "Attempt", "4");
+        assertThat(drawer.escape.getKey().matches("Escape")).isTrue();
+        var close = button(drawer, "Close");
+        assertThat(drawer.escape.getLifecycleOwner()).isSameAs(close);
+        close.click();
+        assertThat(split.getDetail()).isNull();
+    }
+
+    @Test void copyRequestsWholeValueOnlyOnClickAndShowAllExpandsPreview() {
+        var raw = "x".repeat(200);
+        var record = new ConsumerRecord<byte[], byte[]>("dead", 0, 1, null, raw.getBytes(UTF_8));
+        var drawer = new MessageDrawer(app, new DlqMessage(DLQ, record), null, "dead", AVAILABLE);
+        var code = find(drawer, Pre.class).getLast();
+        assertThat(code.getText()).isEqualTo(raw.substring(0, 100));
+
+        var session = mock(VaadinSession.class);
+        var deployment = mock(DeploymentConfiguration.class);
+        when(session.hasLock()).thenReturn(true);
+        when(session.getConfiguration()).thenReturn(deployment);
+        when(deployment.isProductionMode()).thenReturn(true);
+        var ui = new UI();
+        ui.getInternals().setSession(session);
+        UI.setCurrent(ui);
+        ui.add(drawer);
+        ui.getInternals().getStateTree().runExecutionsBeforeClientResponse();
+        ui.getInternals().dumpPendingJavaScriptInvocations();
+        button(drawer, "Copy").click();
+        ui.getInternals().getStateTree().runExecutionsBeforeClientResponse();
+        assertThat(ui.getInternals().dumpPendingJavaScriptInvocations())
+                .anyMatch(call -> call.getInvocation().getParameters().contains(raw));
+        assertThat(code.getText()).hasSize(100);
+        button(drawer, "Show all").click();
+        assertThat(code.getText()).isEqualTo(raw);
+    }
+
+    @Test void previousPageRestoresEachCursorAndNewSearchClearsStack() {
+        var second = Map.of(0, 3L);
+        var third = Map.of(0, 5L);
+        when(browser.page(eq("dead"), any(), eq(Map.of()))).thenReturn(new DlqBrowser.Page(List.of(good), second, null));
+        when(browser.page(eq("dead"), any(), eq(second))).thenReturn(new DlqBrowser.Page(List.of(), third, TO));
+        when(browser.page(eq("dead"), any(), eq(third))).thenReturn(new DlqBrowser.Page(List.of(denied), Map.of(), null));
+        app.refresh();
+        button(app, "Next page").click();
+        button(app, "Continue").click();
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 3 · 1 message");
+        button(app, "Previous page").click();
+        verify(browser, times(2)).page(eq("dead"), any(), eq(second));
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 2 · 0 messages");
+        button(app, "Previous page").click();
+        assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(good);
+        button(app, "Next page").click();
+        refresh().click();
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 1 · 1 message");
+        assertThat(find(app, Button.class)).extracting(Button::getText).doesNotContain("Previous page");
+    }
+
+    @Test void selectedTabCookieRestoresHistoryAndRejectsUnknownTabs() {
+        find(app, Tabs.class).getFirst().setSelectedIndex(1);
+        var saved = ArgumentCaptor.forClass(Cookie.class);
+        verify(response).addCookie(saved.capture());
+        var cookie = saved.getValue();
+        assertThat(cookie.getName()).isEqualTo("dlq-tab");
+        assertThat(cookie.getValue()).isEqualTo("history");
+        assertThat(cookie.getMaxAge()).isEqualTo(365 * 24 * 3600);
+        assertThat(cookie.getPath()).isEqualTo("/");
+        assertThat(cookie.getAttribute("SameSite")).isEqualTo("Strict");
+        reload(cookie);
+        assertThat(find(app, Tabs.class).getFirst().getSelectedTab().getLabel()).isEqualTo("History");
+        find(app, Tabs.class).getFirst().setSelectedIndex(0);
+        verify(response).addCookie(argThat(c -> c.getName().equals("dlq-tab") && c.getValue().equals("messages")));
+        reload(new Cookie("dlq-tab", "unknown"));
+        assertThat(find(app, Tabs.class).getFirst().getSelectedTab().getLabel()).isEqualTo("Messages");
+    }
+
+    @Test void disabledDriveHasAMutedStyle() throws Exception {
+        assertThat(button(app, "Re-drive (0)").isEnabled()).isFalse();
+        try (var resource = getClass().getResourceAsStream("/META-INF/resources/dlq.css")) {
+            assertThat(new String(resource.readAllBytes(), UTF_8))
+                    .contains("vaadin-button.primary:not([disabled])")
+                    .contains("vaadin-button.primary[disabled]").doesNotContain("vaadin-button.primary {");
+        }
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void zoneChangeRebuildsGridAndBannersAndUpdatesOpenDrawer() {
+        when(access.snapshot()).thenReturn(new AccessService.Snapshot(FROM, TO, Set.of("input"), true,
+                topics, Map.of(new TopicPartition("dead", 0), 0L)));
+        when(browser.read("dead", good.location())).thenReturn(Optional.of(good));
+        when(audit.find("dead", 0, 1)).thenReturn(row);
+        app.open(good.location(), null);
+        var split = find(app, MasterDetailLayout.class).getFirst();
+        var drawer = split.getDetail();
+        var grid = activeGrid();
+        ComboBox<String> zone = find(app, ComboBox.class).stream().filter(c -> c.hasClassName("time-zone"))
+                .findFirst().orElseThrow();
+        zone.setValue("Asia/Tokyo");
+        assertThat(activeGrid()).isNotSameAs(grid);
+        assertThat(split.getDetail()).isSameAs(drawer);
+        assertThat(drawer.getElement().getTextRecursively()).contains("09:00:00.010", "09:00:00.040");
+        assertThat(find(app, Div.class)).anyMatch(d -> d.hasClassName("access-banner")
+                && d.getText().contains("09:00:00.010") && d.getText().contains("09:00:00.040"));
+    }
+
+    @Test void shortBadgeKeepsUserAndTimeInTooltip() {
+        var badge = app.status(good, access.snapshot(), row).badge();
+        assertThat(badge.getText()).isEqualTo("Re-driven");
+        assertThat(badge.getElement().getAttribute("title"))
+                .isEqualTo("Re-driven by tester at " + app.time(row.redrivenAt()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> Grid<T> activeGrid() {
+        return find(app, Grid.class).getFirst();
+    }
+
+    private void reload(Cookie... cookies) {
+        var request = mock(VaadinRequest.class);
+        when(request.getCookies()).thenReturn(cookies);
+        CurrentInstance.set(VaadinRequest.class, request);
+        app = new MainLayout(config, access, audit, browser, history, redrive,
+                Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
+    }
+
+    @Test void sortSurvivesFilterRefreshAndNextPageWithoutChangingTheCursor() {
+        var cursor = Map.of(0, 3L);
+        var later = message(0, 3, 30, "input");
+        when(browser.page(eq("dead"), any(), eq(Map.of()))).thenReturn(
+                new DlqBrowser.Page(List.of(good, denied), cursor, null));
+        when(browser.page(eq("dead"), any(), eq(cursor))).thenReturn(
+                new DlqBrowser.Page(List.of(denied, later), Map.of(), null));
+        Grid<DlqMessage> grid = activeGrid();
+        grid.sort(GridSortOrder.desc(grid.getColumnByKey("failureTime")).build());
+        find(app, TextField.class).getFirst().setValue("key");
+        assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(denied, good);
+        refresh().click();
+        assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(denied, good);
+        button(app, "Next page").click();
+        assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(later, denied);
+        verify(response, only()).addCookie(any());
+    }
+
+    @Test void independentSortCookiesSurviveTabChangesAndReload() {
+        var latest = new HistoryService.Row(row, AVAILABLE, AVAILABLE);
+        var earlier = new HistoryService.Row(row.withArchive(true, "user", FROM, null), AVAILABLE, AVAILABLE);
+        when(history.page(eq("dead"), any(), any(), any(), any(), any(), eq(0))).thenReturn(List.of(latest, earlier));
+        Grid<DlqMessage> messages = activeGrid();
+        messages.sort(GridSortOrder.desc(messages.getColumnByKey("failureTime")).build());
+        find(app, Tabs.class).getFirst().setSelectedIndex(1);
+        Grid<HistoryService.Row> actions = activeGrid();
+        assertThat(actions.getSortOrder()).isEmpty();
+        actions.sort(GridSortOrder.asc(actions.getColumnByKey("actionTime")).build());
+        var cookies = ArgumentCaptor.forClass(Cookie.class);
+        verify(response, times(3)).addCookie(cookies.capture());
+        var saved = cookies.getAllValues().stream().filter(c -> c.getName().startsWith("dlq-sort")).toList();
+        assertThat(saved).extracting(Cookie::getName).containsExactly("dlq-sort-messages", "dlq-sort-history");
+        assertThat(saved).extracting(Cookie::getValue).containsExactly("failureTime.desc", "actionTime.asc");
+        for (var cookie : saved) {
+            assertThat(cookie.getSecure()).isTrue();
+            assertThat(cookie.isHttpOnly()).isTrue();
+            assertThat(cookie.getPath()).isEqualTo("/");
+            assertThat(cookie.getAttribute("SameSite")).isEqualTo("Strict");
+            assertThat(cookie.getMaxAge()).isEqualTo(365 * 24 * 3600);
+        }
+        for (boolean reload : List.of(false, true)) {
+            if (reload) reload(saved.toArray(Cookie[]::new));
+            var tabs = find(app, Tabs.class).getFirst();
+            tabs.setSelectedIndex(0);
+            assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(denied, good);
+            tabs.setSelectedIndex(1);
+            assertThat(this.<HistoryService.Row>activeGrid().getListDataView().getItems()).containsExactly(earlier, latest);
+        }
+        verify(response, times(2)).addCookie(argThat(c -> c.getName().startsWith("dlq-sort")));
+    }
+
+    @Test void clearingSortDeletesCookieAndRestoresNewestFirst() {
+        reload(new Cookie("dlq-sort-messages", "failureTime.desc"));
+        Grid<DlqMessage> grid = activeGrid();
+        grid.sort(List.of());
+        assertThat(grid.getListDataView().getItems()).containsExactly(denied, good);
+        var deleted = ArgumentCaptor.forClass(Cookie.class);
+        verify(response, only()).addCookie(deleted.capture());
+        assertThat(deleted.getValue().getName()).isEqualTo("dlq-sort-messages");
+        assertThat(deleted.getValue().getMaxAge()).isZero();
+        assertThat(deleted.getValue().getPath()).isEqualTo("/");
+        refresh().click();
+        assertThat(activeGrid().getSortOrder()).isEmpty();
+    }
+
+    @Test void unknownOrMalformedSortPreferencesUseDefaultOrder() {
+        for (var value : List.of("", "missing.asc", "key", "key.sideways", "key.desc.extra", "Failure time.asc")) {
+            reload(new Cookie("dlq-sort-messages", value), new Cookie("dlq-sort-history", value));
+            assertThat(activeGrid().getSortOrder()).isEmpty();
+            assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(denied, good);
+            find(app, Tabs.class).getFirst().setSelectedIndex(1);
+            assertThat(activeGrid().getSortOrder()).isEmpty();
+        }
+        verify(response, never()).addCookie(argThat(c -> c.getName().startsWith("dlq-sort")));
+    }
+
+    private <T> void checkPageSort(Grid<T> grid, T first, T second, String... reversed) {
+        assertThat(grid.getSortOrder()).isEmpty();
+
+        for (var column : grid.getColumns()) {
+            var header = column.getHeaderComponent().getElement();
+            assertThat(header.getAttribute("title")).isEqualTo("sorts this page");
+            assertThat(column.isSortable()).isTrue();
+            boolean reverse = List.of(reversed).contains(header.getText());
+            grid.sort(GridSortOrder.asc(column).build());
+            assertThat(grid.getListDataView().getItems()).as(header.getText() + " ASC")
+                    .containsExactly(reverse ? second : first, reverse ? first : second);
+            grid.sort(GridSortOrder.desc(column).build());
+            assertThat(grid.getListDataView().getItems()).as(header.getText() + " DESC")
+                    .containsExactly(reverse ? first : second, reverse ? second : first);
+        }
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void messagesSortOnlyThePageAndKeepTheCursor() {
+        var later = message(1, 2, 20, "blocked");
+        good.record().headers().add("retry.count", "10".getBytes(UTF_8)).add("err.target.topic", "output".getBytes(UTF_8));
+        when(audit.find("dead", 0, 1)).thenReturn(row.withArchive(false, "user", TO, null, 11));
+        later.record().headers().add("retry.count", "2".getBytes(UTF_8));
+        var cursor = Map.of(0, 3L, 1, 5L);
+        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(new DlqBrowser.Page(List.of(good, later), cursor, null));
+        app.refresh();
+        clearInvocations(browser);
+        Grid<DlqMessage> grid = find(app, Grid.class).getFirst();
+        assertThat(grid.getListDataView().getItems()).containsExactly(later, good);
+        checkPageSort(grid, good, later, "Status", "Source · partition · offset", "Re-drives", "Attempt");
+        verifyNoInteractions(browser);
+        button(app, "Next page").click();
+        verify(browser).page(eq("dead"), any(), eq(cursor));
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void historySortsTimesNumbersAndBadgesLocally() {
+        var older = new AuditRecord("dead", 0, 10, "second", "other", "input", 0, 12, 10, "user", FROM).withArchive(true, "user", FROM, null, 3);
+        var newest = new HistoryService.Row(row, EXPIRED, AVAILABLE);
+        var oldest = new HistoryService.Row(older, AVAILABLE, NO_ACCESS);
+        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0))).thenReturn(List.of(newest, oldest));
+        find(app, Tabs.class).getFirst().setSelectedIndex(1);
+        Grid<HistoryService.Row> grid = find(app, Grid.class).getFirst();
+        assertThat(grid.getListDataView().getItems()).containsExactly(newest, oldest);
+        checkPageSort(grid, newest, oldest, "Time", "Action", "DLQ record");
+        verify(history, only()).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void topicPickerDrivesBothViewsWithoutDuplicatingNavigation() {
+        var other = new DlqProperties.Dlq("second", "error.", "retry.",
+                List.of("bad"), DlqProperties.ValueFormat.XML, List.of("input"));
+        when(config.dlqs()).thenReturn(List.of(DLQ, other));
+        topics.put("second", topics.get("dead"));
+        when(browser.page(eq("second"), any(), anyMap())).thenReturn(new DlqBrowser.Page(List.of(), Map.of(), null));
+        app = new MainLayout(config, access, audit, browser, history, redrive, Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
+        var bar = find(app, Div.class).stream().filter(d -> d.hasClassName("topbar")).findFirst().orElseThrow();
+        var tabs = find(bar, Tabs.class).getFirst();
+        assertThat(find(bar.getComponentAt(0), Span.class)).extracting(Span::getText)
+                .containsExactly(app.getPageTitle(), "v2.3.4");
+        assertThat(bar.getComponentAt(1)).isSameAs(tabs);
+        assertThat(find(bar, Div.class)).noneMatch(d -> d.hasClassName("topic-heading"));
+        assertThat(find(app, Tab.class)).extracting(Tab::getLabel).containsExactly("Messages", "History");
+        assertThat(tabs.getSelectedTab().getLabel()).isEqualTo("Messages");
+        assertThat(tree(app)).noneMatch(c -> !c.getElement().isTextNode() && "drawer".equals(c.getElement().getAttribute("slot")));
+        ComboBox<DlqProperties.Dlq> picker = find(app, ComboBox.class).stream()
+                .filter(c -> "DLQ topic".equals(c.getLabel())).findFirst().orElseThrow();
+        assertThat(picker.getListDataView().getItems()).containsExactly(DLQ, other);
+        assertThat(picker.getItemLabelGenerator().apply(other)).isEqualTo("second");
+        picker.setValue(other);
+        verify(browser).page(eq("second"), any(), eq(Map.of()));
+        tabs.setSelectedIndex(1);
+        assertThat(tabs.getSelectedTab().getLabel()).isEqualTo("History");
+        verify(history).page(eq("second"), any(), any(), isNull(), isNull(), isNull(), eq(0));
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void timeZoneChoicePreservesInstantsAndListsEveryZone() {
+        var fallback = ZoneId.of("America/Sao_Paulo");
+        assertThat(Preferences.zone(null, "Asia/Tokyo", fallback)).isEqualTo(ZoneId.of("Asia/Tokyo"));
+        assertThat(Preferences.zone(null, "invalid", fallback)).isEqualTo(fallback);
+        assertThat(Preferences.zone("Europe/London", "Asia/Tokyo", fallback)).isEqualTo(ZoneId.of("Europe/London"));
+        ComboBox<String> zones = find(app, ComboBox.class).stream()
+                .filter(c -> c.hasClassName("time-zone")).findFirst().orElseThrow();
+        assertThat(zones.getListDataView().getItems()).containsExactlyElementsOf(new TreeSet<>(ZoneId.getAvailableZoneIds()));
+        var from = find(app, DateTimePicker.class).getFirst();
+        var instant = from.getValue().atZone(app.zone).toInstant();
+        zones.setValue("Asia/Tokyo");
+        assertThat(from.getValue()).isEqualTo(LocalDateTime.ofInstant(instant, ZoneId.of("Asia/Tokyo")));
+        assertThat(app.time(TO)).contains("09:00");
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void switchingTabsSearchesAgainWithCurrentFiltersFreshTimeAndFirstPage() {
+        var clock = mock(Clock.class);
+        when(clock.instant()).thenReturn(TO);
+        var cursor = Map.of(0, 2L);
+        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(new DlqBrowser.Page(List.of(good), cursor, null));
+        when(history.page(eq("dead"), any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(Collections.nCopies(5, new HistoryService.Row(row, AVAILABLE, AVAILABLE)));
+        app = new MainLayout(config, access, audit, browser, history, redrive, clock, () -> "tester", build);
+        var tabs = find(app, Tabs.class).getFirst();
+        ComboBox<DlqBrowser.StatusFilter> status = find(app, ComboBox.class).stream()
+                .filter(c -> "Status".equals(c.getLabel())).findFirst().orElseThrow();
+        status.setValue(DlqBrowser.StatusFilter.ARCHIVED);
+        button(app, "Next page").click();
+        verify(browser).page(eq("dead"), any(), eq(cursor));
+
+        when(clock.instant()).thenReturn(TO.plusSeconds(1));
+        tabs.setSelectedIndex(1);
+        verify(history).page(eq("dead"), any(), eq(TO.plusSeconds(1)), any(), any(), isNull(), eq(0));
+        ComboBox<AuditRecord.Action> action = find(app, ComboBox.class).stream()
+                .filter(c -> "Action".equals(c.getLabel())).findFirst().orElseThrow();
+        action.setValue(AuditRecord.Action.ARCHIVE);
+        button(app, "Next page").click();
+        verify(history).page(eq("dead"), any(), any(), any(), any(), eq(AuditRecord.Action.ARCHIVE), eq(1));
+
+        when(clock.instant()).thenReturn(TO.plusSeconds(2));
+        tabs.setSelectedIndex(0);
+        verify(browser).page(eq("dead"), argThat(q -> q.status() == DlqBrowser.StatusFilter.ARCHIVED
+                && q.to().equals(TO.plusSeconds(2))), eq(Map.of()));
+        when(clock.instant()).thenReturn(TO.plusSeconds(3));
+        tabs.setSelectedIndex(1);
+        verify(history).page(eq("dead"), any(), eq(TO.plusSeconds(3)), any(), any(), eq(AuditRecord.Action.ARCHIVE), eq(0));
+    }
+
+    @Test void drawerArchiveAndUnarchiveReloadMessagesAfterConfirmation() {
+        var layout = new MainLayout(config, access, audit, browser, history, redrive,
+                Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build) {
+            ArchiveDialog dialog;
+            @Override void confirmArchive(List<DlqMessage> selected, boolean archive) {
+                dialog = new ArchiveDialog(this, selected, MainLayoutTest.this.redrive, "tester", archive);
+            }
+        };
+        when(browser.read("dead", good.location())).thenReturn(Optional.of(good));
+        var split = find(layout, MasterDetailLayout.class).getFirst();
+        for (boolean archive : List.of(true, false)) {
+            layout.open(good.location(), null);
+            button(split.getDetail(), archive ? "Archive" : "Unarchive").click();
+            when(redrive.archive("dead", List.of(good.location()), archive, "tester", ""))
+                    .thenReturn(Map.of(good.location(), new RedriveService.Result(RedriveService.Outcome.OK, null)));
+            when(audit.find("dead", 0, 1)).thenReturn(AuditRecord.initial(good).withArchive(archive, "tester", TO, null));
+            clearInvocations(browser);
+            layout.dialog.confirm.click();
+            verify(browser).page(eq("dead"), any(), eq(Map.of()));
+            assertThat(split.getDetail()).isNull();
+            button(layout, "Select all on page").click();
+            assertThat(button(layout, archive ? "Unarchive (1)" : "Unarchive (0)").isEnabled()).isEqualTo(archive);
+        }
+    }
+
+    @Test void loadingWithSavedSortAndResolvingTheBrowserZoneScansOnce() {
+        clearInvocations(browser);
+        reload(new Cookie("dlq-sort-messages", "key.asc"));
+        app.applyBrowserZone("Asia/Tokyo");
+        assertThat(app.zone).isEqualTo(ZoneId.of("Asia/Tokyo"));
+        verify(browser, only()).page(eq("dead"), any(), eq(Map.of()));
+    }
+
+    @Test void typingAWordSearchesOnceWhenTheLazyInputSyncArrives() {
+        var field = find(app, TextField.class).getFirst();
+        clearInvocations(browser);
+        // A listener on every keydown would flush the pending lazy value before its timeout.
+        var listeners = field.getElement().getNode().getFeature(ElementListenerMap.class);
+        assertThat(listeners.getExpressions("keydown")).contains("event.key === 'Enter'");
+        String word = "vessel";
+        for (int i = 0; i < word.length(); i++)
+            type(field, word.substring(i, i + 1), word.substring(0, i));
+        verifyNoInteractions(browser);
+        field.setValue(word);
+        verify(browser, only()).page(eq("dead"), argThat(q -> word.equals(q.keyContains())), eq(Map.of()));
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void sourcesComeFromHeadersEvenWhenRedriveIsOff() {
+        var dlq = new DlqProperties.Dlq("dead", "custom.", "retry.", List.of("bad"),
+                DlqProperties.ValueFormat.TEXT, List.of());
+        when(config.dlqs()).thenReturn(List.of(dlq));
+        good.record().headers().add("custom.topic", "observed".getBytes(UTF_8));
+        var observed = new DlqMessage(dlq, good.record());
+        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(
+                new DlqBrowser.Page(List.of(observed), Map.of(), null));
+        clearInvocations(browser);
+        reload();
+        verify(browser, only()).page(eq("dead"), any(), eq(Map.of()));
+        ComboBox<String> source = find(app, ComboBox.class).stream()
+                .filter(c -> "Source topic".equals(c.getLabel())).findFirst().orElseThrow();
+        assertThat(source.getListDataView().getItems()).containsExactly("observed");
+        assertThat(find(app, Div.class)).filteredOn(c -> c.getText().equals(MainLayout.REDRIVE_OFF)).hasSize(1);
+        source.setValue("observed");
+        verify(browser).page(eq("dead"), argThat(q -> "observed".equals(q.source())), eq(Map.of()));
+        button(app, "Select all on page").click();
+        assertThat(button(app, "Re-drive (0)").isEnabled()).isFalse();
+        assertThat(button(app, "Archive (1)").isEnabled()).isTrue();
+        var drawer = new MessageDrawer(app, observed, null, "dead", AVAILABLE);
+        assertThat(drawer.getElement().getTextRecursively()).doesNotContain("Not allowed", "ask an admin");
+        assertThat(button(drawer, "Archive").isEnabled()).isTrue();
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void pendingWhenRedriveIsOffMatchesGridDrawerAndFilter() {
+        var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", List.of("bad"),
+                DlqProperties.ValueFormat.TEXT, List.of());
+        var message = new DlqMessage(dlq, good.record());
+        when(config.dlqs()).thenReturn(List.of(dlq));
+        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(
+                new DlqBrowser.Page(List.of(message), Map.of(), null));
+        reload();
+        var renderer = (com.vaadin.flow.data.renderer.ComponentRenderer<?, DlqMessage>)
+                this.<DlqMessage>activeGrid().getColumnByKey("status").getRenderer();
+        assertThat(renderer.createComponent(message).getElement().getTextRecursively()).isEqualTo("Pending");
+        var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE);
+        assertThat(find(drawer, Span.class)).extracting(Span::getText).containsSubsequence("Status", "Pending");
+        assertThat(button(drawer, "Re-drive this message").isEnabled()).isFalse();
+        assertThat(DlqBrowser.StatusFilter.PENDING.matches(message, audit, access.snapshot())).isTrue();
+        assertThat(DlqBrowser.StatusFilter.BLOCKED.matches(message, audit, access.snapshot())).isFalse();
+        for (var previous : List.of(row, AuditRecord.initial(message).withArchive(true, "tester", TO, null))) {
+            when(audit.find("dead", 0, 1)).thenReturn(previous);
+            assertThat(DlqBrowser.StatusFilter.PENDING.matches(message, audit, access.snapshot())).isFalse();
+            assertThat(app.badges(app.status(message, access.snapshot(), previous), previous)
+                    .getElement().getTextRecursively()).isEqualTo(previous.redriven() ? "Re-driven" : "Archived");
+        }
+    }
+
+    @Test void textFiltersDebounceAndEnterUsesThePendingValueOnBothTabs() {
+        var key = find(app, TextField.class).getFirst();
+        clearInvocations(browser);
+        type(key, "k", "a");
+        verifyNoInteractions(browser);
+        type(key, "Enter", "abc");
+        verify(browser).page(eq("dead"), argThat(q -> "abc".equals(q.keyContains())), eq(Map.of()));
+        key.setValue("abc");
+        verifyNoMoreInteractions(browser);
+        key.setValue("new");
+        verify(browser).page(eq("dead"), argThat(q -> "new".equals(q.keyContains())), eq(Map.of()));
+
+        find(app, Tabs.class).getFirst().setSelectedIndex(1);
+        var user = historyFilter("User");
+        var target = historyFilter("Target topic");
+        user.setValue("alice");
+        verify(history).page(eq("dead"), any(), any(), eq("alice"), isNull(), isNull(), eq(0));
+        target.setValue("input");
+        verify(history).page(eq("dead"), any(), any(), eq("alice"), eq("input"), isNull(), eq(0));
+    }
+
+    @SuppressWarnings("unchecked")
+    private ComboBox<String> historyFilter(String label) {
+        return find(app, ComboBox.class).stream().filter(c -> label.equals(c.getLabel())).findFirst().orElseThrow();
+    }
+
+    @Test void historySuggestionsUseTheWholeSelectedQueueAndAcceptPartialText() {
+        var another = new AuditRecord("dead", 0, 2, "key", "bad", "alpha", 0, 5, 1, "bob", FROM);
+        var other = new AuditRecord("other", 0, 3, "key", "bad", "hidden", 0, 6, 1, "elsewhere", FROM);
+        when(audit.records()).thenReturn(List.of(row, other, another, row));
+        find(app, Tabs.class).getFirst().setSelectedIndex(1);
+        var user = historyFilter("User");
+        var target = historyFilter("Target topic");
+        assertThat(user.getListDataView().getItems()).containsExactly("bob", "tester");
+        assertThat(target.getListDataView().getItems()).containsExactly("alpha", "input");
+        clearInvocations(history);
+        for (var field : List.of(user, target)) {
+            assertThat(field.isAllowCustomValue()).isTrue();
+            assertThat(field.isClearButtonVisible()).isTrue();
+            var element = field.getElement();
+            String text = field == user ? "EST" : "NP";
+            var data = JsonNodeFactory.instance.objectNode().put("event.detail", text);
+            element.getNode().getFeature(ElementListenerMap.class).fireEvent(new DomEvent(element, "history-search", data));
+            field.setValue(text);
+        }
+        verify(history).page(eq("dead"), any(), any(), eq("EST"), isNull(), isNull(), eq(0));
+        verify(history).page(eq("dead"), any(), any(), eq("EST"), eq("NP"), isNull(), eq(0));
+        verifyNoMoreInteractions(history);
+        assertThat(new HistoryService(audit, access, config).page("dead", FROM, TO, "EST", "NP", null, 0))
+                .extracting(HistoryService.Row::record).containsOnly(row);
+        user.clear();
+        verify(history).page(eq("dead"), any(), any(), isNull(), eq("NP"), isNull(), eq(0));
+    }
+
+    private void type(TextField field, String key, String value) {
+        assertThat(field.getValueChangeMode()).isEqualTo(ValueChangeMode.LAZY);
+        assertThat(field.getValueChangeTimeout()).isEqualTo(1000);
+        var element = field.getElement();
+        var data = JsonNodeFactory.instance.objectNode().put("event.key", key).put("event.target.value", value)
+                .put("event.key === 'Enter'", key.equals("Enter"));
+        element.getNode().getFeature(ElementListenerMap.class).fireEvent(new DomEvent(element, "keydown", data));
+    }
+
+    @Test void onlyCompleteDatesSearchAndInvalidRangesShowTheWarning() {
+        var from = find(app, DateTimePicker.class).getFirst();
+        var old = from.getValue();
+        clearInvocations(browser);
+        from.clear();
+        ComponentUtil.fireEvent(from, new ComponentValueChangeEvent<>(from, from, old, true));
+        verifyNoInteractions(browser);
+        from.setValue(find(app, DateTimePicker.class).getLast().getValue().plusHours(1));
+        ComponentUtil.fireEvent(from, new ComponentValueChangeEvent<>(from, from, null, true));
+        verifyNoInteractions(browser);
+        assertThat(find(app, Div.class)).anyMatch(d -> d.getText().equals("Enter a valid date range."));
+        from.setValue(old.plusHours(1));
+        ComponentUtil.fireEvent(from, new ComponentValueChangeEvent<>(from, from, old, true));
+        verify(browser).page(eq("dead"), argThat(q -> q.from().equals(from.getValue().atZone(app.zone).toInstant())), eq(Map.of()));
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void supersededSearchCannotAppendStaleResults() {
+        var key = find(app, TextField.class).getFirst();
+        when(browser.page(eq("dead"), any(), anyMap())).thenAnswer(invocation -> {
+            DlqBrowser.Search query = invocation.getArgument(1);
+            if ("old".equals(query.keyContains())) {
+                key.setValue("new");
+                return new DlqBrowser.Page(List.of(denied), Map.of(), null);
+            }
+            return new DlqBrowser.Page(List.of(good), Map.of(), null);
+        });
+        key.setValue("old");
+        var grids = find(app, Grid.class);
+        assertThat(grids).hasSize(1);
+        Grid<DlqMessage> grid = grids.getFirst();
+        assertThat(grid.getListDataView().getItems()).containsExactly(good);
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void dropdownsSearchImmediatelyAndRefreshIsIconOnly() {
+        ComboBox<String> reason = find(app, ComboBox.class).stream()
+                .filter(c -> "Reason".equals(c.getLabel())).findFirst().orElseThrow();
+        ComboBox<String> source = find(app, ComboBox.class).stream()
+                .filter(c -> "Source topic".equals(c.getLabel())).findFirst().orElseThrow();
+        reason.setValue("bad");
+        verify(browser).page(eq("dead"), argThat(q -> "bad".equals(q.reason()) && q.source() == null), eq(Map.of()));
+        source.setValue("input");
+        verify(browser).page(eq("dead"), argThat(q -> "input".equals(q.source())), eq(Map.of()));
+        for (int tab : List.of(0, 1)) {
+            find(app, Tabs.class).getFirst().setSelectedIndex(tab);
+            assertThat(find(app, Button.class)).extracting(Button::getText).doesNotContain("Search");
+            assertThat(refresh().getText()).isEmpty();
+            assertThat(refresh().getIcon()).isNotNull();
+            assertThat(refresh().getTooltip().getText()).isEqualTo("Refresh");
+        }
+    }
+
+    private Button refresh() {
+        return find(app, Button.class).stream().filter(b -> b.getAriaLabel().orElse("").equals("Refresh"))
+                .findFirst().orElseThrow();
+    }
+
+    @Test void searchAdvancesOnlyTheUntouchedEndOnBothTabs() {
+        var clock = mock(Clock.class);
+        when(clock.instant()).thenReturn(TO);
+        app = new MainLayout(config, access, audit, browser, history, redrive, clock, () -> "tester", build);
+        var from = find(app, DateTimePicker.class).getFirst().getValue();
+        var tabs = find(app, Tabs.class).getFirst();
+        for (int i = 1; i <= 4; i++) {
+            tabs.setSelectedIndex(i > 2 ? 1 : 0);
+            var now = TO.plusSeconds(i);
+            when(clock.instant()).thenReturn(now);
+            refresh().click();
+            var fields = find(app, DateTimePicker.class);
+            assertThat(fields.getFirst().getValue()).isEqualTo(from);
+            assertThat(fields.getLast().getValue()).isEqualTo(LocalDateTime.ofInstant(now, app.zone));
+            if (i <= 2) verify(browser).page(eq("dead"), argThat(q -> now.equals(q.to())), eq(Map.of()));
+            else verify(history).page(eq("dead"), any(), eq(now), any(), any(), any(), eq(0));
+        }
+    }
+
+    @Test void clientEditedEndStaysFixedAcrossSearchesAndTabChanges() {
+        var to = find(app, DateTimePicker.class).getLast();
+        var old = to.getValue();
+        var fixed = old.minusMinutes(10);
+        to.setValue(fixed);
+        ComponentUtil.fireEvent(to, new ComponentValueChangeEvent<>(to, to, old, true));
+        refresh().click();
+        assertThat(to.getValue()).isEqualTo(fixed);
+        find(app, Tabs.class).getFirst().setSelectedIndex(1);
+        refresh().click();
+        assertThat(find(app, DateTimePicker.class).getLast().getValue()).isEqualTo(fixed);
+        verify(history, times(2)).page(eq("dead"), any(), eq(fixed.atZone(app.zone).toInstant()), any(), any(), any(), eq(0));
+    }
+
+    @Test void themeAndZoneCookiesRoundTrip() {
+        var response = mock(VaadinResponse.class);
+        CurrentInstance.set(VaadinResponse.class, response);
+        Preferences.save("dlq-theme", "dark");
+        Preferences.save("dlq-tz", "America/New_York");
+        var cookies = ArgumentCaptor.forClass(Cookie.class);
+        verify(response, times(2)).addCookie(cookies.capture());
+        for (var cookie : cookies.getAllValues()) {
+            assertThat(cookie.getSecure()).isTrue();
+            assertThat(cookie.isHttpOnly()).isTrue();
+            assertThat(cookie.getPath()).isEqualTo("/");
+            assertThat(cookie.getAttribute("SameSite")).isEqualTo("Strict");
+            assertThat(cookie.getMaxAge()).isEqualTo(365 * 24 * 3600);
+        }
+        var request = mock(VaadinRequest.class);
+        when(request.getCookies()).thenReturn(cookies.getAllValues().toArray(Cookie[]::new));
+        CurrentInstance.set(VaadinRequest.class, request);
+        var restored = new MainLayout(config, access, audit, browser, history, redrive,
+                Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
+        assertThat(restored.zone).isEqualTo(ZoneId.of("America/New_York"));
+        var toggle = find(restored, Button.class).stream().filter(b -> b.hasClassName("theme-toggle")).findFirst().orElseThrow();
+        assertThat(toggle.getText()).isEmpty();
+        assertThat(toggle.getAriaLabel()).contains("Switch to light theme");
+        toggle.click();
+        assertThat(toggle.getAriaLabel()).contains("Switch to dark theme");
+    }
+
+    @Test void loadingOverlayUsesFlowRequestStateAndInterceptsClicks() throws Exception {
+        try (var resource = getClass().getResourceAsStream("/META-INF/resources/dlq.css")) {
+            var css = new String(resource.readAllBytes(), UTF_8);
+            assertThat(css).contains("vaadin-connection-indicator[loading]::before",
+                    "vaadin-connection-indicator[loading]::after", "pointer-events: auto",
+                    "animation: dlq-spin", "margin: auto").doesNotContain(".v-loading-indicator");
+        }
+    }
+
+    @Test void expiredHistoryHasAuditOnlyAndNoAction() {
+        var drawer = new MessageDrawer(app, null, row, "dead", EXPIRED);
+        assertThat(find(drawer, Div.class)).anyMatch(d -> d.getText().contains("expired by retention"));
+        assertThat(find(drawer, Button.class)).extracting(Button::getText).doesNotContain("Re-drive this message");
+        assertThat(HistoryView.badge(NO_ACCESS, "input", false).getClassNames()).contains("error");
+        assertThat(HistoryView.badge(EXPIRED, "dead", true).getClassNames()).contains("muted");
+        assertThat(HistoryView.badge(AVAILABLE, "input", false).getClassNames()).contains("ok");
+    }
+
+    @Test void drawerReReadsAndKeepsHtmlAsText() {
+        String html = "<script>alert(1)</script>";
+        denied.record().headers().add("err.exception.message", html.getBytes(UTF_8));
+        when(browser.read("dead", denied.location())).thenReturn(Optional.of(denied));
+        app.open(denied.location(), null);
+        verify(browser).read("dead", denied.location());
+        var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
+        assertThat(button(drawer, "Re-drive this message").isEnabled()).isFalse();
+        assertThat(button(drawer, "Archive").isEnabled()).isTrue();
+        assertThat(find(drawer, Pre.class)).anyMatch(pre -> html.equals(pre.getText()) && pre.getElement().getOuterHTML().contains("&lt;script&gt;"));
+        assertThat(tree(drawer)).noneMatch(c -> !c.getElement().isTextNode() && c.getElement().getTag().equals("script"));
+    }
+
+    @Test void repeatRequiresOptInAndShowsTheResult() {
+        when(audit.find("dead", 0, 1)).thenReturn(row);
+        var dialog = new RedriveDialog(app, List.of(good), redrive, "tester");
+        var confirm = dialog.getFooter().getElement().getChildren().flatMap(e -> e.getComponent().stream())
+                .filter(Button.class::isInstance).map(Button.class::cast)
+                .filter(b -> b.getText().equals("Re-drive")).findFirst().orElseThrow();
+        assertThat(confirm.isEnabled()).isFalse();
+        find(dialog, Checkbox.class).getFirst().setValue(true);
+        assertThat(confirm.isEnabled()).isTrue();
+        when(redrive.redrive("dead", List.of(good.location()), true, "tester")).thenReturn(
+                Map.of(good.location(), new RedriveService.Result(RedriveService.Outcome.UNKNOWN,
+                        "Outcome unknown, check History")));
+        confirm.click();
+        assertThat(dialog.getHeaderTitle()).isEqualTo("Re-drive results");
+        assertThat(dialog.getElement().getTextRecursively()).contains("key-1 · dead:0:1", "Outcome unknown, check History");
+    }
+
+    @Test void historyLoadsFromAuditAndDoesNotReadAnExpiredRecord() {
+        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0)))
+                .thenReturn(List.of(new HistoryService.Row(row, EXPIRED, AVAILABLE)));
+        find(app, Tabs.class).getFirst().setSelectedIndex(1);
+        verify(history).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
+        when(access.snapshot()).thenReturn(new AccessService.Snapshot(TO, null, Set.of(), true, topics,
+                Map.of(new TopicPartition("dead", 0), 2L)));
+        app.open(good.location(), row);
+        verify(browser, never()).read(eq("dead"), any(DlqMessage.Location.class));
+        var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
+        assertThat(drawer.getElement().getTextRecursively()).contains("expired by retention");
+    }
+
+    @Test void incompleteAccessNamesTopicsAndTimeAndBlocksReDrive() {
+        when(access.snapshot()).thenReturn(new AccessService.Snapshot(FROM, TO, Set.of("input", "dead"), true,
+                topics, Map.of()));
+        button(app, "Re-check access").click();
+        verify(access).refresh();
+        assertThat(find(app, Div.class)).anyMatch(d -> d.hasClassName("access-banner")
+                && d.getText().contains("Access check incomplete for dead, input at " + app.time(TO)));
+        assertThat(button(app, "Select all on page").isEnabled()).isFalse();
+    }
+
+    @Test void auditWriteDenialDisablesActions() {
+        topics.put("audit", topics.get("blocked"));
+        app.refresh();
+        assertThat(button(app, "Select all on page").isEnabled()).isFalse();
+        assertThat(button(app, "Re-drive (0)").isEnabled()).isFalse();
+    }
+
+    @Test void drawerShowsSourceOriginalTimeAndAuditFactsWithGroupedHeaders() {
+        good.record().headers().add("err.partition", "3".getBytes(UTF_8)).add("err.offset", "17".getBytes(UTF_8))
+                .add("err.original.timestamp", "12".getBytes(UTF_8)).add("retry.original.timestamp", "8".getBytes(UTF_8))
+                .add("err.target.topic", "orders".getBytes(UTF_8)).add("producer-id", null);
+        var archived = row.withArchive(true, "alice", TO, "reviewed");
+        var drawer = new MessageDrawer(app, good, archived, "dead", AVAILABLE);
+        assertThat(drawer.hasClassName("message-drawer")).isTrue();
+        assertThat(find(drawer, com.vaadin.flow.component.html.Hr.class)).hasSize(6);
+        assertThat(find(drawer, H4.class)).extracting(H4::getText).containsExactly("Summary", "Error", "Message", "Headers");
+        assertThat(find(drawer, H5.class)).extracting(H5::getText).containsExactly("Error", "Re-drive", "Producer");
+        assertThat(find(drawer, Span.class)).extracting(Span::getText).containsSubsequence(
+                "Last action", "Archive · alice · " + app.time(TO), "Archived", "alice · " + app.time(TO),
+                "Archive note", "reviewed", "Last re-drive", "tester · " + app.time(TO), "Re-driven copy", "input · 0 · 4",
+                "Re-drives", "1", "Attempt", "1", "DLQ record", "dead:0:1", "Failure time", app.time(FROM),
+                "Original time", app.time(Instant.ofEpochMilli(8)), "Key", "key-1", "Reason", "bad",
+                "Source", "input · 3 · 17", "Destination", "orders", "Status", "Re-driven", "Archived");
+        var tables = find(drawer, Div.class).stream().filter(d -> d.hasClassName("headers")).toList();
+        assertThat(tables).extracting(d -> d.getElement().getAttribute("aria-label"))
+                .containsExactly("Error headers", "Re-drive headers", "Producer headers");
+        for (var table : tables) {
+            assertThat(table.getElement().getAttribute("role")).isEqualTo("table");
+            assertThat(table.getChildren()).allSatisfy(line -> {
+                assertThat(line.getElement().getAttribute("role")).isEqualTo("row");
+                assertThat(line.getChildren().map(c -> c.getElement().getAttribute("role")))
+                        .containsExactly("rowheader", "cell", "cell");
+            });
+        }
+        assertThat(button(tables.getLast(), "Copy").isEnabled()).isFalse();
+        assertThat(button(drawer, "Re-drive this message").isEnabled()).isTrue();
+        assertThat(button(drawer, "Unarchive").isEnabled()).isTrue();
+        assertThat(find(drawer, Checkbox.class).getFirst().isEnabled()).isFalse();
+    }
+
+    @Test void historyKeepsAuditDetailsWhenReadAccessIsLost() {
+        topics.remove("dead");
+        app.open(good.location(), row);
+        verify(browser, never()).read(eq("dead"), any(DlqMessage.Location.class));
+        var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
+        assertThat(drawer.getElement().getTextRecursively()).contains("No access to dead");
+        assertThat(find(drawer, Span.class)).extracting(Span::getText)
+                .containsSubsequence("Attempt", "1", "DLQ record", row.id(), "Key", row.key(), "Reason", row.reason());
+        assertThat(find(drawer, Button.class)).extracting(Button::getText).containsExactly("Close");
+        app.refresh();
+        assertThat(find(app, Grid.class)).isEmpty();
+        assertThat(find(app, Div.class)).anyMatch(b -> b.getText().contains("Cannot read dead"));
+    }
+
+    @Test void historyPagesAndMissingCopyAreExplicit() {
+        when(config.ui().pageSize()).thenReturn(1);
+        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0)))
+                .thenReturn(List.of(new HistoryService.Row(row, AVAILABLE, EXPIRED)));
+        find(app, Tabs.class).getFirst().setSelectedIndex(1);
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 1 · 1 entry");
+        button(app, "Next page").click();
+        verify(history).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(1));
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 2 · 0 entries");
+        button(app, "Previous").click();
+        verify(history, times(2)).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
+        assertThat(HistoryView.badge(null, null, false).getText()).isEqualTo("—");
+        assertThat(HistoryView.badge(EXPIRED, "input", false).getText()).isEqualTo("Expired from input");
+    }
+
+    @Test void accessGatesAndScanLimitSurviveRefresh() {
+        assertThat(find(app, Anchor.class)).as("no external console link").isEmpty();
+        assertThat(find(app, Image.class)).singleElement().satisfies(logo -> {
+            assertThat(logo.getSrc()).isEqualTo(Application.ICON);
+            assertThat(logo.getAlt()).contains("");
+        });
+        assertThat(getClass().getResource("/META-INF/resources/" + Application.ICON)).as("favicon is packaged").isNotNull();
+        assertThat(find(app, Span.class)).anyMatch(s -> "v2.3.4".equals(s.getText()) && s.hasClassName("brand-version"));
+        assertThat(find(app, DateTimePicker.class)).extracting(DateTimePicker::getStep)
+                .containsOnly(Duration.ofSeconds(1));
+        assertThat(find(app, ComboBox.class)).filteredOn(c -> "Source topic".equals(c.getLabel()))
+                .singleElement().satisfies(c -> {
+                    assertThat(c.isAllowCustomValue()).isTrue();
+                    assertThat(c.isClearButtonVisible()).isTrue();
+                });
+        var cursor = Map.of(0, 2L);
+        when(browser.page(eq("dead"), any(), eq(Map.of())))
+                .thenReturn(new DlqBrowser.Page(List.of(), cursor, FROM));
+        app.refresh();
+        assertThat(button(app, "Select all on page").isEnabled()).isFalse();
+        assertThat(find(app, Span.class)).extracting(Span::getText)
+                .contains("Page 1 · 0 messages", "Scanned up to " + app.time(FROM) + ". Continue?");
+        button(app, "Continue").click();
+        verify(browser).page(eq("dead"), any(), eq(cursor));
+        when(access.snapshot()).thenReturn(new AccessService.Snapshot(null, null, Set.of(), false, Map.of(), Map.of()));
+        clearInvocations(browser);
+        app.refresh();
+        assertThat(find(app, Grid.class)).isEmpty();
+        assertThat(find(app, Div.class)).anyMatch(d -> d.getText().contains("Waiting for the audit snapshot"));
+        verifyNoInteractions(browser);
+    }
+
+    @Test void confirmationEnforcesTheExactLimitAndExplainsSkippedRecords() {
+        when(config.ui().maxRedrive()).thenReturn(1);
+        when(audit.find("dead", 0, 1)).thenReturn(row);
+        var selected = List.of(good, denied, message(0, 3, 30, "input"));
+        var dialog = new RedriveDialog(app, selected, redrive, "tester");
+        assertThat(dialog.getElement().getTextRecursively()).contains("1 of 3 will be re-driven",
+                "2 skipped: 1 Already re-driven, 1 No write access", "dead:0:1 → input");
+        assertThat(dialog.confirm.isEnabled()).isTrue();
+        find(dialog, Checkbox.class).getFirst().setValue(true);
+        assertThat(dialog.getElement().getTextRecursively()).contains("2 of 3 will be re-driven", "Maximum 1");
+        assertThat(dialog.confirm.isEnabled()).isFalse();
+        assertThat(new ArchiveDialog(app, selected, redrive, "tester", true).confirm.isEnabled()).isFalse();
+        assertThat(new ArchiveDialog(app, List.of(good), redrive, "tester", true).confirm.isEnabled()).isTrue();
+    }
+
+    @Test void pageActionsPassOnlyTheIntendedSelectionToConfirmation() {
+        var layout = new MainLayout(config, access, audit, browser, history, redrive,
+                Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build) {
+            List<DlqMessage> drive, archive, restore;
+            @Override void confirm(List<DlqMessage> selection) { drive = selection; }
+            @Override void confirmArchive(List<DlqMessage> selection, boolean add) {
+                if (add) archive = selection;
+                else restore = selection;
+            }
+        };
+        when(audit.find("dead", 0, 2)).thenReturn(AuditRecord.initial(denied).withArchive(true, "a", TO, "note"));
+        when(config.ui().maxRedrive()).thenReturn(2);
+        layout.refresh();
+        button(layout, "Select all on page").click();
+        button(layout, "Re-drive (1)").click();
+        button(layout, "Archive (2)").click();
+        button(layout, "Unarchive (1)").click();
+        assertThat(layout.drive).containsExactlyInAnyOrder(good, denied);
+        assertThat(layout.archive).containsExactlyInAnyOrder(good, denied);
+        assertThat(layout.restore).containsExactly(denied);
+        button(layout, "Clear").click();
+        assertThat(button(layout, "Archive (0)").isEnabled()).isFalse();
+        when(config.ui().maxRedrive()).thenReturn(1);
+        button(layout, "Select all on page").click();
+        assertThat(button(layout, "Archive (2)").isEnabled()).isFalse();
+        assertThat(button(layout, "Unarchive (1)").isEnabled()).isTrue();
+        assertThat(find(layout, Span.class)).extracting(Span::getText).contains("Maximum 1 per action");
+        var drawer = new MessageDrawer(layout, good, null, "dead", AVAILABLE);
+        button(drawer, "Re-drive this message").click();
+        assertThat(layout.drive).containsExactly(good);
+        verifyNoInteractions(redrive);
+    }
+
+    @Test void prettyToggleRestoresTruncatedRawPreviewAndShowAllUsesSelectedFormat() {
+        var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", List.of("bad"),
+                DlqProperties.ValueFormat.XML, List.of("input"));
+        String raw = "<root><child>text</child></root>";
+        var record = new ConsumerRecord<byte[], byte[]>("dead", 0, 1, null, raw.getBytes(UTF_8));
+        when(config.ui().messageDisplayLimit()).thenReturn(DataSize.ofBytes(10));
+        var drawer = new MessageDrawer(app, new DlqMessage(dlq, record), null, "dead", AVAILABLE);
+        var pretty = find(drawer, Checkbox.class).getFirst();
+        var code = find(drawer, Pre.class).getLast();
+        var show = button(drawer, "Show all");
+        assertThat(pretty.isEnabled()).isTrue();
+        assertThat(pretty.getValue()).isTrue();
+        assertThat(code.getText()).isEqualTo("<root>\n  <");
+        assertThat(show.isVisible()).isTrue();
+        show.click();
+        assertThat(code.getText()).isEqualTo("<root>\n  <child>text</child>\n</root>");
+        assertThat(show.isVisible()).isFalse();
+        pretty.setValue(false);
+        assertThat(code.getText()).isEqualTo(raw.substring(0, 10));
+        assertThat(show.isVisible()).isTrue();
+        show.click();
+        assertThat(code.getText()).isEqualTo(raw);
+        assertThat(show.isVisible()).isFalse();
+    }
+}

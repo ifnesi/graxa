@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reusable simple types in their own namespace, imported by shipment-event.xsd.
+     Self-made example in the spirit of carrier tracking messages; not a published standard. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           targetNamespace="urn:example:common:types:1"
+           xmlns="urn:example:common:types:1"
+           elementFormDefault="qualified">
+
+  <xs:simpleType name="Latitude">
+    <xs:restriction base="xs:decimal">
+      <xs:minInclusive value="-90"/>
+      <xs:maxInclusive value="90"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Longitude">
+    <xs:restriction base="xs:decimal">
+      <xs:minInclusive value="-180"/>
+      <xs:maxInclusive value="180"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="UnLocode">
+    <xs:annotation><xs:documentation>UN/LOCODE: two-letter country code and three-character location code</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[A-Z]{2}[A-Z2-9]{3}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Scac">
+    <xs:annotation><xs:documentation>Standard Carrier Alpha Code</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[A-Z]{2,4}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="WeightUnit">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="KGM"/>
+      <xs:enumeration value="LBR"/>
+    </xs:restriction>
+  </xs:simpleType>
+</xs:schema>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShipmentEvent xmlns="urn:example:logistics:tracking:1" eventId="f0b83e26-41d9-4c75-9e0a-2b6c8d5f7a14" schemaVersion="1.2"
+               eventType="EQUIPMENT.GTOT.ACT" occurredAt="2026-12-16T13:47:09+01:00" recordedAt="2026-12-16T13:47:30.118+01:00" source="terminal-edi">
+  <shipmentId>NRSL2611009917</shipmentId>
+  <equipment containerId="NRSU2209851" isoType="22G1" emptyIndicator="false"/>
+  <carrier scac="NRSL" name="Nordsee Lines"/>
+  <location unLocode="NLRTM" facility="Maasvlakte II, Rotterdam World Gateway" name="Rotterdam"/>
+  <reference type="BOL">NRSL224470129</reference>
+  <extensions>
+    <customs status="RELEASED" declarationId="26NL0000441871AB" releasedAt="2026-12-16T11:20:00+01:00"/>
+    <seal number="NL0094412" source="CUSTOMS"/>
+  </extensions>
+</ShipmentEvent>

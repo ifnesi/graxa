@@ -1,0 +1,65 @@
+# graxa-convert: stateless Kafka Streams app (../../../graxa-convert/README.md).
+# Replicas share the work by input partition; more replicas than partitions only stand by.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: graxa-convert
+  labels: {app.kubernetes.io/name: graxa-convert}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate          # one generation of the application.id at a time (exactly-once fencing is still safe with RollingUpdate)
+  selector:
+    matchLabels: {app.kubernetes.io/name: graxa-convert}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: graxa-convert}
+    spec:
+      automountServiceAccountToken: false   # the app never calls the Kubernetes API
+      enableServiceLinks: false             # no KAFKA_PORT-style variables from Services
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: graxa-convert
+          image: ghcr.io/ifnesi/graxa-convert:0.1.0   # pin by digest in production
+          env:
+            - {name: GRAXA_ROUTES_FILE, value: /config/routes.yaml}
+            # Every Kafka / Schema Registry client property comes from these files
+            # (secret.example.yaml): SASL/PLAIN, SCRAM, OAUTHBEARER, mTLS, basic or bearer auth.
+            - {name: GRAXA_KAFKA_CONFIG_FILE, value: /etc/graxa/kafka.properties}
+            - {name: GRAXA_SR_CONFIG_FILE, value: /etc/graxa/schema-registry.properties}
+            - {name: JAVA_OPTS, value: "-XX:MaxRAMPercentage=75"}
+            # OAUTHBEARER on Kafka 4.x: allow the token endpoint explicitly, e.g.
+            # value: "-XX:MaxRAMPercentage=75 -Dorg.apache.kafka.sasl.oauthbearer.allowed.urls=https://idp.example.com/oauth2/token"
+          startupProbe:
+            exec: &streamsHealth
+              command: ["grep", "-xE", "RUNNING|REBALANCING", /tmp/graxa-state]
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            exec: *streamsHealth
+            periodSeconds: 5
+            failureThreshold: 1
+          livenessProbe:
+            exec: *streamsHealth
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true      # writes only /tmp (readiness state, Streams state dir)
+          volumeMounts:
+            - {name: routes, mountPath: /config, readOnly: true}
+            - {name: client, mountPath: /etc/graxa, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: routes
+          configMap: {name: graxa-convert-routes}
+        - name: client
+          secret: {secretName: graxa-convert-client}
+        - name: tmp
+          emptyDir: {}

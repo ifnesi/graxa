@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BusinessMessage xmlns="urn:example:payments:envelope:1">
+  <AppHdr xmlns="urn:example:payments:head:1">
+    <Fr><FIId><FinInstnId><BICFI>BKCCCHZZ</BICFI></FinInstnId></FIId></Fr>
+    <To><FIId><FinInstnId><BICFI>BKDDCHBB</BICFI></FinInstnId></FIId></To>
+    <BizMsgIdr>BKCCCHZZ-0000918273</BizMsgIdr>
+    <MsgDefIdr>pacs.008.001.08</MsgDefIdr>
+    <CreDt>2026-12-16T14:02:44+01:00</CreDt>
+  </AppHdr>
+  <Document xmlns="urn:example:payments:pacs008:1">
+    <FIToFICstmrCdtTrf>
+      <GrpHdr>
+        <MsgId>BKCCCHZZ-0000918273</MsgId>
+        <CreDtTm>2026-12-16T14:02:44+01:00</CreDtTm>
+        <NbOfTxs>1</NbOfTxs>
+        <SttlmInf><SttlmMtd>CLRG</SttlmMtd></SttlmInf>
+      </GrpHdr>
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>LOHN-2026-12-0042</EndToEndId>
+          <UETR>b3e7d940-2a16-4f8c-9e05-6d1a8c47f2b0</UETR>
+        </PmtId>
+        <IntrBkSttlmAmt Ccy="CHF">6840.35</IntrBkSttlmAmt>
+        <IntrBkSttlmDt>2026-12-17</IntrBkSttlmDt>
+        <ChrgBr>SLEV</ChrgBr>
+        <Dbtr>
+          <Nm>Seeblick Hotel Betriebs AG</Nm>
+          <PstlAdr><TwnNm>Luzern</TwnNm><Ctry>CH</Ctry></PstlAdr>
+        </Dbtr>
+        <DbtrAcct><Id><IBAN>CH9300762011623852957</IBAN></Id></DbtrAcct>
+        <DbtrAgt><FinInstnId><BICFI>BKCCCHZZ</BICFI></FinInstnId></DbtrAgt>
+        <CdtrAgt><FinInstnId><BICFI>BKDDCHBB</BICFI></FinInstnId></CdtrAgt>
+        <Cdtr>
+          <Nm>Anna Brunner</Nm>
+          <PstlAdr><Ctry>CH</Ctry></PstlAdr>
+        </Cdtr>
+        <CdtrAcct><Id><IBAN>CH5604835012345678009</IBAN></Id></CdtrAcct>
+        <RmtInf><Ustrd>Lohn Dezember 2026</Ustrd></RmtInf>
+      </CdtTrfTxInf>
+    </FIToFICstmrCdtTrf>
+  </Document>
+</BusinessMessage>

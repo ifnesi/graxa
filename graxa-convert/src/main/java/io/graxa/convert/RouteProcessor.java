@@ -1,0 +1,89 @@
+package io.graxa.convert;
+
+import com.fasterxml.jackson.core.JsonPointer;
+import org.apache.avro.Schema;
+
+import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
+
+/** The same prepared converters and message decision for Kafka Streams and offline runs. */
+final class RouteProcessor {
+    record Target(String topic, XmlToAvro converter, Key key) {
+        Target(String topic, XmlToAvro converter) { this(topic, converter, null); }
+
+        static Target prepare(Routes.Destination d, Schema schema) {
+            return new Target(d.to(), new XmlToAvro(schema, d.recordPath(), d.rename(), d.unknownFields(),
+                    !Boolean.FALSE.equals(d.emptyAsNull())), Key.of(d.key(), d.keySeparator()));
+        }
+    }
+
+    /** The output key from XML values; null means the input key, unchanged. */
+    record Key(List<JsonPointer> pointers, String separator) {
+        static final String DEFAULT_SEPARATOR = ":";
+
+        static Key of(List<String> key, String separator) {
+            if (key == null || key.equals(List.of(Routes.INPUT_KEY))) return null;
+            return new Key(key.stream().map(JsonPointer::compile).toList(),
+                    separator == null ? DEFAULT_SEPARATOR : separator);
+        }
+
+        String extract(XmlToAvro.Document document) {
+            var parts = new java.util.ArrayList<String>(pointers.size());
+            for (var pointer : pointers)
+                parts.add(document.scalar(pointer, "key", ConversionException.Reason.KEY_MISSING,
+                        ConversionException.Reason.KEY_REPEATED));
+            return String.join(separator, parts);
+        }
+    }
+
+    /** Optional per-file details. Live processing does not allocate a trace. */
+    static final class Trace {
+        String selector;
+        Integer index;
+        Set<String> unknown = Set.of();
+        String captureField;
+        String key;
+    }
+
+    private final boolean direct;
+    private final Routing routing;
+    private final List<Target> targets;
+
+    RouteProcessor(Routes.Route route, List<Target> targets) {
+        this.direct = route.cases() == null;
+        this.routing = route.routing();
+        this.targets = List.copyOf(targets);
+    }
+
+    /** True if any destination of the route derives its key from the XML. */
+    boolean derivesKeys() { return targets.stream().anyMatch(t -> t.key() != null); }
+
+    DeadLetter.Result process(String xml, Function<String, XmlToAvro.Document> parse, Trace trace) {
+        return processBytes(xml == null ? null : xml.getBytes(java.nio.charset.StandardCharsets.UTF_8), parse, trace);
+    }
+
+    DeadLetter.Result processBytes(byte[] original, Function<String, XmlToAvro.Document> parse, Trace trace) {
+        Target target = direct ? targets.getFirst() : null;
+        try {
+            var document = parse.apply(XmlToAvro.decode(original));
+            if (!direct) {
+                int index = routing.select(document, trace == null ? null : value -> trace.selector = value).index();
+                if (trace != null) trace.index = index;
+                target = targets.get(index);
+            }
+            if (trace != null) trace.captureField = target.converter().captureField();
+            var record = target.converter().convert(document, trace == null ? null : paths -> trace.unknown = paths);
+            String key = target.key() == null ? null : target.key().extract(document);
+            if (trace != null) trace.key = key;
+            return new DeadLetter.Result(record, target.topic(), null, null, key);
+        } catch (ConversionException e) {
+            return new DeadLetter.Result(null, target == null ? null : target.topic(), original, e);
+        } catch (RuntimeException e) {
+            var error = new ConversionException(ConversionException.Reason.VALUE_INVALID,
+                    "Conversion failed: " + e);
+            error.initCause(e);
+            return new DeadLetter.Result(null, target == null ? null : target.topic(), original, error);
+        }
+    }
+}
