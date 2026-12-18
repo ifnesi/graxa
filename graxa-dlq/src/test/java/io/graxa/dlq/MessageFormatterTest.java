@@ -16,6 +16,17 @@ class MessageFormatterTest {
         assertThat(json.pretty()).contains("\n", "\"n\"");
     }
 
+    @Test void reindentsXmlThatAlreadyHasWhitespaceBetweenElements() {
+        String oneLine = "<?xml version=\"1.0\"?> <!-- note --> <Event id=\"1\">   <shipmentId>S-1</shipmentId>"
+                + "   <carrier scac=\"RHNR\"/>   <ref> <a>x</a> </ref> </Event> ";
+        String expected = "<!-- note --><Event id=\"1\">\n  <shipmentId>S-1</shipmentId>\n  <carrier scac=\"RHNR\"/>"
+                + "\n  <ref>\n    <a>x</a>\n  </ref>\n</Event>";
+        assertThat(MessageFormatter.format(oneLine.getBytes(UTF_8), XML, 1024).pretty()).isEqualTo(expected);
+        String indented = "<Event>\n\t<a>1</a>\n\t\t<b> keep </b>\n</Event>";
+        assertThat(MessageFormatter.format(indented.getBytes(UTF_8), XML, 1024).pretty())
+                .isEqualTo("<Event>\n  <a>1</a>\n  <b> keep </b>\n</Event>");
+    }
+
     @Test void preservesMixedContentWhitespaceAndExplicitSpace() {
         for (String value : new String[]{"<v>before<b/>after</v>", "<v><!--only--></v>", "<v> <!--note--> </v>",
                 "<v xml:space=\"preserve\"><a/><b/></v>", "<v><![CDATA[text]]><?next ok?></v>"}) {

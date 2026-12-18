@@ -1,5 +1,6 @@
 package io.graxa.dlq;
 
+import org.w3c.dom.CDATASection;
 import org.w3c.dom.Element;
 import org.w3c.dom.Text;
 import org.xml.sax.InputSource;
@@ -83,15 +84,23 @@ record MessageFormatter(String raw, String pretty, String note) {
     }
 
     // Transformer indentation can insert whitespace next to CDATA, comments and
-    // processing instructions. Only add line breaks inside element-only containers.
+    // processing instructions. Only add line breaks inside element-only containers:
+    // child elements (and comments or processing instructions) separated by nothing
+    // but whitespace, which is replaced. Real text or CDATA leaves the element as is.
     private static void indent(Element parent, String margin) {
         if (!parent.hasChildNodes() || "preserve".equals(parent.getAttribute("xml:space"))) return;
         boolean hasElement = false;
         for (var child = parent.getFirstChild(); child != null; child = child.getNextSibling()) {
-            if (child instanceof Text) return; // includes CDATA and whitespace
+            if (child instanceof CDATASection) return;
+            if (child instanceof Text text && !text.getData().isBlank()) return; // mixed content
             if (child instanceof Element) hasElement = true;
         }
         if (!hasElement) return;
+        for (var child = parent.getFirstChild(); child != null; ) {
+            var next = child.getNextSibling();
+            if (child instanceof Text) parent.removeChild(child); // whitespace only, checked above
+            child = next;
+        }
         var document = parent.getOwnerDocument();
         String inner = margin + "  ";
         for (var child = parent.getFirstChild(); child != null; child = child.getNextSibling()) {
