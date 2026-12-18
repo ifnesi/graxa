@@ -110,8 +110,9 @@ class Round2FindingsTest {
         long ms = (System.nanoTime() - start) / 1_000_000;
         System.out.println("F3 parse took " + parseMs + " ms, strict collect " + ms + " ms");
         // Relative to parsing the same input on the same machine, so emulated or slow CI builds
-        // pass; building every skipped path (the bug) is quadratic and far beyond this.
-        assertTrue(ms < 20 * parseMs + 500, "one 1 MB message took " + ms + " ms to check for unknown fields, parsing "
+        // pass. Building the path of every skipped nil leaf costs leaves x path length (about
+        // 7 GB of copying here), ten times the parse or more; skipping them costs almost nothing.
+        assertTrue(ms < 2 * parseMs + 200,"one 1 MB message took " + ms + " ms to check for unknown fields, parsing "
                 + parseMs + " ms");
     }
 
