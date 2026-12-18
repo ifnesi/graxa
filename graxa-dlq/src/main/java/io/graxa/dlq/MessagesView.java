@@ -32,6 +32,7 @@ class MessagesView extends TopicView {
             else runSearch();
         });
         reason.setItems(dlq.reasons());
+        reason.setVisible(!dlq.reasons().isEmpty());   // a share group DLQ records no reason
         source.setItems(sources);
         source.setAllowCustomValue(true);
         source.addCustomValueSetListener(e -> {
@@ -93,13 +94,16 @@ class MessagesView extends TopicView {
         grid.addColumn(DlqMessage::reason).setKey("reason").setHeader("Reason");
         grid.addColumn(MessagesView::sourceLocation).setKey("source").setHeader("Source · partition · offset")
                 .setComparator(Comparator.comparing(DlqMessage::source, Comparator.nullsLast(String::compareTo))
-                        .thenComparingLong(m -> number(m.error("partition")))
-                        .thenComparingLong(m -> number(m.error("offset"))));
+                        .thenComparingLong(m -> number(m.sourceHeader("partition")))
+                        .thenComparingLong(m -> number(m.sourceHeader("offset"))));
         grid.addColumn(m -> m.error("target.topic")).setKey("target").setHeader("Destination");
         grid.addComponentColumn(m -> MainLayout.redrives(audits.get(m))).setKey("redrives").setHeader("Re-drives")
                 .setComparator(m -> audits.containsKey(m) ? audits.get(m).redrives() : 0);
         grid.addColumn(DlqMessage::attemptText).setKey("attempt").setHeader("Attempt")
                 .setComparator(Comparator.comparing(DlqMessage::attempt, Comparator.nullsLast(Integer::compareTo)));
+        // Without detail headers (a share group DLQ) there is no reason or destination to show.
+        grid.getColumnByKey("reason").setVisible(dlq.errorHeaderPrefix() != null);
+        grid.getColumnByKey("target").setVisible(dlq.errorHeaderPrefix() != null);
         // Display order is independent of the offset cursor used by the next scan.
         grid.setItems(rows.stream().sorted(Comparator
                 .comparingLong((DlqMessage m) -> m.record().timestamp()).reversed()).toList());
@@ -160,6 +164,6 @@ class MessagesView extends TopicView {
 
     static String sourceLocation(DlqMessage message) {
         return String.join(" · ", List.of("topic", "partition", "offset").stream()
-                .map(k -> Objects.requireNonNullElse(message.error(k), "-")).toList());
+                .map(k -> Objects.requireNonNullElse(message.sourceHeader(k), "-")).toList());
     }
 }

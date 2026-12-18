@@ -148,11 +148,55 @@ class RedriveServiceTest {
         verify(audit, never()).apply(any());
     }
 
+    @Test void redriveCopiesAnySerializedKeyValueAndHeadersAsIs() {
+        // Schema Registry framing (magic byte, schema id), Avro/Protobuf body, a binary key: never decoded.
+        byte[] value = {0, 0, 0, 0, 42, 2, 6, 'f', 'o', 'o', (byte) 0xC3, (byte) 0xFF};
+        byte[] key = {0, 0, 0, 0, 7, (byte) 0x80, 1};
+        var headers = new org.apache.kafka.common.header.internals.RecordHeaders()
+                .add("__dlq.errors.topic", "input".getBytes(UTF_8)).add("__dlq.errors.offset", "9".getBytes(UTF_8))
+                .add("traceparent", "00-abc-01".getBytes(UTF_8)).add("bin", new byte[]{(byte) 0xFE, 0})
+                .add("bin", null).add("err.reason", "bad".getBytes(UTF_8));
+        var message = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 5, 1L,
+                org.apache.kafka.common.record.TimestampType.CREATE_TIME, key.length, value.length, key, value,
+                headers, Optional.empty()));
+        var target = RedriveHeaders.build(message, "alice", now).target();
+        assertThat(target.topic()).isEqualTo("input");
+        assertThat(target.key()).isEqualTo(key);
+        assertThat(target.value()).isEqualTo(value);
+        assertThat(target.headers()).extracting(Header::key).containsExactly("traceparent", "bin", "bin",
+                "retry.count", "retry.from", "retry.by", "retry.at", "retry.original.timestamp");
+        assertThat(target.headers().headers("bin")).extracting(Header::value)
+                .containsExactly(new byte[]{(byte) 0xFE, 0}, null);
+    }
+
+    @Test void attemptFollowsTheAuditWhenReDriveHeadersWereLost() {
+        var plain = DlqBrowserTest.message(0, 1, 1, "input");   // no re-drive headers
+        assertThat(plain.attempt()).isEqualTo(1);
+        // The audit says its source record was written by a re-drive on attempt 4.
+        var audited = new DlqMessage(plain.dlq(), plain.record(), 4);
+        assertThat(audited.attempt()).isEqualTo(5);
+        assertThat(audited.attemptText()).isEqualTo("5");
+        assertThat(header(RedriveHeaders.build(audited, "alice", now).target(), "count")).isEqualTo("5");
+        // Headers ahead of the audit (for example after its retention): the higher count wins.
+        plain.record().headers().add("retry.count", "7".getBytes(UTF_8));
+        assertThat(new DlqMessage(plain.dlq(), plain.record(), 4).attempt()).isEqualTo(8);
+        // An invalid header stays invalid, whatever the audit says.
+        plain.record().headers().add("retry.count", "x".getBytes(UTF_8));
+        assertThat(new DlqMessage(plain.dlq(), plain.record(), 4).attempt()).isNull();
+    }
+
+    @Test void missingSourceHeaderNamesTheHeader() {
+        var message = DlqBrowserTest.message(0, 1, 1, null);
+        assertThat(message.noSourceReason()).isEqualTo(
+                "No __dlq.errors.topic header, so the topic it came from (where a re-drive goes) is unknown");
+    }
+
     @Test void transformsOnlyConfiguredPrefixesAndPreservesBytes() {
         var m = records.get(first);
         var h = m.record().headers();
         h.add("producer", new byte[]{-1}).add("producer", null).add("retry.old", new byte[]{1});
         h.add("err.original.timestamp", "7".getBytes(UTF_8));
+        h.add("__dlq.errors.group", "graxa-convert".getBytes(UTF_8)).add("__dlq.errors.delivery.count", "1".getBytes(UTF_8));
         var target = RedriveHeaders.build(m, "alice", now).target();
         assertThat(target.timestamp()).isEqualTo(now.toEpochMilli());
         assertThat(target.partition()).isNull();
@@ -338,7 +382,7 @@ class RedriveServiceTest {
         var results = service.redrive("dead", List.of(first, second, gone, missing), true, "bob");
         assertThat(results.values()).allMatch(r -> r.outcome() == SKIPPED);
         assertThat(results.get(gone).reason()).contains("Expired");
-        assertThat(results.get(first).reason()).contains("Unknown source");
+        assertThat(results.get(first).reason()).contains("No __dlq.errors.topic header");
         assertThat(results.get(second).reason()).contains("allow-list");
         assertThat(results.get(missing).reason()).contains("doesn't exist");
         assertThat(producer.transactionInitialized()).isFalse();

@@ -16,6 +16,33 @@ class MessageFormatterTest {
         assertThat(json.pretty()).contains("\n", "\"n\"");
     }
 
+    @Test void autoPrettyPrintsXmlOrJsonWhicheverTheValueIs() {
+        var xml = MessageFormatter.format("\uFEFF  <order><id>3</id></order>".getBytes(UTF_8), AUTO, 1024);
+        assertThat(xml.pretty()).isEqualTo("<order>\n  <id>3</id>\n</order>");
+        assertThat(xml.note()).isEmpty();
+        var object = MessageFormatter.format(" {\"n\":3}".getBytes(UTF_8), AUTO, 1024);
+        assertThat(object.pretty()).contains("\n", "\"n\" : 3");
+        var array = MessageFormatter.format("[1,2]".getBytes(UTF_8), AUTO, 1024);
+        assertThat(array.pretty()).isEqualTo("[ 1, 2 ]");
+        assertThat(MessageFormatter.format("{\"n\":3}".getBytes(UTF_8), null, 1024).pretty()).isNotNull();
+    }
+
+    @Test void autoShowsAnythingElseAsIs() {
+        var text = MessageFormatter.format("plain text, 42".getBytes(UTF_8), AUTO, 1024);
+        assertThat(text.raw()).isEqualTo("plain text, 42");
+        assertThat(text.pretty()).isNull();
+        assertThat(text.note()).isEmpty();
+        var broken = MessageFormatter.format("<order><id>3</order>".getBytes(UTF_8), AUTO, 1024);
+        assertThat(broken.raw()).isEqualTo("<order><id>3</order>");
+        assertThat(broken.pretty()).isNull();
+        assertThat(broken.note()).isEqualTo("Looks like XML but does not parse: shown as is.");
+        var binary = MessageFormatter.format(new byte[]{'{', (byte) 0xC3, 0x28, 0, (byte) 0xFF}, AUTO, 1024);
+        assertThat(binary.pretty()).isNull();
+        assertThat(binary.raw()).isEqualTo("{\\xc3(\u0000\\xff");
+        assertThat(binary.note()).startsWith("Not UTF-8 text: shown as is");
+        assertThat(MessageFormatter.format(new byte[0], AUTO, 1024).raw()).isEmpty();
+    }
+
     @Test void reindentsXmlThatAlreadyHasWhitespaceBetweenElements() {
         String oneLine = "<?xml version=\"1.0\"?> <!-- note --> <Event id=\"1\">   <shipmentId>S-1</shipmentId>"
                 + "   <carrier scac=\"RHNR\"/>   <ref> <a>x</a> </ref> </Event> ";

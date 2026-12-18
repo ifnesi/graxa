@@ -418,24 +418,27 @@ create the topics and ACLs, then roll out.
 ## Dead-letter queue
 
 A message that can't be converted is written to `dlqTopic` **exactly as it arrived**: same
-key, same XML value, same producer headers. The app adds `graxa.errors.*` headers, in the
-style of Kafka Connect's dead-letter queue (`__connect.errors.*`):
+key, same XML value, same producer headers. The app adds two groups of headers. Where the
+record came from uses the names of Kafka's share group dead-letter queues (Queues for Kafka,
+`__dlq.errors.*`), so one DLQ tool can handle both. graxa's own details go in
+`__dlq.graxa.errors.*`:
 
 | Header | Example | Meaning |
 |---|---|---|
-| `graxa.errors.topic` | `logistics.shipment-events.xml` | topic the message came from |
-| `graxa.errors.partition` | `0` | its partition |
-| `graxa.errors.offset` | `1532` | its offset: the exact source record |
-| `graxa.errors.target.topic` | `logistics.shipment-departures` | selected destination, omitted before selection |
-| `graxa.errors.reason` | `FIELD_MISSING` | stable failure code |
-| `graxa.errors.exception.class.name` | `io.graxa.convert.ConversionException` | error type |
-| `graxa.errors.exception.message` | `ShipmentEvent.shipmentId: missing (element/attribute 'shipmentId')` | what's wrong, with the field path (up to 1,024 UTF-8 bytes) |
-| `graxa.errors.exception.stacktrace` | `io.graxa.convert.ConversionException: …` | for debugging (first 10 frames at most) |
-| `graxa.errors.application.id` | `graxa-convert` | which app instance |
-| `graxa.errors.original.timestamp` | `1797322364123` | input record timestamp (epoch milliseconds) |
-| `graxa.errors.timestamp` | `2026-12-15T09:12:44.123Z` | when it failed (UTC) |
+| `__dlq.errors.topic` | `logistics.shipment-events.xml` | topic the message came from |
+| `__dlq.errors.partition` | `0` | its partition |
+| `__dlq.errors.offset` | `1532` | its offset: the exact source record |
+| `__dlq.errors.group` | `graxa-convert` | consumer group that failed it: the `applicationId` |
+| `__dlq.errors.delivery.count` | `1` | deliveries of this record before dead-lettering: always 1, a conversion failure is final. A re-drive writes a new record, so it is 1 again; the rounds are counted in `__dlq.graxa.redrive.count` |
+| `__dlq.graxa.errors.target.topic` | `logistics.shipment-departures` | selected destination, omitted before selection |
+| `__dlq.graxa.errors.reason` | `FIELD_MISSING` | stable failure code |
+| `__dlq.graxa.errors.exception.class.name` | `io.graxa.convert.ConversionException` | error type |
+| `__dlq.graxa.errors.exception.message` | `ShipmentEvent.shipmentId: missing (element/attribute 'shipmentId')` | what's wrong, with the field path (up to 1,024 UTF-8 bytes) |
+| `__dlq.graxa.errors.exception.stacktrace` | `io.graxa.convert.ConversionException: …` | for debugging (first 10 frames at most) |
+| `__dlq.graxa.errors.original.timestamp` | `1797322364123` | input record timestamp (epoch milliseconds) |
+| `__dlq.graxa.errors.timestamp` | `2026-12-15T09:12:44.123Z` | when it failed (UTC) |
 
-The app replaces the reserved `graxa.errors.*` headers whenever it writes a record to
+The app replaces the reserved `__dlq.errors.*` and `__dlq.graxa.errors.*` headers whenever it writes a record to
 the DLQ again, but a replayed message that now converts **keeps** any old error headers
 in its Avro output: remove them when you re-send a fixed message (graxa-dlq does). The
 error headers share a 4,096-byte budget including names and room for length fields. Raw
@@ -452,7 +455,7 @@ Startup requires DescribeConfigs on the DLQ and stops if the effective topic lim
 too small. Offline validation skips this check.
 
 The DLQ value is the original XML, so the topic has no schema: one DLQ for all routes,
-told apart by `graxa.errors.topic`. The DLQ record timestamp is the processing wall-clock
+told apart by `__dlq.errors.topic`. The DLQ record timestamp is the processing wall-clock
 time at failure. Give the DLQ a longer retention than the data topics (for example
 7 days) so failures can be looked at, and restrict who may read it: it holds raw input.
 
@@ -462,7 +465,7 @@ time at failure. Give the DLQ a longer retention than the data topics (for examp
 
 Fix the cause first. [graxa-dlq](../graxa-dlq/README.md) lets you select committed DLQ
 records and re-send their unchanged values to the input topic. It removes the old error
-headers and sets `graxa.redrive.*` headers to track lineage, including the first
+headers and sets `__dlq.graxa.redrive.*` headers to track lineage, including the first
 producer's timestamp. These headers survive another failure and also reach the Avro
 output on success. If the XML itself needs correcting, the producer must send a corrected
 message. graxa-dlq recognizes every reason code. To enable re-drive, list the XML input
@@ -632,7 +635,16 @@ The image runs as a non-root user with any UID and writes only to `/tmp`.
 
 ## Deploying
 
-[`../deploy/k8s/graxa-convert`](../deploy/k8s/graxa-convert) is a Kustomize base: a
+The [Helm chart](../charts/graxa/README.md) installs graxa-convert (and, if you want, the Gx
+DLQ Manager) with your routes, client Secret, probes and restricted security settings:
+
+```bash
+helm upgrade --install graxa ../charts/graxa -n graxa --create-namespace \
+  --set dlq.enabled=false --set convert.client.existingSecret=graxa-convert-client \
+  --set-file convert.routes=my-routes.yaml
+```
+
+Without Helm, [`../deploy/k8s/graxa-convert`](../deploy/k8s/graxa-convert) is a Kustomize base: a
 Deployment and the routes ConfigMap (hashed, so a routes change rolls the pods). Use it from
 an overlay that sets the namespace, the image (by digest in production) and your own
 `routes.yaml`, and create Secret `graxa-convert-client` with `kafka.properties` and

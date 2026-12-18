@@ -40,19 +40,36 @@ record MessageFormatter(String raw, String pretty, String note) {
                     text.append("\\x").append(HexFormat.of().toHexDigits(input.get()));
                 result = decoder.decode(input, chars.clear(), true);
             }
+            // Binary or another encoding (a share group DLQ can hold anything): shown as is.
             return new MessageFormatter(text.append(chars.flip()).toString(), null,
-                    "Not UTF-8. Only invalid bytes are escaped.");
+                    "Not UTF-8 text: shown as is, bytes that are not UTF-8 as \\xNN.");
         }
         String raw = chars.flip().toString();
+        boolean auto = format == null || format == DlqProperties.ValueFormat.AUTO;
+        if (auto) format = detect(raw);
         if (format == DlqProperties.ValueFormat.TEXT) return new MessageFormatter(raw, null, "");
         if (bytes.length > limit) return new MessageFormatter(raw, null, "Raw value exceeds the pretty-print limit.");
         try {
-            String formatted = format == DlqProperties.ValueFormat.XML ? xml(raw)
-                    : JSON.writerWithDefaultPrettyPrinter().writeValueAsString(JSON.readTree(raw));
+            String body = raw.replaceFirst("^[\\uFEFF\\s]+", "");   // a byte order mark or blank lines before the value
+            String formatted = format == DlqProperties.ValueFormat.XML ? xml(body)
+                    : JSON.writerWithDefaultPrettyPrinter().writeValueAsString(JSON.readTree(body));
             return new MessageFormatter(raw, formatted, "");
         } catch (Exception | StackOverflowError invalid) {
-            return new MessageFormatter(raw, null, "Cannot safely parse " + format + ". Showing raw value.");
+            return new MessageFormatter(raw, null, auto
+                    ? "Looks like " + format + " but does not parse: shown as is."
+                    : "Cannot safely parse " + format + ". Showing raw value.");
         }
+    }
+
+    /** XML when the value starts with '<', JSON with '{' or '[', otherwise plain text. */
+    static DlqProperties.ValueFormat detect(String raw) {
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\uFEFF' || Character.isWhitespace(c)) continue;
+            return c == '<' ? DlqProperties.ValueFormat.XML
+                    : c == '{' || c == '[' ? DlqProperties.ValueFormat.JSON : DlqProperties.ValueFormat.TEXT;
+        }
+        return DlqProperties.ValueFormat.TEXT;
     }
 
     private static String xml(String raw) throws Exception {

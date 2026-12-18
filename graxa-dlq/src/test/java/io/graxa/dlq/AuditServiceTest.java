@@ -56,6 +56,27 @@ class AuditServiceTest {
         assertThat(audit.records()).isEmpty();
     }
 
+    @Test void remembersWhereEachReDrivenCopyLanded() {
+        var drive = row(1, clock.instant());                       // attempt 1, copy at input:1:8
+        audit.apply(event(1, drive));
+        assertThat(audit.redriveAttempt("input", "1", "8")).isEqualTo(1);
+        assertThat(audit.redriveAttempt("input", "1", "9")).isNull();
+        assertThat(audit.redriveAttempt("input", "x", "8")).isNull();
+        assertThat(audit.redriveAttempt(null, "1", "8")).isNull();
+        assertThat(audit.redriveAttempt("input", null, "8")).isNull();
+        // A later archive of the same DLQ entry does not forget the copy.
+        audit.apply(event(2, drive.withArchive(true, "alice", clock.instant(), null)));
+        assertThat(audit.redriveAttempt("input", "1", "8")).isEqualTo(1);
+        audit.evict();
+        assertThat(audit.redriveAttempt("input", "1", "8")).isEqualTo(1);
+        // Gone with the audit retention.
+        var old = new AuditService(config, Clock.offset(clock, Duration.ofDays(3)), consumer);
+        old.committed(drive, 0, 1);
+        assertThat(old.redriveAttempt("input", "1", "8")).isEqualTo(1);
+        old.evict();
+        assertThat(old.redriveAttempt("input", "1", "8")).isNull();
+    }
+
     @Test void delayedReplayCannotUndoNewerLocalCommit() {
         var drive = row(1, clock.instant());
         var archive = drive.withArchive(true, "alice", clock.instant(), "checked");

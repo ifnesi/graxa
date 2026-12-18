@@ -11,6 +11,7 @@ import com.vaadin.flow.component.tabs.Tabs;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.checkbox.Checkbox;
 import com.vaadin.flow.component.grid.Grid;
+import org.apache.kafka.common.header.Header;
 import com.vaadin.flow.component.grid.GridSortOrder;
 import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.datetimepicker.DateTimePicker;
@@ -624,8 +625,8 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void sourcesComeFromHeadersEvenWhenRedriveIsOff() {
-        var dlq = new DlqProperties.Dlq("dead", "custom.", "retry.", List.of("bad"),
-                DlqProperties.ValueFormat.TEXT, List.of());
+        var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", List.of("bad"),
+                DlqProperties.ValueFormat.TEXT, List.of(), null, "custom.");   // source headers under another prefix
         when(config.dlqs()).thenReturn(List.of(dlq));
         good.record().headers().add("custom.topic", "observed".getBytes(UTF_8));
         var observed = new DlqMessage(dlq, good.record());
@@ -646,6 +647,42 @@ class MainLayoutTest {
         var drawer = new MessageDrawer(app, observed, null, "dead", AVAILABLE);
         assertThat(drawer.getElement().getTextRecursively()).doesNotContain("Not allowed", "ask an admin");
         assertThat(button(drawer, "Archive").isEnabled()).isTrue();
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void shareGroupDlqWithOnlySourceHeadersCanBeBrowsedAndRedriven() {
+        // A Queues for Kafka (share group) DLQ: no reasons, no detail headers, only __dlq.errors.*
+        var dlq = new DlqProperties.Dlq("dead", null, "retry.", null, DlqProperties.ValueFormat.TEXT, List.of("input"));
+        var headers = new org.apache.kafka.common.header.internals.RecordHeaders()
+                .add("__dlq.errors.topic", "input".getBytes(UTF_8)).add("__dlq.errors.partition", "2".getBytes(UTF_8))
+                .add("__dlq.errors.offset", "9".getBytes(UTF_8)).add("__dlq.errors.group", "workers".getBytes(UTF_8))
+                .add("__dlq.errors.delivery.count", "5".getBytes(UTF_8)).add("app", "kept".getBytes(UTF_8));
+        var key = "key-q".getBytes(UTF_8);
+        var value = "payload".getBytes(UTF_8);
+        var message = new DlqMessage(dlq, new ConsumerRecord<>("dead", 0, 1, FROM.toEpochMilli(),
+                org.apache.kafka.common.record.TimestampType.CREATE_TIME, key.length, value.length, key, value,
+                headers, java.util.Optional.empty()));
+        assertThat(dlq.reasons()).isEmpty();
+        assertThat(message.reason()).isNull();
+        when(config.dlqs()).thenReturn(List.of(dlq));
+        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(
+                new DlqBrowser.Page(List.of(message), Map.of(), null));
+        reload();
+        Grid<DlqMessage> grid = activeGrid();
+        assertThat(grid.getColumnByKey("reason").isVisible()).isFalse();
+        assertThat(grid.getColumnByKey("target").isVisible()).isFalse();
+        assertThat(grid.getColumnByKey("source").isVisible()).isTrue();
+        assertThat(find(app, ComboBox.class)).filteredOn(c -> "Reason".equals(c.getLabel()))
+                .hasSize(1).allSatisfy(c -> assertThat(c.isVisible()).isFalse());
+        var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE);
+        assertThat(find(drawer, H4.class)).extracting(H4::getText).containsExactly("Summary", "Message", "Headers");
+        assertThat(find(drawer, Span.class)).extracting(Span::getText).containsSubsequence(
+                "Source", "input · 2 · 9", "Group", "workers", "Deliveries", "5", "Status", "Pending");
+        assertThat(button(drawer, "Re-drive this message").isEnabled()).isTrue();
+        var target = RedriveHeaders.build(message, "alice", TO).target();
+        assertThat(target.topic()).isEqualTo("input");
+        assertThat(target.headers()).extracting(Header::key).containsExactly("app", "retry.count",
+                "retry.from", "retry.by", "retry.at", "retry.original.timestamp");
     }
 
     @Test @SuppressWarnings("unchecked")
@@ -995,9 +1032,11 @@ class MainLayoutTest {
     }
 
     @Test void drawerShowsSourceOriginalTimeAndAuditFactsWithGroupedHeaders() {
-        good.record().headers().add("err.partition", "3".getBytes(UTF_8)).add("err.offset", "17".getBytes(UTF_8))
+        good.record().headers().add("__dlq.errors.partition", "3".getBytes(UTF_8)).add("__dlq.errors.offset", "17".getBytes(UTF_8))
+                .add("__dlq.errors.group", "graxa-convert".getBytes(UTF_8)).add("__dlq.errors.delivery.count", "1".getBytes(UTF_8))
                 .add("err.original.timestamp", "12".getBytes(UTF_8)).add("retry.original.timestamp", "8".getBytes(UTF_8))
-                .add("err.target.topic", "orders".getBytes(UTF_8)).add("producer-id", null);
+                .add("err.target.topic", "orders".getBytes(UTF_8)).add("err.exception.message", "boom".getBytes(UTF_8))
+                .add("producer-id", null);
         var archived = row.withArchive(true, "alice", TO, "reviewed");
         var drawer = new MessageDrawer(app, good, archived, "dead", AVAILABLE);
         assertThat(drawer.hasClassName("message-drawer")).isTrue();
@@ -1009,7 +1048,7 @@ class MainLayoutTest {
                 "Archive note", "reviewed", "Last re-drive", "tester · " + app.time(TO), "Re-driven copy", "input · 0 · 4",
                 "Re-drives", "1", "Attempt", "1", "DLQ record", "dead:0:1", "Failure time", app.time(FROM),
                 "Original time", app.time(Instant.ofEpochMilli(8)), "Key", "key-1", "Reason", "bad",
-                "Source", "input · 3 · 17", "Destination", "orders", "Status", "Re-driven", "Archived");
+                "Source", "input · 3 · 17", "Group", "graxa-convert", "Deliveries", "1", "Destination", "orders", "Status", "Re-driven", "Archived");
         var tables = find(drawer, Div.class).stream().filter(d -> d.hasClassName("headers")).toList();
         assertThat(tables).extracting(d -> d.getElement().getAttribute("aria-label"))
                 .containsExactly("Error headers", "Re-drive headers", "Producer headers");

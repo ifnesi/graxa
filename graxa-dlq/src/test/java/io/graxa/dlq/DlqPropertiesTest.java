@@ -71,8 +71,9 @@ class DlqPropertiesTest {
     private static Stream<String> fields(Class<?> type, String prefix) {
         return Arrays.stream(type.getRecordComponents()).flatMap(field -> {
             String key = prefix + field.getName().replaceAll("([A-Z])", "-$1").toLowerCase(java.util.Locale.ROOT);
-            // Optional settings: a fixed local user, the sign-out link, the ACL hint label and auto-archive (default 5).
-            if (List.of("localUser", "logoutUrl", "kafka", "autoArchiveAttempts").contains(field.getName())) return Stream.empty();
+            // Optional settings: a fixed local user, the sign-out link, the ACL hint label, auto-archive (default 5)
+            // the source header prefix (default __dlq.errors.) and the optional detail headers and reasons.
+            if (List.of("localUser", "logoutUrl", "kafka", "autoArchiveAttempts", "sourceHeaderPrefix", "errorHeaderPrefix", "reasons", "valueFormat", "redriveHeaderPrefix").contains(field.getName())) return Stream.empty();
             if (field.getType().isRecord()) return fields(field.getType(), key + ".");
             if (field.getName().equals("dlqs")) return fields(DlqProperties.Dlq.class, key + "[0].");
             return Stream.of(key);

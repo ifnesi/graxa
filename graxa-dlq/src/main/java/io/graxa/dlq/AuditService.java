@@ -29,6 +29,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 class AuditService {
     private static final Logger log = LoggerFactory.getLogger(AuditService.class);
     private final ConcurrentHashMap<String, AuditRecord> entries = new ConcurrentHashMap<>();
+    /** Re-drives by where their copy landed (topic:partition:offset), kept even after a later action on the entry. */
+    private final ConcurrentHashMap<String, AuditRecord> copies = new ConcurrentHashMap<>();
     // A delayed consumer can replay an older action for the same key after a local commit.
     private record Pending(int partition, long offset) {}
     private final HashMap<String, Pending> pending = new HashMap<>();
@@ -61,6 +63,26 @@ class AuditService {
     Collection<AuditRecord> records() { return Collections.unmodifiableCollection(entries.values()); }
     AuditRecord find(String topic, int partition, long offset) {
         return entries.get(AuditRecord.id(topic, partition, offset));
+    }
+
+    /**
+     * The attempt of the re-drive whose copy is at this location (a DLQ record's source headers), or null.
+     * A record that fails again after a re-drive is the same message on its next attempt.
+     */
+    Integer redriveAttempt(String topic, String partition, String offset) {
+        if (topic == null || partition == null || offset == null) return null;
+        try {
+            var row = copies.get(AuditRecord.id(topic, Integer.parseInt(partition), Long.parseLong(offset)));
+            return row == null ? null : row.attempt();
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+    }
+
+    private void index(AuditRecord row) {
+        if (row.action() == AuditRecord.Action.REDRIVE && row.targetTopic() != null
+                && row.targetPartition() != null && row.targetOffset() != null)
+            copies.put(AuditRecord.id(row.targetTopic(), row.targetPartition(), row.targetOffset()), row);
     }
 
     @EventListener(ApplicationStartedEvent.class)
@@ -141,10 +163,12 @@ class AuditService {
     synchronized void committed(AuditRecord row, int partition, long offset) {
         pending.put(row.id(), new Pending(partition, offset));
         entries.put(row.id(), row);
+        index(row);
     }
 
     private synchronized void resetSnapshot() {
         entries.keySet().removeIf(id -> !pending.containsKey(id));
+        copies.values().removeIf(row -> !pending.containsKey(row.id()));
     }
 
     synchronized void apply(ConsumerRecord<byte[], byte[]> record) {
@@ -163,6 +187,7 @@ class AuditService {
                 var row = AuditRecord.parse(record.value());
                 if (row != null && row.action() != null && row.actionAt() != null && id.equals(row.id())) {
                     entries.put(id, row);
+                    index(row);
                     return;
                 }
             } catch (tools.jackson.core.JacksonException invalid) {
@@ -176,6 +201,7 @@ class AuditService {
     synchronized void evict() {
         var cutoff = clock.instant().minus(audit.retention());
         entries.values().removeIf(row -> row.actionAt().isBefore(cutoff));
+        copies.values().removeIf(row -> row.actionAt().isBefore(cutoff));
         pending.keySet().removeIf(id -> !entries.containsKey(id));
     }
 

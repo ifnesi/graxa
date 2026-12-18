@@ -152,7 +152,7 @@ class RedriveService {
         String reason = switch (check.status(message.dlq(), message.source(), previous != null && previous.redriven())) {
             case READY -> null;
             case REDRIVEN -> again ? null : "Already re-driven by " + previous.redrivenBy() + " at " + previous.redrivenAt();
-            case NO_SOURCE -> "Unknown source topic";
+            case NO_SOURCE -> message.noSourceReason();
             case NOT_ALLOWED -> "Not in the allow-list: " + message.source();
             case TOPIC_MISSING -> "Topic " + message.source() + " doesn't exist";
             case NO_WRITE_ACCESS -> "no write access to " + message.source() + " (changed since the page was loaded)";

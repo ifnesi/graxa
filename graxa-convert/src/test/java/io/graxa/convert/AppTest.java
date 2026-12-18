@@ -108,7 +108,7 @@ class AppTest {
     private void send(String source, int offset, String xml) {
         var input = driver.createInputTopic(source, new StringSerializer(), new StringSerializer());
         var headers = new RecordHeaders().add("source", "original".getBytes(UTF_8));
-        headers.add("graxa.redrive.count", "1".getBytes(UTF_8));
+        headers.add("__dlq.graxa.redrive.count", "1".getBytes(UTF_8));
         input.pipeInput(new TestRecord<>("key-" + offset, xml, headers, INPUT_TIME));
     }
 
@@ -117,7 +117,7 @@ class AppTest {
         outputs.forEach((name, output) -> assertTrue(output.isEmpty(), name));
         assertEquals("key-" + offset, record.key());
         assertEquals("original", header(record.headers(), "source"));
-        assertEquals("1", header(record.headers(), "graxa.redrive.count"));
+        assertEquals("1", header(record.headers(), "__dlq.graxa.redrive.count"));
         return record;
     }
 
@@ -142,11 +142,15 @@ class AppTest {
         assertEquals(WALL_CLOCK, Instant.parse(header(h, prefix + "timestamp")));
         assertEquals(WALL_CLOCK.toEpochMilli(), record.timestamp());
         assertEquals(Long.toString(INPUT_TIME.toEpochMilli()), header(h, prefix + "original.timestamp"));
-        assertEquals(source, header(h, prefix + "topic"));
-        assertEquals("0", header(h, prefix + "partition"));
-        assertEquals(String.valueOf(offset), header(h, prefix + "offset"));
+        // Source location in the Queues for Kafka (share group DLQ) names
+        assertEquals(source, header(h, "__dlq.errors.topic"));
+        assertEquals("0", header(h, "__dlq.errors.partition"));
+        assertEquals(String.valueOf(offset), header(h, "__dlq.errors.offset"));
+        assertEquals(ROUTES.applicationId(), header(h, "__dlq.errors.group"));
+        assertEquals("1", header(h, "__dlq.errors.delivery.count"));
+        assertNull(h.lastHeader(prefix + "topic"));
+        assertNull(h.lastHeader(prefix + "application.id"));
         assertEquals(reason, header(h, prefix + "reason"));
-        assertEquals(ROUTES.applicationId(), header(h, prefix + "application.id"));
         assertEquals(ConversionException.class.getName(), header(h, prefix + "exception.class.name"));
         assertFalse(header(h, prefix + "exception.message").isBlank());
         assertFalse(header(h, prefix + "exception.stacktrace").isBlank());

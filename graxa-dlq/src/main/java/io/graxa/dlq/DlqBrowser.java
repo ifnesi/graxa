@@ -76,6 +76,13 @@ class DlqBrowser {
     private final AuditService audit;
     private final AccessService access;
 
+    /** A DLQ record with the attempt of the audited re-drive that produced its source record, if any. */
+    private DlqMessage message(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) {
+        var plain = new DlqMessage(dlq, record);
+        Integer attempt = audit.redriveAttempt(plain.source(), plain.sourceHeader("partition"), plain.sourceHeader("offset"));
+        return attempt == null ? plain : new DlqMessage(dlq, record, attempt);
+    }
+
     DlqBrowser(DlqProperties config, ConsumerPool consumers, AuditService audit, AccessService access) {
         this.audit = audit;
         this.access = access;
@@ -139,7 +146,7 @@ class DlqBrowser {
             var queue = Collections.min(queues.values(), Comparator
                     .comparingLong((Queue<ConsumerRecord<byte[], byte[]>> q) -> q.element().timestamp())
                     .thenComparingInt(q -> q.element().partition()));
-            var message = new DlqMessage(dlq, queue.remove());
+            var message = message(dlq, queue.remove());
             if (search.inRange(message.record().timestamp())) {
                 String source = message.source();
                 if (source != null && !source.isBlank()) sources.add(source);
@@ -197,7 +204,7 @@ class DlqBrowser {
                 for (var r : deadline.poll(consumer)) {
                     var offsets = pending.get(new TopicPartition(topic, r.partition()));
                     if (offsets.remove(r.offset()))
-                        found.put(new Location(r.partition(), r.offset()), new DlqMessage(dlq, r));
+                        found.put(new Location(r.partition(), r.offset()), message(dlq, r));
                 }
                 pending.keySet().forEach(p -> positions.put(p, consumer.position(p)));
             }
@@ -235,7 +242,7 @@ class DlqBrowser {
                     var p = new TopicPartition(r.topic(), r.partition());
                     if (r.offset() >= ends.get(p) || messages.size() >= limit) continue;
                     if (r.offset() < next.get(r.partition())) continue;
-                    messages.add(new DlqMessage(dlq, r));
+                    messages.add(message(dlq, r));
                     next.put(r.partition(), r.offset() + 1);
                 }
                 // Transaction markers and compacted gaps advance the position without records.

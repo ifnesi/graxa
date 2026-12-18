@@ -114,25 +114,46 @@ public record DlqProperties(
         return value == null || value.isPositive();
     }
 
-    public enum ValueFormat { XML, JSON, TEXT }
+    /** How the Pretty view reads a value. AUTO: XML or JSON, whichever the value is; anything else as is. */
+    public enum ValueFormat { AUTO, XML, JSON, TEXT }
 
-    public record Dlq(@NotBlank String topic, @NotBlank String errorHeaderPrefix,
-                      @NotBlank String redriveHeaderPrefix, @NotEmpty List<@NotBlank String> reasons,
-                      @NotNull ValueFormat valueFormat, @NotNull @UniqueElements List<@NotBlank String> allowedTargets,
-                      @PositiveOrZero Integer autoArchiveAttempts) {
+    /**
+     * One dead-letter topic. Only the source headers ({@code __dlq.errors.topic}, partition, offset)
+     * are needed: a Kafka share group (Queues for Kafka) DLQ has nothing else. errorHeaderPrefix and
+     * reasons describe optional extra details, such as graxa-convert's {@code __dlq.graxa.errors.*}.
+     */
+    public record Dlq(@NotBlank String topic, @Pattern(regexp = ".*\\S.*") String errorHeaderPrefix,
+                      @Pattern(regexp = ".*\\S.*") String redriveHeaderPrefix, @NotNull List<@NotBlank String> reasons,
+                      ValueFormat valueFormat, @NotNull @UniqueElements List<@NotBlank String> allowedTargets,
+                      @PositiveOrZero Integer autoArchiveAttempts, @NotBlank String sourceHeaderPrefix) {
         /** Archive untouched messages automatically from this attempt on; 0 turns it off. */
         static final int DEFAULT_AUTO_ARCHIVE_ATTEMPTS = 5;
+        /**
+         * Source topic, partition, offset, group and delivery count: the header names of Kafka's
+         * share group (Queues for Kafka) dead-letter queues, which graxa-convert also writes.
+         */
+        static final String DEFAULT_SOURCE_HEADER_PREFIX = "__dlq.errors.";
+        /** The lineage headers a re-drive adds: count, from, by, at, original.timestamp. */
+        static final String DEFAULT_REDRIVE_HEADER_PREFIX = "__dlq.graxa.redrive.";
 
         @ConstructorBinding
         public Dlq {
-            reasons = snapshot(reasons);
+            reasons = reasons == null ? List.of() : snapshot(reasons);
             allowedTargets = snapshot(allowedTargets);
             if (autoArchiveAttempts == null) autoArchiveAttempts = DEFAULT_AUTO_ARCHIVE_ATTEMPTS;
+            if (sourceHeaderPrefix == null) sourceHeaderPrefix = DEFAULT_SOURCE_HEADER_PREFIX;
+            if (valueFormat == null) valueFormat = ValueFormat.AUTO;
+            if (redriveHeaderPrefix == null) redriveHeaderPrefix = DEFAULT_REDRIVE_HEADER_PREFIX;
+        }
+
+        public Dlq(String topic, String errorHeaderPrefix, String redriveHeaderPrefix, List<String> reasons,
+                   ValueFormat valueFormat, List<String> allowedTargets, Integer autoArchiveAttempts) {
+            this(topic, errorHeaderPrefix, redriveHeaderPrefix, reasons, valueFormat, allowedTargets, autoArchiveAttempts, null);
         }
 
         public Dlq(String topic, String errorHeaderPrefix, String redriveHeaderPrefix, List<String> reasons,
                    ValueFormat valueFormat, List<String> allowedTargets) {
-            this(topic, errorHeaderPrefix, redriveHeaderPrefix, reasons, valueFormat, allowedTargets, null);
+            this(topic, errorHeaderPrefix, redriveHeaderPrefix, reasons, valueFormat, allowedTargets, null, null);
         }
 
         boolean autoArchives() { return autoArchiveAttempts > 0; }

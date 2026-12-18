@@ -171,7 +171,8 @@ class ConversionTest {
 
     @Test void boundsUtf8HeadersAndRemovesStaleTarget() throws Exception {
         String large = "🙂".repeat(3000);
-        var original = new RecordHeaders().add(DeadLetter.PREFIX + "target.topic", new byte[1]);
+        var original = new RecordHeaders().add(DeadLetter.PREFIX + "target.topic", new byte[1])
+                .add(DeadLetter.SOURCE + "topic", "stale".getBytes(UTF_8)).add("producer", "kept".getBytes(UTF_8));
         var error = new ConversionException(SELECTOR_UNKNOWN, large);
         var frame = new StackTraceElement(large, "method", "App.java", 1);
         error.setStackTrace(java.util.Collections.nCopies(20, frame).toArray(StackTraceElement[]::new));
@@ -180,8 +181,12 @@ class ConversionTest {
         assertArrayEquals(Long.toString(Long.MAX_VALUE).getBytes(UTF_8),
                 headers.lastHeader(DeadLetter.PREFIX + "original.timestamp").value());
         assertNull(headers.lastHeader(DeadLetter.PREFIX + "target.topic"));
+        assertArrayEquals("in".getBytes(UTF_8), headers.lastHeader(DeadLetter.SOURCE + "topic").value());
+        assertEquals(1, java.util.stream.StreamSupport.stream(headers.headers(DeadLetter.SOURCE + "topic").spliterator(), false).count());
+        assertArrayEquals("kept".getBytes(UTF_8), headers.lastHeader("producer").value());
         int bytes = 0;
         for (var h : headers) {
+            if (h.key().equals("producer")) continue;   // producer headers are kept as they are, outside the budget
             bytes += h.key().getBytes(UTF_8).length + h.value().length + 10;
             UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(h.value()));
         }

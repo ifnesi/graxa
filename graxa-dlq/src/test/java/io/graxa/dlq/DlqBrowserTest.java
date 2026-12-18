@@ -71,7 +71,7 @@ class DlqBrowserTest {
 
     static DlqMessage message(int partition, long offset, long time, String source) {
         var headers = new RecordHeaders();
-        if (source != null) headers.add("err.topic", source.getBytes(UTF_8));
+        if (source != null) headers.add("__dlq.errors.topic", source.getBytes(UTF_8));
         headers.add("err.reason", (partition == 0 ? "bad" : "other").getBytes(UTF_8));
         var key = ("key-" + offset).getBytes(UTF_8);
         var value = new byte[]{0, -1, 2};

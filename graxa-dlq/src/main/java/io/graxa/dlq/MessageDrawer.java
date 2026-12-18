@@ -55,8 +55,13 @@ class MessageDrawer extends Div {
         change.setEnabled(app.canArchive(check, topic));
         var buttons = new Div(drive, change);
         buttons.addClassName("drawer-buttons");
-        add(buttons, new Hr(), new H4("Error"), new Pre(value(message.error("exception.message"))),
-                new Details("Stack trace", new Pre(value(message.error("exception.stacktrace")))), new Hr(), new H4("Message"));
+        add(buttons);
+        String error = message.error("exception.message");
+        String trace = message.error("exception.stacktrace");
+        // A share group (Queues for Kafka) DLQ record says only where it came from: no error section.
+        if (error != null || trace != null)
+            add(new Hr(), new H4("Error"), new Pre(value(error)), new Details("Stack trace", new Pre(value(trace))));
+        add(new Hr(), new H4("Message"));
         content(message, app.config.ui());
         add(new Hr(), new H4("Headers"));
         for (String group : List.of("Error", "Re-drive", "Producer")) {
@@ -65,7 +70,9 @@ class MessageDrawer extends Div {
             table.getElement().setAttribute("role", "table");
             table.getElement().setAttribute("aria-label", group + " headers");
             for (Header header : message.record().headers()) {
-                String section = header.key().startsWith(message.dlq().errorHeaderPrefix()) ? "Error"
+                String errors = message.dlq().errorHeaderPrefix();
+                String section = errors != null && header.key().startsWith(errors)
+                        || header.key().startsWith(message.dlq().sourceHeaderPrefix()) ? "Error"
                         : header.key().startsWith(message.dlq().redriveHeaderPrefix()) ? "Re-drive" : "Producer";
                 if (section.equals(group)) {
                     String text = DlqMessage.text(header.value());
@@ -119,6 +126,8 @@ class MessageDrawer extends Div {
         fact("Key", DlqMessage.text(message.record().key()));
         fact("Reason", message.reason());
         fact("Source", MessagesView.sourceLocation(message));
+        fact("Group", message.sourceHeader("group"));
+        fact("Deliveries", message.sourceHeader("delivery.count"));
         fact("Destination", message.error("target.topic"));
         facts.add(new Span("Status"), app.badges(app.status(message, app.access.snapshot(), audit), audit));
     }

@@ -9,17 +9,22 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 record RedriveHeaders(ProducerRecord<byte[], byte[]> target, int count) {
     static int nextCount(DlqMessage message) {
-        if (message.record().headers().lastHeader(message.dlq().redriveHeaderPrefix() + "count") == null) return 1;
-        return Math.incrementExact(Integer.parseInt(message.redrive("count")));
+        int fromHeader = message.record().headers().lastHeader(message.dlq().redriveHeaderPrefix() + "count") == null ? 1
+                : Math.incrementExact(Integer.parseInt(message.redrive("count")));
+        // The audit knows which re-drive wrote the source record, even if its headers were lost on the way back.
+        Integer audited = message.redriveAttempt();
+        return audited == null ? fromHeader : Math.max(fromHeader, Math.incrementExact(audited));
     }
 
     static RedriveHeaders build(DlqMessage message, String user, Instant now) {
         var input = message.record();
         String errors = message.dlq().errorHeaderPrefix();
+        String source = message.dlq().sourceHeaderPrefix();
         String prefix = message.dlq().redriveHeaderPrefix();
         var headers = new RecordHeaders();
         input.headers().forEach(h -> {
-            if (!h.key().startsWith(errors) && !h.key().startsWith(prefix)) headers.add(h);
+            boolean detail = errors != null && h.key().startsWith(errors);
+            if (!detail && !h.key().startsWith(source) && !h.key().startsWith(prefix)) headers.add(h);
         });
         int count = nextCount(message);
         String original = message.redrive("original.timestamp");

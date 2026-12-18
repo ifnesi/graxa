@@ -28,7 +28,7 @@ options can reach the CLI as one argument.
 | Unknown fields | XML attributes or element values inside the selected record that conversion did not consume. |
 | `extras` | A conventional name for the optional map that captures unknown paths and string values. |
 | DLQ | The dead-letter queue. A Kafka topic for the original messages that failed routing or conversion. |
-| Reason code | A stable label in the `graxa.errors.reason` header that explains a DLQ result. |
+| Reason code | A stable label in the `__dlq.graxa.errors.reason` header that explains a DLQ result. |
 
 ## How one message travels
 
@@ -362,8 +362,8 @@ input and grant graxa-dlq Write and Describe on that topic before replaying
 
 In graxa-dlq, open **Messages**, select the
 **DLQ topic**, then filter **Reason** by the code below. Open a row to see the
-error, original XML and headers. Use `graxa.errors.exception.message` for
-the exact path and `graxa.errors.target.topic` for the chosen destination
+error, original XML and headers. Use `__dlq.graxa.errors.exception.message` for
+the exact path and `__dlq.graxa.errors.target.topic` for the chosen destination
 when known. Check the original topic, partition and offset before replaying.
 
 | Reason filter | What to look for | Fix before re-drive | Worked input |

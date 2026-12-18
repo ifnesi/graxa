@@ -348,7 +348,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
             case READY -> new Status("Pending", "pending", "Pending", true);
             case REDRIVEN -> redriven(previous);
             case CHECKING -> new Status("Checking", "muted", check.incompleteReason(time(check.failedAt())), false);
-            case NO_SOURCE -> new Status("Unknown source", "error", "Unknown source topic", false);
+            case NO_SOURCE -> new Status("Unknown source", "error", message.noSourceReason(), false);
             case NOT_ALLOWED -> new Status("Not allowed", "warn",
                     "Not in the allow-list: ask an admin to add " + source + " to the graxa-dlq config", false);
             case TOPIC_MISSING -> new Status("Topic missing", "warn", "Topic " + source + " doesn't exist", false);

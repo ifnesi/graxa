@@ -26,7 +26,10 @@ public final class DeadLetter implements FixedKeyProcessor<String, DeadLetter.Re
     }
 
     private static final Logger log = LoggerFactory.getLogger(DeadLetter.class);
-    public static final String PREFIX = "graxa.errors.";
+    /** Where the record came from, named like Kafka's share group (Queues for Kafka) dead-letter queues. */
+    public static final String SOURCE = "__dlq.errors.";
+    /** graxa's own details: reason, exception, destination, timestamps. */
+    public static final String PREFIX = "__dlq.graxa.errors.";
     private final String applicationId;
     private FixedKeyProcessorContext<String, byte[]> context;
 
@@ -51,20 +54,21 @@ public final class DeadLetter implements FixedKeyProcessor<String, DeadLetter.Re
                            long originalTimestamp, long failureTime) {
         Budget h = new Budget();
         original.forEach(header -> {
-            if (!header.key().startsWith(PREFIX)) h.headers.add(header);
+            if (!header.key().startsWith(PREFIX) && !header.key().startsWith(SOURCE)) h.headers.add(header);
         });
         ConversionException e = result.error();
-        h.put("reason", e.reason().name(), 64);
-        h.put("topic", topic, 249);
-        h.put("partition", String.valueOf(partition), 16);
-        h.put("offset", String.valueOf(offset), 20);
-        if (result.target() != null) h.put("target.topic", result.target(), 249);
-        h.put("exception.class.name", e.getClass().getName(), 128);
-        h.put("timestamp", Instant.ofEpochMilli(failureTime).toString(), 64);
-        h.put("original.timestamp", Long.toString(originalTimestamp), 20);
-        h.put("application.id", app, 512);
-        h.put("exception.message", e.getMessage(), MESSAGE_LIMIT);
-        h.put("exception.stacktrace", Arrays.stream(e.getStackTrace()).limit(10)
+        h.put(SOURCE, "topic", topic, 249);
+        h.put(SOURCE, "partition", String.valueOf(partition), 16);
+        h.put(SOURCE, "offset", String.valueOf(offset), 20);
+        h.put(SOURCE, "group", app, 512);                // the Kafka Streams consumer group is the application.id
+        h.put(SOURCE, "delivery.count", "1", 16);        // a conversion failure is final: no redelivery
+        h.put(PREFIX, "reason", e.reason().name(), 64);
+        if (result.target() != null) h.put(PREFIX, "target.topic", result.target(), 249);
+        h.put(PREFIX, "exception.class.name", e.getClass().getName(), 128);
+        h.put(PREFIX, "timestamp", Instant.ofEpochMilli(failureTime).toString(), 64);
+        h.put(PREFIX, "original.timestamp", Long.toString(originalTimestamp), 20);
+        h.put(PREFIX, "exception.message", e.getMessage(), MESSAGE_LIMIT);
+        h.put(PREFIX, "exception.stacktrace", Arrays.stream(e.getStackTrace()).limit(10)
                 .map(StackTraceElement::toString).collect(Collectors.joining("\n")), 4096);
         return h.headers;
     }
@@ -86,8 +90,8 @@ public final class DeadLetter implements FixedKeyProcessor<String, DeadLetter.Re
         final Headers headers = new RecordHeaders();
         int remaining = 4096;
 
-        void put(String name, String value, int limit) {
-            String key = PREFIX + name;
+        void put(String prefix, String name, String value, int limit) {
+            String key = prefix + name;
             remaining -= key.getBytes(UTF_8).length + 10; // reserve both Kafka length varints
             byte[] bytes = truncate(value, Math.min(limit, remaining));
             headers.add(key, bytes);
