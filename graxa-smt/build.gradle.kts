@@ -1,4 +1,5 @@
 import java.util.jar.Manifest
+import org.gradle.kotlin.dsl.support.serviceOf
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
@@ -226,3 +227,39 @@ val verifyPlugin = tasks.register("verifyPlugin") {
     }
 }
 tasks.check { dependsOn(verifyPlugin) }
+
+// ---- packagedPluginTest (plan section 6): the archive loaded as a worker would ----
+
+val packagedTest = sourceSets.create("packagedTest")   // JUnit only: no graxa, Connect or Jackson
+val workerApi = configurations.create("workerApi") {
+    description = "What a Connect worker provides to plugins: connect-api, kafka-clients, slf4j-api."
+    isCanBeConsumed = false
+}
+dependencies {
+    "packagedTestImplementation"("org.junit.jupiter:junit-jupiter:5.11.4")
+    "packagedTestRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+    workerApi("org.apache.kafka:connect-api:$confluent-ccs")
+}
+
+val packagedPluginTest = tasks.register<Test>("packagedPluginTest") {
+    description = "Loads the plugin archive through a worker-like class loader and runs both modes."
+    group = "verification"
+    testClassesDirs = packagedTest.output.classesDirs
+    classpath = packagedTest.runtimeClasspath
+    val zip = pluginZip.flatMap { it.archiveFile }
+    inputs.file(zip)
+    inputs.files(workerApi)
+    val extracted = layout.buildDirectory.dir("packaged-plugin")
+    val fs = project.serviceOf<FileSystemOperations>()
+    val archives = project.serviceOf<ArchiveOperations>()
+    doFirst {
+        fs.sync { from(archives.zipTree(zip)); into(extracted) }
+    }
+    systemProperty("graxa.plugin.dir", extracted.get().dir(pluginName).asFile.absolutePath)
+    systemProperty("graxa.examples.dir", rootProject.file("examples").absolutePath)
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        listOf("-Dgraxa.worker.classpath=" + workerApi.files.joinToString(File.pathSeparator))
+    })
+    shouldRunAfter(tasks.test)
+}
+tasks.check { dependsOn(packagedPluginTest) }
