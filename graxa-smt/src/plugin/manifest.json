@@ -1,0 +1,24 @@
+{
+  "name": "graxa-smt",
+  "version": "${version}",
+  "title": "Graxa XML to structured data SMT",
+  "description": "Kafka Connect single message transform that converts an XML value or key to a Struct typed by an XSD, or to a schemaless map, with the graxa-convert core. Works with any source or sink connector.",
+  "documentation_url": "https://github.com/ifnesi/graxa/tree/main/graxa-smt",
+  "owner": {
+    "username": "graxa",
+    "name": "Italo Nesi",
+    "type": "user"
+  },
+  "component_types": ["transform"],
+  "license": [
+    {
+      "name": "Apache License 2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0"
+    }
+  ],
+  "requirements": [
+    "Java 21 or later on the Connect worker",
+    "Confluent Platform 8.4.0 (other versions unverified)"
+  ],
+  "tags": ["xml", "xsd", "avro", "smt"]
+}
