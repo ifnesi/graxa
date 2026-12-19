@@ -1,3 +1,3 @@
 rootProject.name = "graxa"
 
-include("graxa-common", "graxa-convert", "graxa-dlq")
+include("graxa-common", "graxa-convert", "graxa-dlq", "graxa-smt")

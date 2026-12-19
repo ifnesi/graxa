@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The root's type comes from an import whose file does not exist: a fatal error, not a warning. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:t="urn:example:types"
+           elementFormDefault="qualified">
+  <xs:import namespace="urn:example:types" schemaLocation="does-not-exist.xsd"/>
+  <xs:element name="Order" type="t:OrderType"/>
+</xs:schema>

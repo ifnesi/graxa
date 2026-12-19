@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Imports over the network are refused. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:t="urn:example:types"
+           elementFormDefault="qualified">
+  <xs:import namespace="urn:example:types" schemaLocation="https://example.com/types.xsd"/>
+  <xs:element name="Order" type="xs:string"/>
+</xs:schema>

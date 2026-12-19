@@ -1,0 +1,34 @@
+// graxa-smt: Kafka Connect SMT converting XML with the graxa-convert core (README.md).
+plugins { `java-library` }
+
+java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
+
+val confluent = rootProject.extra["confluent"] as String
+
+dependencies {
+    // The core, reused as a library: the SMT lives in the same package (io.graxa.convert).
+    implementation(project(":graxa-convert"))
+    // Avro -> Connect. Its Avro and Jackson are the versions the SMT compiles against: graxa-smt
+    // never pins a library version of its own over Confluent's.
+    implementation("io.confluent:kafka-connect-avro-data:$confluent")
+    // Provided by the Connect worker (with kafka-clients and slf4j-api): compiled against, never shipped.
+    compileOnly("org.apache.kafka:connect-api:$confluent-ccs")
+
+    testImplementation("org.apache.kafka:connect-api:$confluent-ccs")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// version() reads this generated resource: in a split package, Package.getImplementationVersion()
+// may come from graxa-convert's jar instead of this one.
+tasks.processResources {
+    val version = project.version.toString()
+    inputs.property("version", version)
+    filesMatching("io/graxa/convert/graxa-smt.properties") { expand("version" to version) }
+}
+
+tasks.test {
+    useJUnitPlatform()
+    inputs.dir("../examples")
+    systemProperty("graxa.version", project.version.toString())
+}
