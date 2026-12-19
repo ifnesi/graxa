@@ -1,0 +1,21 @@
+{
+  "connector.class": "com.github.jcustenborder.kafka.connect.spooldir.SpoolDirBinaryFileSourceConnector",
+  "tasks.max": "1",
+  "input.path": "/data/payments/input",
+  "input.file.pattern": ".*\\.xml",
+  "file.minimum.age.ms": "2000",
+  "finished.path": "/data/payments/finished",
+  "error.path": "/data/payments/error",
+  "cleanup.policy": "MOVE",
+  "halt.on.error": "false",
+  "topic": "connect.payments.credit-transfers",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false",
+  "transforms": "xml",
+  "transforms.xml.type": "io.graxa.convert.ConvertXml$Value",
+  "transforms.xml.record.path": "/Document/FIToFICstmrCdtTrf/CdtTrfTxInf",
+  "errors.tolerance": "all",
+  "errors.log.enable": "true",
+  "errors.log.include.messages": "false"
+}

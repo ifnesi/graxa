@@ -1,7 +1,7 @@
 # Local test environment for Graxa against Confluent Platform.
 # Broker (KRaft), Schema Registry, Control Center (with Prometheus and Alertmanager, config in
 # ./vol/config), the example topics and schemas, graxa-convert, graxa-dlq and a Connect worker with
-# the graxa-smt plugin (examples/connect/README.md).
+# the graxa-smt plugin (README.md · Quick start).
 #
 #   docker compose up -d --build                  # everything; Control Center http://localhost:9021,
 #                                                 # Gx DLQ Manager http://localhost:8080 (user local-tester),
@@ -165,7 +165,7 @@ services:
         # The DLQ must accept the original XML plus error headers (graxa-convert checks at startup).
         create --topic graxa.dlq --partitions 1 --config max.message.bytes=1179648 --config retention.ms=604800000
         create --topic graxa.dlq-audit --partitions 1 --config cleanup.policy=compact,delete --config retention.ms=1209600000
-        # The Connect demo (examples/connect/README.md): source outputs, the sink's DLQ and HTTP reporter topics.
+        # The Connect demo (README.md · Quick start): source outputs, the sink's DLQ and HTTP reporter topics.
         for t in connect.logistics.shipment-events connect.payments.credit-transfers; do
           create --topic "$$t" --partitions 3
         done
@@ -243,19 +243,26 @@ services:
       MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
       GRAXA_KAFKA_BOOTSTRAP_SERVERS: broker:29092
 
-  # The SpoolDir folders on the shared volume, owned by the worker's user (appuser, 1000), created once.
+  # The SpoolDir folders on the spooldir volume, seeded once with the example files (read from ./examples,
+  # which stays untouched) and owned by the worker's user. `docker compose down -v` resets them.
   graxa-spooldir:
     image: confluentinc/cp-server-connect:${CP_VERSION:-8.4.0}
     container_name: graxa-spooldir
     user: root
     volumes:
+      - ./examples:/examples:ro
       - spooldir:/data
     entrypoint: ["bash", "-ec"]
     command:
       - |
         for feed in logistics payments; do
-          for dir in staging input finished error; do mkdir -p "/data/$$feed/$$dir"; done
+          for dir in input finished error; do mkdir -p "/data/$$feed/$$dir"; done
         done
+        if [ ! -e /data/.seeded ]; then
+          cp /examples/logistics/samples/*.xml /examples/logistics/invalid/*.xml /data/logistics/input/
+          cp /examples/payments/samples/*.xml /data/payments/input/
+          touch /data/.seeded
+        fi
         chown -R appuser:appuser /data
 
   # Builds the graxa-smt plugin zip from a copy of this repository (no Java needed on the host), with
@@ -280,7 +287,7 @@ services:
         cp graxa-smt/build/plugin/graxa-graxa-smt-*.zip /plugins/
         ls /plugins
 
-  # Connect worker with graxa-smt, SpoolDir and the HTTP Sink (examples/connect/README.md). The plugin is
+  # Connect worker with graxa-smt, SpoolDir and the HTTP Sink (README.md · Quick start). The plugin is
   # installed when the container is created: after changing graxa-smt, rebuild and reinstall it with
   #   docker compose up -d --force-recreate graxa-smt-plugin connect
   connect:
@@ -337,6 +344,26 @@ services:
         - exec 3<>/dev/tcp/localhost/8083 && printf 'GET /connectors HTTP/1.0\r\n\r\n' >&3 && head -1 <&3 | grep -q ' 200 '
       interval: 5s
       retries: 60
+
+  # Registers every connector in examples/connect/connectors/ (file name = connector name), once Connect
+  # is healthy. PUT /connectors/<name>/config creates or updates, so re-running it is safe.
+  graxa-connectors:
+    image: curlimages/curl:8.11.1
+    container_name: graxa-connectors
+    depends_on:
+      connect:
+        condition: service_healthy
+    volumes:
+      - ./examples/connect/connectors:/connectors:ro
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        for f in /connectors/*.json; do
+          name=$$(basename "$$f" .json)
+          curl -fsS -o /dev/null -X PUT -H 'Content-Type: application/json' --data @"$$f" \
+            "http://connect:8083/connectors/$$name/config"
+          echo " registered $$name"
+        done
 
 volumes:
   spooldir:

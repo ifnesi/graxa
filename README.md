@@ -102,7 +102,7 @@ and eight tested configurations are in [WORKED-EXAMPLES.md](graxa-convert/WORKED
 Needs Docker and JDK 21 (only for the offline tools).
 
 ```bash
-docker compose up -d --build   # Confluent Platform + example topics/schemas + graxa-convert + graxa-dlq
+docker compose up -d --build   # Confluent Platform, example topics/schemas, graxa-convert, graxa-dlq, Connect
 ```
 
 - Control Center: <http://localhost:9021>
@@ -116,6 +116,13 @@ examples/send.sh   # 14 shipment events and 9 payments, 9 of them deliberately b
 
 Converted records appear on the output topics (Control Center → Topics), the broken ones on
 `graxa.dlq` with their reason, ready to browse and re-drive in the Gx DLQ Manager.
+
+`docker compose up -d --build` also starts a Kafka Connect worker with the graxa-smt plugin, which
+converts the example files straight away, without `examples/send.sh`: shipment events to Avro on
+`connect.logistics.shipment-events` (typed by the XSD) and payments to plain JSON on
+`connect.payments.credit-transfers` (no XSD). The 4 invalid shipment files are skipped and logged with
+their reason (`docker logs connect`). To start again from scratch: `docker compose down -v`, then
+`docker compose up -d --build`.
 
 ## Offline tools: from XML to a schema and routes
 

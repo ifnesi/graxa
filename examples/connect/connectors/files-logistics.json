@@ -1,0 +1,22 @@
+{
+  "connector.class": "com.github.jcustenborder.kafka.connect.spooldir.SpoolDirBinaryFileSourceConnector",
+  "tasks.max": "1",
+  "input.path": "/data/logistics/input",
+  "input.file.pattern": ".*\\.xml",
+  "file.minimum.age.ms": "2000",
+  "finished.path": "/data/logistics/finished",
+  "error.path": "/data/logistics/error",
+  "cleanup.policy": "MOVE",
+  "halt.on.error": "false",
+  "topic": "connect.logistics.shipment-events",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "value.converter": "io.confluent.connect.avro.AvroConverter",
+  "value.converter.schema.registry.url": "http://schema-registry:8081",
+  "transforms": "xml",
+  "transforms.xml.type": "io.graxa.convert.ConvertXml$Value",
+  "transforms.xml.xsd.file": "/xsd/shipment-event.xsd",
+  "transforms.xml.xsd.root": "ShipmentEvent",
+  "errors.tolerance": "all",
+  "errors.log.enable": "true",
+  "errors.log.include.messages": "false"
+}
