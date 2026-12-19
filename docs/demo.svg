@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 722" width="1260" height="722" role="img" aria-label="The Docker Compose demo: graxa-feeder sends the example XML every 3 seconds to two XML Kafka topics and to two SpoolDir folders. graxa-convert, a Kafka Streams app, converts the XML topics to Avro topics. A Kafka Connect worker runs three connectors, each with the graxa-smt SMT: the http-logistics sink connector delivers JSON to the shipment events page, and the files-logistics and files-payments source connectors write converted topics. Failures go to the graxa.dlq and connect.dlq topics, which the Gx DLQ Manager web app browses and re-drives"><title>The Docker Compose demo: graxa-feeder sends the example XML every 3 seconds to two XML Kafka topics and to two SpoolDir folders. graxa-convert, a Kafka Streams app, converts the XML topics to Avro topics. A Kafka Connect worker runs three connectors, each with the graxa-smt SMT: the http-logistics sink connector delivers JSON to the shipment events page, and the files-logistics and files-payments source connectors write converted topics. Failures go to the graxa.dlq and connect.dlq topics, which the Gx DLQ Manager web app browses and re-drives</title><defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker></defs><rect width="1260" height="722" rx="12" fill="#ffffff"/><rect x="15" y="296" width="150" height="90" rx="10" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.6"/>
+<text x="90.0" y="312" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#9ca3af">DEMO SCRIPT</text>
+<text x="90.0" y="338.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#374151">graxa-feeder</text>
+<text x="90.0" y="355.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">examples/ XML</text>
+<text x="90.0" y="372.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">every 3 s</text>
+<rect x="215" y="52" width="235" height="96" rx="24" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.6"/>
+<text x="332.5" y="68" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#4c6ef5">KAFKA TOPIC</text>
+<text x="332.5" y="97.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#1e3a8a">XML topics</text>
+<text x="332.5" y="114.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">logistics.shipment-events.xml</text>
+<text x="332.5" y="131.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">payments.credit-transfers.xml</text>
+<rect x="215" y="430" width="235" height="84" rx="10" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.6"/>
+<text x="332.5" y="446" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#9ca3af">FILES · DOCKER VOLUME</text>
+<text x="332.5" y="478.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#374151">SpoolDir folders</text>
+<text x="332.5" y="495.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">logistics/ · payments/</text>
+<polyline points="165,320 190,320 190,100 215,100" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="165,366 190,366 190,472 215,472" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="500" y="50" width="250" height="76" rx="10" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.6"/>
+<text x="625.0" y="66" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#0f766e">KAFKA STREAMS APP</text>
+<text x="625.0" y="94.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#134e4a">graxa-convert</text>
+<text x="625.0" y="111.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">routes.yaml</text>
+<rect x="830" y="34" width="250" height="76" rx="24" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.6"/>
+<text x="955.0" y="50" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#4c6ef5">KAFKA TOPIC</text>
+<text x="955.0" y="78.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#1e3a8a">Avro topics</text>
+<text x="955.0" y="95.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">logistics.shipment-* · payments.*</text>
+<rect x="830" y="124" width="250" height="52" rx="24" fill="#fff1f0" stroke="#d64545" stroke-width="1.6"/>
+<text x="955.0" y="140" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#d64545">DLQ TOPIC</text>
+<text x="955.0" y="164.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" font-weight="600" fill="#9b1c1c">graxa.dlq</text>
+<polyline points="450,88 500,88" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="750,72 830,72" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="750,104 790,104 790,150 830,150" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="765.8" y="119" width="48.400000000000006" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="790" y="132" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">failed</text>
+<rect x="480" y="200" width="290" height="400" rx="14" fill="none" stroke="#9ca3af" stroke-width="1.4" stroke-dasharray="7 5"/>
+<text x="492" y="218" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#6b7280">Kafka Connect worker</text>
+<rect x="500" y="230" width="250" height="106" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="625.0" y="246" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#ea580c">SINK CONNECTOR</text>
+<text x="625.0" y="272.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#7c2d12">http-logistics</text>
+<text x="625.0" y="289.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">HTTP Sink</text>
+<rect x="512" y="304" width="226" height="24" rx="6" fill="#ecfdf3" stroke="#16a34a" stroke-width="1.4"/>
+<text x="625.0" y="320" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#14532d"><tspan font-weight="700" font-size="9.5" letter-spacing="0.8" fill="#16a34a">SMT  </tspan>ConvertXml$Value · XSD</text>
+<rect x="500" y="360" width="250" height="106" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="625.0" y="376" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#ea580c">SOURCE CONNECTOR</text>
+<text x="625.0" y="402.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#7c2d12">files-logistics</text>
+<text x="625.0" y="419.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">SpoolDir</text>
+<rect x="512" y="434" width="226" height="24" rx="6" fill="#ecfdf3" stroke="#16a34a" stroke-width="1.4"/>
+<text x="625.0" y="450" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#14532d"><tspan font-weight="700" font-size="9.5" letter-spacing="0.8" fill="#16a34a">SMT  </tspan>ConvertXml$Value · XSD</text>
+<rect x="500" y="480" width="250" height="106" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<text x="625.0" y="496" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#ea580c">SOURCE CONNECTOR</text>
+<text x="625.0" y="522.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#7c2d12">files-payments</text>
+<text x="625.0" y="539.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">SpoolDir</text>
+<rect x="512" y="554" width="226" height="24" rx="6" fill="#ecfdf3" stroke="#16a34a" stroke-width="1.4"/>
+<text x="625.0" y="570" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" fill="#14532d"><tspan font-weight="700" font-size="9.5" letter-spacing="0.8" fill="#16a34a">SMT  </tspan>ConvertXml$Value · no XSD</text>
+<polyline points="450,130 468,130 468,262 500,262" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="450,455 468,455 468,410 500,410" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="450,495 468,495 468,530 500,530" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="830" y="226" width="250" height="66" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="955.0" y="242" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#7c3aed">WEB APP</text>
+<text x="955.0" y="265.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#4c1d95">Shipment events page</text>
+<text x="955.0" y="282.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">localhost:8090</text>
+<rect x="830" y="306" width="250" height="52" rx="24" fill="#fff1f0" stroke="#d64545" stroke-width="1.6"/>
+<text x="955.0" y="322" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#d64545">DLQ TOPIC</text>
+<text x="955.0" y="346.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" font-weight="600" fill="#9b1c1c">connect.dlq</text>
+<polyline points="750,259 830,259" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="772.2" y="238" width="35.6" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="790" y="251" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">JSON</text>
+<polyline points="750,300 790,300 790,332 830,332" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="765.8" y="305" width="48.400000000000006" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="790" y="318" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">failed</text>
+<rect x="830" y="378" width="250" height="76" rx="24" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.6"/>
+<text x="955.0" y="394" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#4c6ef5">KAFKA TOPIC</text>
+<text x="955.0" y="422.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#1e3a8a">connect.logistics.shipment-events</text>
+<text x="955.0" y="439.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">Avro</text>
+<rect x="830" y="498" width="250" height="76" rx="24" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.6"/>
+<text x="955.0" y="514" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#4c6ef5">KAFKA TOPIC</text>
+<text x="955.0" y="542.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#1e3a8a">connect.payments.credit-transfers</text>
+<text x="955.0" y="559.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">JSON, no schema</text>
+<polyline points="750,416 830,416" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="750,536 830,536" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<text x="625" y="618" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#6b7280">Invalid files: skipped, reason in the worker log (sources have no DLQ)</text>
+<rect x="1120" y="186" width="125" height="96" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="1182.5" y="202" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#7c3aed">WEB APP</text>
+<text x="1182.5" y="231.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#4c1d95">Gx DLQ</text>
+<text x="1182.5" y="248.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">Manager</text>
+<text x="1182.5" y="265.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">localhost:8080</text>
+<polyline points="1080,150 1098,150 1098,216 1120,216" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="1080,332 1104,332 1104,256 1120,256" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<polyline points="1182,186 1182,16 330,16 330,52" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="671.8" y="3" width="176.4" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="760" y="16" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">re-drive to the XML topics</text>
+<text x="630" y="642" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#6b7280">Also running: Control Center (localhost:9021) to watch every topic · Schema Registry for the Avro schemas</text>
+<line x1="20" y1="656" x2="1240" y2="656" stroke="#e5e7eb" stroke-width="1"/>
+<rect x="20" y="670" width="18" height="14" rx="4" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.4"/>
+<text x="46" y="682" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Outside Kafka: files, demo script</text>
+<rect x="282.5" y="670" width="18" height="14" rx="7" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.4"/>
+<text x="308.5" y="682" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Kafka topic</text>
+<rect x="402.0" y="670" width="18" height="14" rx="4" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.4"/>
+<text x="428.0" y="682" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Kafka Streams app</text>
+<rect x="560.5" y="670" width="18" height="14" rx="7" fill="#fff1f0" stroke="#d64545" stroke-width="1.4"/>
+<text x="586.5" y="682" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Dead letter queue (a Kafka topic)</text>
+<rect x="823.0" y="670" width="18" height="14" rx="4" fill="none" stroke="#9ca3af" stroke-width="1.4" stroke-dasharray="4 3"/>
+<text x="849.0" y="682" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Kafka Connect worker (graxa-smt installed)</text>
+<rect x="20" y="694" width="18" height="14" rx="4" fill="#fff7ed" stroke="#ea580c" stroke-width="1.4"/>
+<text x="46" y="706" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Kafka Connect connector</text>
+<rect x="217.5" y="694" width="18" height="14" rx="4" fill="#ecfdf3" stroke="#16a34a" stroke-width="1.4"/>
+<text x="243.5" y="706" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">SMT: graxa-smt, runs inside the connector</text>
+<rect x="532.0" y="694" width="18" height="14" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="558.0" y="706" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Web app</text></svg>

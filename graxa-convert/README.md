@@ -25,28 +25,7 @@ policy live in one YAML file; no code is needed for a new XML format.
 The transformation needs no joins, windows or state, so a plain Kafka Streams app
 handles it: one container, no extra stream processing cluster.
 
-```mermaid
-flowchart TD
-    in[/"XML record from the input topic"/] --> parse{"Valid UTF-8 XML?"}
-    parse -- no --> malformed["DLQ · XML_MALFORMED"]
-    parse -- yes --> route{"Direct route<br/>or select + cases?"}
-    route -- direct --> dest["Destination topic<br/>and its schema"]
-    route -- split --> sel{"Selector present<br/>and single?"}
-    sel -- no --> selbad["DLQ · SELECTOR_MISSING<br/>or SELECTOR_REPEATED"]
-    sel -- yes --> match{"First matching case<br/>(or default)?"}
-    match -- none --> unknown["DLQ · SELECTOR_UNKNOWN"]
-    match -- found --> dest
-    dest --> convert{"Convert recordPath by the schema<br/>renames · types · defaults"}
-    convert -- error --> convbad["DLQ · RECORD_PATH_NOT_FOUND, FIELD_MISSING,<br/>VALUE_INVALID or SHAPE_INVALID"]
-    convert -- ok --> unused{"Unused XML values?"}
-    unused -- "strict" --> strict["DLQ · UNKNOWN_FIELDS"]
-    unused -- "none, drop or capture" --> key{"key from the XML?"}
-    key -- "no (default)" --> size{"Fits the<br/>destination?"}
-    key -- "yes, present once" --> size
-    key -- "missing or repeated" --> keybad["DLQ · KEY_MISSING or KEY_REPEATED"]
-    size -- no --> big["DLQ · OUTPUT_TOO_LARGE"]
-    size -- yes --> avro[/"Avro record on the destination topic"/]
-```
+![How graxa-convert, a Kafka Streams app, handles one XML record: each check either passes it on or sends the original XML to the DLQ topic with a reason code; a record that passes every check becomes one Avro record on the destination topic](../docs/convert-flow.svg)
 
 Routing runs before conversion. The first matching case wins, even if its conversion
 fails. A data error sends the original key, XML and producer headers to the DLQ with
@@ -279,7 +258,15 @@ for SASL/PLAIN, SCRAM, OAuth, mTLS and Confluent Cloud: [docs/connecting.md](../
 | `GRAXA_PROCESSING_GUARANTEE` | `exactly_once_v2` | `at_least_once` for principals without transactional ACLs (local tests) |
 | `GRAXA_PRODUCER_MAX_REQUEST_SIZE` | `1179648` | Producer limit in bytes; the DLQ topic's `max.message.bytes` must be at least this ([size limits](#size-limits)) |
 | `GRAXA_REPLICATION_FACTOR` | `-1` (broker default) | Kafka Streams `replication.factor`; the app creates no internal topics today |
+| `GRAXA_KAFKA_NUM_STREAM_THREADS` | `1` | Kafka Streams `num.stream.threads`, like any `GRAXA_KAFKA_*` setting ([scaling](#scaling)) |
 | `JAVA_OPTS` | | JVM options, e.g. memory or the OAuth allowed URLs |
+
+### Scaling
+
+Kafka Streams runs one task per input partition: the tasks are the total partitions of all `from`
+topics (each route is its own sub-topology). Each instance runs `GRAXA_KAFKA_NUM_STREAM_THREADS`
+threads (default 1). Useful threads = min(instances × threads, tasks); extra threads stand by. To go
+faster, add instances or threads up to the number of input partitions, then add partitions.
 
 <a id="kafka-permissions"></a>
 

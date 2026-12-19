@@ -3,27 +3,19 @@
 **XML to Avro on Kafka, driven by your Schema Registry, with a dead-letter queue you can
 actually work with.**
 
-Graxa has two parts that are used together:
+Graxa has three parts:
 
 | Component | What it does |
 |---|---|
 | [**graxa-convert**](graxa-convert/README.md) | A stateless Kafka Streams app. Reads XML from input topics and writes Avro to output topics, using the latest schema of each output subject as the contract. Routes by message content (first match wins), runs exactly-once, and sends anything it cannot convert to a DLQ **unchanged**, with its source in `__dlq.errors.*` headers (the names Kafka's share group dead-letter queues use) and a stable reason code and the field path in `__dlq.graxa.errors.*`. Includes offline tools to suggest a schema from samples or an XSD, validate routes and dry-run samples. |
 | [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app to browse dead-letter topics, filter by reason, source and time, and re-drive the original bytes to approved topics, with `__dlq.graxa.redrive.*` lineage headers and an audit trail of who did what. Works with any DLQ whose records carry `__dlq.errors.*` source headers, including share group (Queues for Kafka) DLQs. |
+| [**graxa-smt**](graxa-smt/README.md) | A Kafka Connect transform (SMT) with the same conversion core: XML to a `Struct` typed by an XSD, or to schemaless JSON, inside any source or sink connector. Failures follow Connect's `errors.*` settings; on a sink with a dead letter queue topic and its context headers enabled, they land in Connect's DLQ, which graxa-dlq also browses and re-drives. |
 
 No new schema language and no code per message type: you write the Avro schema (or let
 [`suggest-schema`](#offline-tools-from-xml-to-a-schema-and-routes) draft it from your XML
 samples or XSD), register it, and add a few lines to [`routes.yaml`](examples/routes.yaml).
 
-```mermaid
-flowchart LR
-    xml[/"XML input topics"/] --> convert["graxa-convert<br/>route → convert → check"]
-    sr[("Schema Registry<br/>&lt;to&gt;-value")] -. latest schema at startup .-> convert
-    convert -- "Avro" --> out[/"Avro output topics"/]
-    convert -- "original XML +<br/>__dlq.errors.* and<br/>__dlq.graxa.errors.* headers" --> dlq[/"graxa.dlq"/]
-    dlq --> ui["graxa-dlq<br/>browse · re-drive · archive"]
-    ui -- "same bytes +<br/>__dlq.graxa.redrive.* headers" --> xml
-    ui --> audit[/"graxa.dlq-audit"/]
-```
+![Graxa overview. graxa-convert, a Kafka Streams app, turns XML from input topics into Avro using Schema Registry and sends failures to the graxa.dlq topic. graxa-smt is an SMT that runs inside any Kafka Connect source or sink connector; sink failures can go to a Connect DLQ topic, source failures are skipped. graxa-dlq, a web app, browses both DLQs, re-drives records to the input topics and audits every action in graxa.dlq-audit](docs/architecture.svg)
 
 ## Documentation
 
@@ -35,6 +27,7 @@ flowchart LR
 | Copy a complete, tested configuration | [graxa-convert/WORKED-EXAMPLES.md](graxa-convert/WORKED-EXAMPLES.md) |
 | Draft an Avro schema and routes from XML samples, a live topic or an XSD | [Offline tools](#offline-tools-from-xml-to-a-schema-and-routes) below, then [CONFIG.md · Offline tools](graxa-convert/CONFIG.md#offline-tools) |
 | Know why a message landed in the DLQ and what to change | [CONFIG.md · DLQ reasons](graxa-convert/CONFIG.md#dlq-reasons) |
+| Convert XML inside a Kafka Connect connector (source or sink) | [graxa-smt/README.md](graxa-smt/README.md) |
 | Browse, re-drive, archive and audit DLQ messages | [graxa-dlq/README.md](graxa-dlq/README.md) |
 | Sign people in and out of the Gx DLQ Manager (OIDC via a login proxy) | [graxa-dlq README · Authentication](graxa-dlq/README.md#authentication) |
 | Connect either app to a secured Kafka or Schema Registry | [docs/connecting.md](docs/connecting.md) |
@@ -109,6 +102,8 @@ docker compose up -d --build   # Confluent Platform, example topics/schemas, gra
 - Gx DLQ Manager: <http://localhost:8080>
 - Shipment events delivered by Kafka Connect: <http://localhost:8090>
 
+![The Docker Compose demo: graxa-feeder sends the example XML every 3 seconds to two XML Kafka topics and to two SpoolDir folders. graxa-convert, a Kafka Streams app, converts the XML topics to Avro topics. A Kafka Connect worker runs three connectors, each with the graxa-smt SMT: the http-logistics sink connector delivers JSON to the shipment events page, and the files-logistics and files-payments source connectors write converted topics. Failures go to the graxa.dlq and connect.dlq topics, which the Gx DLQ Manager web app browses and re-drives](docs/demo.svg)
+
 The [example XML](examples/README.md) then flows in continuously, one message every 3 seconds per
 feed, valid and deliberately broken alike, through both ways of converting it:
 
@@ -135,14 +130,7 @@ each one builds the jar first and accepts `--help`):
 | `validate-routes.sh` | Checks a routes file against its grammar, the route rules and the local schemas. |
 | `dry-run.sh` | Replays XML files through the routes: the Avro record each would become, or its DLQ reason. |
 
-```mermaid
-flowchart LR
-    src[/"XML samples,<br/>a live topic<br/>or an XSD"/] --> suggest["suggest-schema"]
-    suggest --> out["&lt;to&gt;-value.avsc<br/>routes.yaml<br/>report.txt"]
-    out -- "review, adjust" --> validate["validate-routes"]
-    validate --> dry["dry-run<br/>(your samples)"]
-    dry --> publish["register the schema,<br/>deploy the routes"]
-```
+![Offline workflow: the suggest-schema CLI tool drafts a schema and routes from XML samples, a live topic or an XSD; review them, check them with the validate-routes and dry-run CLI tools, then register the schema and deploy the routes](docs/offline-workflow.svg)
 
 From `graxa-convert/`, a schema from samples (`--timestamps` turns ISO-8601 values into
 timestamp and date types):
@@ -214,9 +202,10 @@ no login: it uses a fixed user, `local-tester`.
 graxa-common/    Kafka / Schema Registry client configuration shared by both apps
 graxa-convert/   the converter (Kafka Streams) and its offline tools (scripts/)
 graxa-dlq/       the Gx DLQ Manager (Spring Boot + Vaadin)
+graxa-smt/       the Kafka Connect transform (SMT) and its plugin zip
 charts/graxa/    Helm chart for both apps
 docs/            connecting.md (client settings for both apps), logo, favicon, screenshots
-examples/        realistic example messages, XSDs, Avro schemas and routes
+examples/        realistic example messages, XSDs, Avro schemas and routes; connect/ for the Connect demo
 deploy/          Kustomize base for graxa-convert
 ```
 

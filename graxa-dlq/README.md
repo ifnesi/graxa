@@ -14,28 +14,7 @@ any DLQ whose records carry the source topic, partition and offset in headers.
 
 How a failed message reaches the DLQ and comes back:
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant P as Producer
-    participant In as Input topic (XML)
-    participant C as graxa-convert
-    participant D as graxa.dlq
-    actor O as Operator
-    participant M as graxa-dlq
-    participant A as graxa.dlq-audit
-    P->>In: XML record
-    In->>C: consume
-    C->>D: original key, XML and headers + __dlq.errors.* (source offset) + __dlq.graxa.errors.* (reason, message)
-    O->>M: sign in through the OIDC proxy (X-Forwarded-User)
-    M->>D: browse committed records, filter by reason, source, time
-    Note over O,C: fix the cause: route, schema or downstream system
-    O->>M: re-drive the selected records
-    M->>In: same bytes, __dlq.errors.* and __dlq.graxa.errors.* removed, __dlq.graxa.redrive.* added (count, from, by, at, original.timestamp) in one transaction
-    M->>A: who re-drove what, and where Kafka wrote it
-    In->>C: consume again
-    C-->>C: converts now, or back to the DLQ with the redrive lineage kept
-```
+![DLQ lifecycle: the graxa-convert Kafka Streams app sends a failing record to the graxa.dlq topic with its source and reason; an operator browses it in the graxa-dlq web app, fixes the cause and re-drives the same bytes to the input topic in one transaction, recorded in the graxa.dlq-audit topic; graxa-convert then converts it or sends it back with the lineage kept](../docs/dlq-lifecycle.svg)
 
 ## Terms
 

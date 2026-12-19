@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 992" width="900" height="992" role="img" aria-label="How graxa-convert, a Kafka Streams app, handles one XML record: each check either passes it on or sends the original XML to the DLQ topic with a reason code; a record that passes every check becomes one Avro record on the destination topic"><title>How graxa-convert, a Kafka Streams app, handles one XML record: each check either passes it on or sends the original XML to the DLQ topic with a reason code; a record that passes every check becomes one Avro record on the destination topic</title><defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker></defs><rect width="900" height="992" rx="12" fill="#ffffff"/><rect x="90" y="20" width="320" height="52" rx="24" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.6"/>
+<text x="250.0" y="50.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#1e3a8a">XML record from the input topic</text>
+<polyline points="250.0,72 250.0,104" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="90" y="104" width="320" height="52" rx="10" fill="#fffbea" stroke="#d4a017" stroke-width="1.6"/>
+<text x="250.0" y="134.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#6b4e00">Valid UTF-8 XML?</text>
+<polyline points="250.0,156 250.0,188" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="253.0" y="163" width="29.200000000000003" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="258.0" y="176" text-anchor="start" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">yes</text>
+<rect x="540" y="109.5" width="330" height="41" rx="20.5" fill="#fff1f0" stroke="#d64545" stroke-width="1.6"/>
+<text x="705.0" y="125.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#d64545">TO THE DLQ TOPIC WITH REASON</text>
+<text x="705.0" y="144.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" font-weight="600" fill="#9b1c1c">XML_MALFORMED</text>
+<polyline points="410,130.0 540,130.0" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="463.6" y="109.0" width="22.8" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="475.0" y="122.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">no</text>
+<rect x="90" y="188" width="320" height="52" rx="10" fill="#fffbea" stroke="#d4a017" stroke-width="1.6"/>
+<text x="250.0" y="218.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#6b4e00">Direct route, or select + cases?</text>
+<polyline points="250.0,240 250.0,272" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="253.0" y="247" width="42.0" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="258.0" y="260" text-anchor="start" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">split</text>
+<rect x="90" y="272" width="320" height="52" rx="10" fill="#fffbea" stroke="#d4a017" stroke-width="1.6"/>
+<text x="250.0" y="302.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#6b4e00">Selector present and single?</text>
+<polyline points="250.0,324 250.0,356" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="253.0" y="331" width="29.200000000000003" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="258.0" y="344" text-anchor="start" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">yes</text>
+<rect x="540" y="277.5" width="330" height="41" rx="20.5" fill="#fff1f0" stroke="#d64545" stroke-width="1.6"/>
+<text x="705.0" y="293.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#d64545">TO THE DLQ TOPIC WITH REASON</text>
+<text x="705.0" y="312.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" font-weight="600" fill="#9b1c1c">SELECTOR_MISSING or SELECTOR_REPEATED</text>
+<polyline points="410,298.0 540,298.0" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="463.6" y="277.0" width="22.8" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="475.0" y="290.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">no</text>
+<rect x="90" y="356" width="320" height="52" rx="10" fill="#fffbea" stroke="#d4a017" stroke-width="1.6"/>
+<text x="250.0" y="386.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#6b4e00">First matching case (or default)?</text>
+<polyline points="250.0,408 250.0,440" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="253.0" y="415" width="42.0" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="258.0" y="428" text-anchor="start" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">found</text>
+<rect x="540" y="361.5" width="330" height="41" rx="20.5" fill="#fff1f0" stroke="#d64545" stroke-width="1.6"/>
+<text x="705.0" y="377.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#d64545">TO THE DLQ TOPIC WITH REASON</text>
+<text x="705.0" y="396.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" font-weight="600" fill="#9b1c1c">SELECTOR_UNKNOWN</text>
+<polyline points="410,382.0 540,382.0" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="457.2" y="361.0" width="35.6" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="475.0" y="374.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">none</text>
+<rect x="90" y="440" width="320" height="52" rx="10" fill="#ffffff" stroke="#1f2937" stroke-width="1.6"/>
+<text x="250.0" y="470.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#111827">Destination topic and its schema</text>
+<polyline points="250.0,492 250.0,524" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="90" y="524" width="320" height="52" rx="10" fill="#fffbea" stroke="#d4a017" stroke-width="1.6"/>
+<text x="250.0" y="546.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#6b4e00">Convert recordPath by the schema</text>
+<text x="250.0" y="563.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">renames · types · defaults</text>
+<polyline points="250.0,576 250.0,608" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="253.0" y="583" width="22.8" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="258.0" y="596" text-anchor="start" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">ok</text>
+<rect x="540" y="521.0" width="330" height="58" rx="24" fill="#fff1f0" stroke="#d64545" stroke-width="1.6"/>
+<text x="705.0" y="537.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#d64545">TO THE DLQ TOPIC WITH REASON</text>
+<text x="705.0" y="556.0" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" font-weight="600" fill="#9b1c1c">RECORD_PATH_NOT_FOUND, FIELD_MISSING,</text>
+<text x="705.0" y="573.0" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" font-weight="600" fill="#9b1c1c">VALUE_INVALID or SHAPE_INVALID</text>
+<polyline points="410,550.0 540,550.0" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="454.0" y="529.0" width="42.0" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="475.0" y="542.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">error</text>
+<rect x="90" y="608" width="320" height="52" rx="10" fill="#fffbea" stroke="#d4a017" stroke-width="1.6"/>
+<text x="250.0" y="638.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#6b4e00">Unused XML values?</text>
+<polyline points="250.0,660 250.0,692" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="253.0" y="667" width="144.4" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="258.0" y="680" text-anchor="start" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">none, drop or capture</text>
+<rect x="540" y="613.5" width="330" height="41" rx="20.5" fill="#fff1f0" stroke="#d64545" stroke-width="1.6"/>
+<text x="705.0" y="629.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#d64545">TO THE DLQ TOPIC WITH REASON</text>
+<text x="705.0" y="648.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" font-weight="600" fill="#9b1c1c">UNKNOWN_FIELDS</text>
+<polyline points="410,634.0 540,634.0" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="450.8" y="613.0" width="48.400000000000006" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="475.0" y="626.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">strict</text>
+<rect x="90" y="692" width="320" height="52" rx="10" fill="#fffbea" stroke="#d4a017" stroke-width="1.6"/>
+<text x="250.0" y="722.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#6b4e00">Key from the XML?</text>
+<polyline points="250.0,744 250.0,776" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="253.0" y="751" width="112.4" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="258.0" y="764" text-anchor="start" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">not set, or once</text>
+<rect x="540" y="697.5" width="330" height="41" rx="20.5" fill="#fff1f0" stroke="#d64545" stroke-width="1.6"/>
+<text x="705.0" y="713.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#d64545">TO THE DLQ TOPIC WITH REASON</text>
+<text x="705.0" y="732.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" font-weight="600" fill="#9b1c1c">KEY_MISSING or KEY_REPEATED</text>
+<polyline points="410,718.0 540,718.0" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="409.2" y="697.0" width="131.60000000000002" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="475.0" y="710.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">missing or repeated</text>
+<rect x="90" y="776" width="320" height="52" rx="10" fill="#fffbea" stroke="#d4a017" stroke-width="1.6"/>
+<text x="250.0" y="806.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#6b4e00">Fits the destination?</text>
+<polyline points="250.0,828 250.0,860" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="253.0" y="835" width="29.200000000000003" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="258.0" y="848" text-anchor="start" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">yes</text>
+<rect x="540" y="781.5" width="330" height="41" rx="20.5" fill="#fff1f0" stroke="#d64545" stroke-width="1.6"/>
+<text x="705.0" y="797.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#d64545">TO THE DLQ TOPIC WITH REASON</text>
+<text x="705.0" y="816.5" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" font-weight="600" fill="#9b1c1c">OUTPUT_TOO_LARGE</text>
+<polyline points="410,802.0 540,802.0" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="463.6" y="781.0" width="22.8" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="475.0" y="794.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">no</text>
+<rect x="90" y="860" width="320" height="52" rx="24" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.6"/>
+<text x="250.0" y="890.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#1e3a8a">Avro record on the destination topic</text>
+<polyline points="90,214.0 45,214.0 45,466.0 90,466.0" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="20.799999999999997" y="327.0" width="48.400000000000006" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="45" y="340.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">direct</text>
+<line x1="20" y1="950" x2="880" y2="950" stroke="#e5e7eb" stroke-width="1"/>
+<rect x="20" y="964" width="18" height="14" rx="7" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.4"/>
+<text x="46" y="976" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Kafka topic</text>
+<rect x="139.5" y="964" width="18" height="14" rx="4" fill="#fffbea" stroke="#d4a017" stroke-width="1.4"/>
+<text x="165.5" y="976" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Check inside graxa-convert</text>
+<rect x="356.5" y="964" width="18" height="14" rx="7" fill="#fff1f0" stroke="#d64545" stroke-width="1.4"/>
+<text x="382.5" y="976" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Dead letter queue (a Kafka topic)</text>
+<rect x="619.0" y="964" width="18" height="14" rx="4" fill="#ffffff" stroke="#1f2937" stroke-width="1.4"/>
+<text x="645.0" y="976" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Step inside graxa-convert</text></svg>

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 782" width="1180" height="782" role="img" aria-label="DLQ lifecycle: the graxa-convert Kafka Streams app sends a failing record to the graxa.dlq topic with its source and reason; an operator browses it in the graxa-dlq web app, fixes the cause and re-drives the same bytes to the input topic in one transaction, recorded in the graxa.dlq-audit topic; graxa-convert then converts it or sends it back with the lineage kept"><title>DLQ lifecycle: the graxa-convert Kafka Streams app sends a failing record to the graxa.dlq topic with its source and reason; an operator browses it in the graxa-dlq web app, fixes the cause and re-drives the same bytes to the input topic in one transaction, recorded in the graxa.dlq-audit topic; graxa-convert then converts it or sends it back with the lineage kept</title><defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker></defs><rect width="1180" height="782" rx="12" fill="#ffffff"/><rect x="15" y="20" width="150" height="56" rx="10" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.6"/>
+<text x="90.0" y="36" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#9ca3af">YOUR APP</text>
+<text x="90.0" y="62.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#374151">Producer</text>
+<line x1="90" y1="84" x2="90" y2="725" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="180" y="20" width="150" height="64" rx="24" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.6"/>
+<text x="255.0" y="36" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#4c6ef5">KAFKA TOPIC</text>
+<text x="255.0" y="58.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#1e3a8a">Input topic</text>
+<text x="255.0" y="75.0" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#4b5563">XML</text>
+<line x1="255" y1="84" x2="255" y2="725" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="345" y="20" width="150" height="56" rx="10" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.6"/>
+<text x="420.0" y="36" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#0f766e">KAFKA STREAMS APP</text>
+<text x="420.0" y="62.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#134e4a">graxa-convert</text>
+<line x1="420" y1="84" x2="420" y2="725" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="510" y="20" width="150" height="56" rx="24" fill="#fff1f0" stroke="#d64545" stroke-width="1.6"/>
+<text x="585.0" y="36" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#d64545">DLQ TOPIC</text>
+<text x="585.0" y="62.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#9b1c1c">graxa.dlq</text>
+<line x1="585" y1="84" x2="585" y2="725" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="675" y="20" width="150" height="56" rx="10" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.6"/>
+<text x="750.0" y="36" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#9ca3af">PERSON</text>
+<text x="750.0" y="62.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#374151">Operator</text>
+<line x1="750" y1="84" x2="750" y2="725" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="840" y="20" width="150" height="56" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="915.0" y="36" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#7c3aed">WEB APP</text>
+<text x="915.0" y="62.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#4c1d95">graxa-dlq</text>
+<line x1="915" y1="84" x2="915" y2="725" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="1005" y="20" width="150" height="56" rx="24" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.6"/>
+<text x="1080.0" y="36" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#4c6ef5">KAFKA TOPIC</text>
+<text x="1080.0" y="62.5" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#1e3a8a">graxa.dlq-audit</text>
+<line x1="1080" y1="84" x2="1080" y2="725" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="4 4"/>
+<polyline points="90,142 251,142" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="125.9" y="117" width="93.2" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="172.5" y="130" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">1. XML record</text>
+<polyline points="255,191 416,191" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="300.5" y="166" width="74.0" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="337.5" y="179" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">2. consume</text>
+<polyline points="420,255 581,255" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="315.1" y="215" width="374.8" height="36" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="502.5" y="228" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">3. original key, XML and headers</text>
+<text x="502.5" y="243" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">+ __dlq.errors.* (source) + __dlq.graxa.errors.* (reason)</text>
+<polyline points="750,304 911,304" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="661.1" y="279" width="342.8" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="832.5" y="292" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">4. sign in through the OIDC proxy (X-Forwarded-User)</text>
+<polyline points="915,368 589,368" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="649.0" y="328" width="202.0" height="36" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="750.0" y="341" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">5. browse committed records:</text>
+<text x="750.0" y="356" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">filter by reason, source, time</text>
+<rect x="360" y="389" width="450" height="34" rx="8" fill="#fffbea" stroke="#d4a017" stroke-width="1.4"/>
+<text x="585.0" y="411" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#6b4e00">fix the cause: route, schema or downstream system</text>
+<polyline points="750,467 911,467" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="725.1" y="442" width="214.8" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="832.5" y="455" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">6. re-drive the selected records</text>
+<polyline points="915,531 259,531" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="359.2" y="491" width="451.6" height="36" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="585.0" y="504" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">7. same bytes in one transaction: error headers removed,</text>
+<text x="585.0" y="519" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">__dlq.graxa.redrive.* added (count, from, by, at, original.timestamp)</text>
+<polyline points="915,580 1076,580" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="845.3" y="555" width="304.40000000000003" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="997.5" y="568" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">8. who re-drove what, and where Kafka wrote it</text>
+<polyline points="255,629 416,629" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="281.3" y="604" width="112.4" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="337.5" y="617" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">9. consume again</text>
+<polyline points="420,672 460,672 460,694 424,694" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
+<rect x="465" y="673" width="381.20000000000005" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
+<text x="470" y="686" text-anchor="start" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">10. converts now, or back to the DLQ with the lineage kept</text>
+<line x1="20" y1="740" x2="1160" y2="740" stroke="#e5e7eb" stroke-width="1"/>
+<rect x="20" y="754" width="18" height="14" rx="4" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.4"/>
+<text x="46" y="766" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Outside Kafka: people, files, systems</text>
+<rect x="308.5" y="754" width="18" height="14" rx="7" fill="#eef2ff" stroke="#4c6ef5" stroke-width="1.4"/>
+<text x="334.5" y="766" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Kafka topic</text>
+<rect x="428.0" y="754" width="18" height="14" rx="4" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.4"/>
+<text x="454.0" y="766" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Kafka Streams app</text>
+<rect x="586.5" y="754" width="18" height="14" rx="7" fill="#fff1f0" stroke="#d64545" stroke-width="1.4"/>
+<text x="612.5" y="766" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Dead letter queue (a Kafka topic)</text>
+<rect x="849.0" y="754" width="18" height="14" rx="4" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="875.0" y="766" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Web app</text></svg>

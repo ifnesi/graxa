@@ -18,7 +18,7 @@
   ],
   "requirements": [
     "Java 21 or later on the Connect worker",
-    "Confluent Platform 8.4.0 (other versions unverified)"
+    "Tested on Confluent Platform 8.4.0 (other versions unverified)"
   ],
   "tags": ["xml", "xsd", "avro", "smt"]
 }

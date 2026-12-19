@@ -117,7 +117,7 @@ val pluginZip = tasks.register<Zip>("pluginZip") {
             from(pluginLibs)
             from(xercesRepacked)
         }
-        into("doc") { from(rootProject.file("LICENSE")) }
+        into("doc") { from(rootProject.file("LICENSE"), "README.md") }
     }
 }
 
@@ -183,6 +183,7 @@ val verifyPlugin = tasks.register("verifyPlugin") {
                 check(!tags.isNullOrEmpty() && tags.all { it is String }) { "manifest tags: needs a list of strings" }
             }
             check("$root/doc/LICENSE" in names) { "missing doc/LICENSE" }
+            check("$root/doc/README.md" in names) { "missing doc/README.md" }
 
             // lib/: exact inventory, graxa versions, nothing that must be absent.
             val libEntries = names.filter { it.startsWith("$root/lib/") && !it.endsWith("/") }

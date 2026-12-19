@@ -5,23 +5,7 @@ Installs [graxa-convert](../../graxa-convert/README.md) (XML to Avro with Kafka 
 can run both apps or only one: for example one release per converter `applicationId`, and one
 Gx DLQ Manager for all their DLQs.
 
-```mermaid
-flowchart LR
-    user(["Operator"]) --> ing["Ingress or Route"]
-    ing --> svc["Service graxa-dlq"]
-    subgraph dlqpod ["Pod graxa-dlq"]
-        proxy["login proxy<br/>oauth2-proxy or OpenShift OAuth"] -- "127.0.0.1:8080<br/>X-Forwarded-User" --> app["graxa-dlq"]
-    end
-    svc --> proxy
-    subgraph convpod ["Pods graxa-convert"]
-        conv["graxa-convert"]
-    end
-    cm[("ConfigMap<br/>routes.yaml")] --> conv
-    sec[("Secret<br/>kafka.properties<br/>schema-registry.properties")] --> conv
-    sec2[("Secret<br/>kafka.properties")] --> app
-    conv <--> kafka[("Kafka and<br/>Schema Registry")]
-    app <--> kafka
-```
+![Helm deployment on Kubernetes: users reach the graxa-dlq web app through an Ingress or Route, a Service and a login proxy container in the same pod; the graxa-convert Kafka Streams app reads its routes from a ConfigMap; both read client settings from Secrets and talk to Kafka and Schema Registry](../../docs/helm-deployment.svg)
 
 The chart creates Deployments, ConfigMaps, the Service, a ServiceAccount and, if you turn
 them on, an Ingress, an OpenShift Route and a NetworkPolicy. It does **not** create topics,
