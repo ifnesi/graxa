@@ -5,3 +5,4 @@ vol/
 **/node_modules/
 graxa-dlq/src/main/frontend/generated/
 **/.DS_Store
+.tmp/

@@ -1,9 +1,12 @@
 # Local test environment for Graxa against Confluent Platform.
 # Broker (KRaft), Schema Registry, Control Center (with Prometheus and Alertmanager, config in
-# ./vol/config), the example topics and schemas, graxa-convert and graxa-dlq.
+# ./vol/config), the example topics and schemas, graxa-convert, graxa-dlq and a Connect worker with
+# the graxa-smt plugin (examples/connect/README.md).
 #
 #   docker compose up -d --build                  # everything; Control Center http://localhost:9021,
-#                                                 # Gx DLQ Manager http://localhost:8080 (user local-tester)
+#                                                 # Gx DLQ Manager http://localhost:8080 (user local-tester),
+#                                                 # Connect REST http://localhost:8083
+#   docker compose up -d --force-recreate graxa-smt-plugin connect   # after changing graxa-smt
 #   docker compose up -d graxa-topics graxa-schemas   # just the cluster + example topics/schemas
 #                                                 # (then scripts/run-app.sh runs graxa-convert locally)
 #
@@ -131,6 +134,7 @@ services:
     environment:
       CONTROL_CENTER_BOOTSTRAP_SERVERS: 'broker:29092'
       CONTROL_CENTER_SCHEMA_REGISTRY_URL: "http://schema-registry:8081"
+      CONTROL_CENTER_CONNECT_CONNECT-DEFAULT_CLUSTER: "http://connect:8083"
       CONTROL_CENTER_REPLICATION_FACTOR: 1
       CONTROL_CENTER_INTERNAL_TOPICS_PARTITIONS: 1
       CONTROL_CENTER_MONITORING_INTERCEPTOR_TOPIC_PARTITIONS: 1
@@ -161,6 +165,13 @@ services:
         # The DLQ must accept the original XML plus error headers (graxa-convert checks at startup).
         create --topic graxa.dlq --partitions 1 --config max.message.bytes=1179648 --config retention.ms=604800000
         create --topic graxa.dlq-audit --partitions 1 --config cleanup.policy=compact,delete --config retention.ms=1209600000
+        # The Connect demo (examples/connect/README.md): source outputs, the sink's DLQ and HTTP reporter topics.
+        for t in connect.logistics.shipment-events connect.payments.credit-transfers; do
+          create --topic "$$t" --partitions 3
+        done
+        for t in connect.dlq connect.http.success connect.http.errors; do
+          create --topic "$$t" --partitions 1
+        done
 
   # The example value schemas (examples/schemas/<subject>.avsc), registered once.
   graxa-schemas:
@@ -231,6 +242,106 @@ services:
       SERVER_ADDRESS: 0.0.0.0             # no authenticating proxy in this demo: never do this in production
       MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
       GRAXA_KAFKA_BOOTSTRAP_SERVERS: broker:29092
+
+  # The SpoolDir folders on the shared volume, owned by the worker's user (appuser, 1000), created once.
+  graxa-spooldir:
+    image: confluentinc/cp-server-connect:${CP_VERSION:-8.4.0}
+    container_name: graxa-spooldir
+    user: root
+    volumes:
+      - spooldir:/data
+    entrypoint: ["bash", "-ec"]
+    command:
+      - |
+        for feed in logistics payments; do
+          for dir in staging input finished error; do mkdir -p "/data/$$feed/$$dir"; done
+        done
+        chown -R appuser:appuser /data
+
+  # Builds the graxa-smt plugin zip from a copy of this repository (no Java needed on the host), with
+  # its offline checks, into the graxa-plugins volume. registryTest is left to CI (needs a Schema Registry).
+  graxa-smt-plugin:
+    image: gradle:9.9.4-jdk21-noble
+    container_name: graxa-smt-plugin
+    volumes:
+      - .:/src:ro
+      - graxa-plugins:/plugins
+      - gradle-cache:/home/gradle/.gradle
+    entrypoint: ["bash", "-ec"]
+    command:
+      - |
+        set -o pipefail   # a failed copy must fail the build, not build from half a repository
+        rm -rf /tmp/work && mkdir /tmp/work
+        tar -C /src --exclude=./.git --exclude=./.tmp --exclude=./vol --exclude=./build \
+            --exclude='./*/build' --exclude='*/.gradle' --exclude='*/node_modules' -cf - . | tar -C /tmp/work -xf -
+        cd /tmp/work
+        ./gradlew --no-daemon -q :graxa-smt:test :graxa-smt:verifyPlugin :graxa-smt:packagedPluginTest
+        rm -f /plugins/*.zip
+        cp graxa-smt/build/plugin/graxa-graxa-smt-*.zip /plugins/
+        ls /plugins
+
+  # Connect worker with graxa-smt, SpoolDir and the HTTP Sink (examples/connect/README.md). The plugin is
+  # installed when the container is created: after changing graxa-smt, rebuild and reinstall it with
+  #   docker compose up -d --force-recreate graxa-smt-plugin connect
+  connect:
+    image: confluentinc/cp-server-connect:${CP_VERSION:-8.4.0}
+    hostname: connect
+    container_name: connect
+    depends_on:
+      graxa-topics:
+        condition: service_completed_successfully
+      graxa-spooldir:
+        condition: service_completed_successfully
+      graxa-smt-plugin:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_started
+    ports:
+      - "8083:8083"
+    volumes:
+      - graxa-plugins:/plugins/graxa-smt:ro   # the zip graxa-smt-plugin built and verified
+      - ./examples/logistics/xsd:/xsd:ro   # the XSD with its import and include, same path on every worker
+      - spooldir:/data                     # SpoolDir folders (graxa-spooldir)
+    environment:
+      CONNECT_BOOTSTRAP_SERVERS: broker:29092
+      CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      CONNECT_GROUP_ID: graxa-connect
+      CONNECT_CONFIG_STORAGE_TOPIC: _graxa-connect-configs
+      CONNECT_OFFSET_STORAGE_TOPIC: _graxa-connect-offsets
+      CONNECT_STATUS_STORAGE_TOPIC: _graxa-connect-status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      # Defaults only: every demo connector states its own converters.
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.converters.ByteArrayConverter
+      CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/confluent-hub-components
+      CONNECT_LOG4J_LOGGERS: org.reflections=ERROR
+    # Install the connectors and the graxa-smt zip as a user would, then start the worker.
+    command:
+      - bash
+      - -ec
+      - |
+        zip=$$(ls /plugins/graxa-smt/graxa-graxa-smt-*.zip 2>/dev/null | head -1)
+        [ -n "$$zip" ] || { echo "graxa-smt zip missing: see the graxa-smt-plugin service" >&2; exit 1; }
+        confluent-hub install --no-prompt confluentinc/kafka-connect-spooldir:2.0.72
+        confluent-hub install --no-prompt confluentinc/kafka-connect-http:1.7.15
+        confluent-hub install --no-prompt "$$zip"
+        exec /etc/confluent/docker/run
+    healthcheck:
+      # The image has no curl: a plain HTTP request through bash.
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/localhost/8083 && printf 'GET /connectors HTTP/1.0\r\n\r\n' >&3 && head -1 <&3 | grep -q ' 200 '
+      interval: 5s
+      retries: 60
+
+volumes:
+  spooldir:
+  graxa-plugins:
+  gradle-cache:
 
 networks:
   default:
