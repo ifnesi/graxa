@@ -16,12 +16,33 @@ class MessagesView extends TopicView {
     private final ComboBox<String> reason = new ComboBox<>("Reason");
     private final ComboBox<String> source = new ComboBox<>("Source topic");
     private final TextField key = new TextField("Key contains");
-    private final Deque<Map<Integer, Long>> previous = new ArrayDeque<>();
-    private Map<Integer, Long> cursor = Map.of();
+    private DlqBrowser.Index index;
+    private int pageIndex;
+    /** Set by page navigation: the next load reuses the count instead of counting again. */
+    private boolean keepIndex;
+    /** Set by Count more: the next load continues the count, inside the guarded load. */
+    private boolean countMore;
+    /** keepIndex and countMore as the current load took them (see startLoad). */
+    private boolean loadKeeps, loadCountsMore;
+    /** True after Count more: auto-refresh would throw that progress away. */
+    private boolean expanded;
     private DlqBrowser.Search query;
     private DlqBrowser.Page currentPage;
     private final Set<String> sources = new TreeSet<>();
     private boolean selected;
+    private final Grid<DlqMessage> grid = new Grid<>();
+    /** The rows of the shown page, the grid's items. */
+    private final List<DlqMessage> rows = new ArrayList<>();
+    private Map<DlqMessage, AuditRecord> audits = Map.of();
+    private Map<DlqMessage, MainLayout.Status> states = Map.of();
+    private AccessService.Snapshot check;
+    private boolean writable;
+    private final Span selectionNote = new Span();
+    private final Button all = new Button("Select all on page", e -> grid.asMultiSelect().select(List.copyOf(rows)));
+    private final Button drive = new Button("Re-drive (0)", e -> app.confirm(List.copyOf(grid.getSelectedItems())));
+    private final Button archive = new Button("Archive (0)", e -> app.confirmArchive(List.copyOf(grid.getSelectedItems()), true));
+    private final Button unarchive = new Button("Unarchive (0)", e -> app.confirmArchive(grid.getSelectedItems().stream()
+            .filter(m -> archived(audits.get(m))).toList(), false));
 
     MessagesView(MainLayout app, DlqProperties.Dlq dlq) {
         super(app, dlq, Preferences.MESSAGES_SORT);
@@ -46,44 +67,15 @@ class MessagesView extends TopicView {
         source.addValueChangeListener(e -> runSearch());
         autoSearch(key);
         filters.add(status, reason, source, key, refresh);
+        buildGrid();
     }
 
-    @Override void clearResults() {
-        super.clearResults();
-        currentPage = null;
-        selected = false;
-    }
-
-    @Override boolean idle() { return previous.isEmpty() && !selected; }
-
-    @Override void reset() { previous.clear(); cursor = Map.of(); query = null; }
-
-    @Override void display(AccessService.Snapshot check, long request, boolean redraw) {
-        if (!check.permission(dlq.topic()).read()) {
-            notices.add(MainLayout.banner("Cannot read " + dlq.topic() + ". Check the topic and Read ACL for "
-                    + app.config.kafka().label() + "."));
-            return;
-        }
-        if (query == null) query = new DlqBrowser.Search(from(), to(), reason.getValue(), source.getValue(), key.getValue(), status.getValue());
-        var page = redraw ? currentPage : app.browser.page(dlq.topic(), query, cursor);
-        if (!current(request) || page == null) return;
-        currentPage = page;
-        if (sources.addAll(page.sources())) source.getDataProvider().refreshAll();
-        if (dlq.allowedTargets().isEmpty()) notices.add(MainLayout.banner(MainLayout.REDRIVE_OFF));
-        var rows = page.messages();
-        var audits = new HashMap<DlqMessage, AuditRecord>();
-        var states = new HashMap<DlqMessage, MainLayout.Status>();
-        for (var m : rows) {
-            var previous = app.audit.find(dlq.topic(), m.record().partition(), m.record().offset());
-            if (previous != null) audits.put(m, previous);
-            states.put(m, app.status(m, check, previous));
-        }
-        var grid = new Grid<DlqMessage>();
+    /** The grid and its actions, built once: each load only replaces the rows (see display). */
+    private void buildGrid() {
         grid.setSizeFull();
         grid.setSelectionMode(Grid.SelectionMode.MULTI);
         var selection = (GridMultiSelectionModel<DlqMessage>) grid.getSelectionModel();
         selection.setSelectAllCheckboxVisibility(GridMultiSelectionModel.SelectAllCheckboxVisibility.HIDDEN);
-        boolean writable = app.canArchive(check, dlq.topic());
         grid.setItemSelectableProvider(m -> writable);
         grid.setPartNameGenerator(m -> dlq.allowedTargets().isEmpty() || states.get(m).selectable() ? null : "blocked");
         grid.addComponentColumn(m -> app.badges(states.get(m), audits.get(m))).setKey("status").setHeader("Status")
@@ -104,54 +96,157 @@ class MessagesView extends TopicView {
         // Without detail headers (a share group DLQ) there is no reason or destination to show.
         grid.getColumnByKey("reason").setVisible(dlq.errorHeaderPrefix() != null);
         grid.getColumnByKey("target").setVisible(dlq.errorHeaderPrefix() != null);
-        // Display order is independent of the offset cursor used by the next scan.
-        grid.setItems(rows.stream().sorted(Comparator
-                .comparingLong((DlqMessage m) -> m.record().timestamp()).reversed()).toList());
+        grid.setItems(rows);
         sortableHeaders(grid);
         grid.addItemClickListener(e -> {
             if (e.getColumn() != null) app.open(e.getItem().location(), null);
         });
-
-        var summary = new Span();
-        var drive = new Button("Re-drive (0)", e -> app.confirm(List.copyOf(grid.getSelectedItems())));
         drive.addClassName("primary");
-        var archive = new Button("Archive (0)", e -> app.confirmArchive(List.copyOf(grid.getSelectedItems()), true));
-        var unarchive = new Button("Unarchive (0)", e -> app.confirmArchive(grid.getSelectedItems().stream()
-                .filter(m -> archived(audits.get(m))).toList(), false));
-        for (var action : List.of(drive, archive, unarchive)) action.setEnabled(false);
-        var all = new Button("Select all on page", e -> grid.asMultiSelect().select(rows));
-        all.setEnabled(writable && !rows.isEmpty());
-        grid.addSelectionListener(e -> {
-            var selected = e.getAllSelectedItems();
-            this.selected = !selected.isEmpty();
-            int count = selected.size();
-            var eligible = selected.stream().filter(m -> states.get(m).selectable()).toList();
-            long defaults = eligible.stream().filter(m -> !audits.containsKey(m) || !audits.get(m).redriven()).count();
-            long archived = selected.stream().filter(m -> archived(audits.get(m))).count();
-            int limit = app.config.ui().maxRedrive();
-            summary.setText(count > limit ? "Maximum " + limit + " per action" : "");
-            drive.setText(defaults == 0 && !eligible.isEmpty() ? "Re-drive again (" + eligible.size() + ")"
-                    : "Re-drive (" + defaults + ")");
-            archive.setText("Archive (" + count + ")");
-            unarchive.setText("Unarchive (" + archived + ")");
-            drive.setEnabled(app.usable(check) && !eligible.isEmpty());
-            archive.setEnabled(writable && count > archived && count <= limit);
-            unarchive.setEnabled(writable && archived > 0 && archived <= limit);
-        });
-        var actions = new Div(all, new Button("Clear", e -> grid.deselectAll()), summary, drive, archive, unarchive);
+        grid.addSelectionListener(e -> updateActions(e.getAllSelectedItems()));
+        updateActions(Set.of());
+        var actions = new Div(all, new Button("Clear", e -> grid.deselectAll()), selectionNote, drive, archive, unarchive);
         actions.addClassName("actions");
         body.add(actions, grid);
-        footer.add(new Span("Page " + (previous.size() + 1) + " · " + rows.size() + (rows.size() == 1 ? " message" : " messages")));
-        if (!previous.isEmpty()) footer.add(new Button("Previous page", e -> {
-            cursor = previous.pop();
-            load();
-        }));
-        if (page.scanLimitAt() != null) footer.add(new Span("Scanned up to " + app.time(page.scanLimitAt()) + ". Continue?"));
-        if (!page.next().isEmpty()) footer.add(new Button(page.scanLimitAt() == null ? "Next page" : "Continue", e -> {
-            previous.push(cursor);
-            cursor = page.next();
-            load();
-        }));
+    }
+
+    private void updateActions(Set<DlqMessage> chosen) {
+        selected = !chosen.isEmpty();
+        int count = chosen.size();
+        var eligible = chosen.stream().filter(m -> states.get(m).selectable()).toList();
+        long defaults = eligible.stream().filter(m -> !audits.containsKey(m) || !audits.get(m).redriven()).count();
+        long archived = chosen.stream().filter(m -> archived(audits.get(m))).count();
+        int limit = app.config.ui().maxRedrive();
+        selectionNote.setText(count > limit ? "Maximum " + limit + " per action" : "");
+        drive.setText(defaults == 0 && !eligible.isEmpty() ? "Re-drive again (" + eligible.size() + ")"
+                : "Re-drive (" + defaults + ")");
+        archive.setText("Archive (" + count + ")");
+        unarchive.setText("Unarchive (" + archived + ")");
+        drive.setEnabled(check != null && app.usable(check) && !eligible.isEmpty());
+        archive.setEnabled(writable && count > archived && count <= limit);
+        unarchive.setEnabled(writable && archived > 0 && archived <= limit);
+        all.setEnabled(writable && !rows.isEmpty());
+    }
+
+    @Override void clearResults() {
+        super.clearResults();
+        currentPage = null;
+        grid.deselectAll();
+        rows.clear();
+        audits = Map.of();
+        states = Map.of();
+        grid.getDataProvider().refreshAll();
+    }
+
+    /**
+     * A load other than a time-zone redraw drops the selection and the cached page, so a load
+     * that fails leaves neither behind. Count more keeps the page: it shows it again if it fails.
+     */
+    @Override void startLoad() {
+        // Take the one-shot requests now, so a load that stops early cannot leave them for the next.
+        loadKeeps = keepIndex;
+        loadCountsMore = countMore;
+        keepIndex = countMore = false;
+        grid.deselectAll();
+        if (!loadCountsMore) currentPage = null;
+    }
+
+    @Override boolean idle() { return !selected && !expanded; }
+
+    @Override void reset() { refreshResults(); pageIndex = 0; }
+
+    @Override void refreshResults() { index = null; query = null; expanded = false; }
+
+    private void go(int page) {
+        pageIndex = page;
+        keepIndex = true;
+        load();
+    }
+
+    @Override void display(AccessService.Snapshot check, long request, boolean redraw) {
+        // A redraw after a failed load has no page to show again: load it instead.
+        if (redraw && (currentPage == null || index == null)) redraw = false;
+        if (!check.permission(dlq.topic()).read()) {
+            notices.add(MainLayout.banner("Cannot read " + dlq.topic() + ". Check the topic and Read ACL for "
+                    + app.config.kafka().label() + "."));
+            return;
+        }
+        if (query == null) query = new DlqBrowser.Search(from(), to(), reason.getValue(), source.getValue(), key.getValue(), status.getValue());
+        // A new search or a refresh after an action counts again; moving between pages does not.
+        DlqBrowser.Page page = null;
+        boolean failed = false;
+        if (!redraw && loadCountsMore && index != null) {
+            // One step: the longer count and its page replace the shown ones only if both succeed.
+            try {
+                var next = app.browser.index(dlq.topic(), query, index);
+                int at = Math.min(pageIndex, next.starts().size() - 1);
+                page = read(next, at);
+                index = next;
+                pageIndex = at;
+                expanded = true;
+            } catch (RuntimeException failure) {
+                if (!current(request)) return;
+                notices.add(MainLayout.banner("Cannot count more of " + dlq.topic() + " (" + failure.getClass().getSimpleName()
+                        + "). Try Count more again shortly."));
+                failed = true;   // keep the page and its count on show
+            }
+        } else if (!redraw && (index == null || !loadKeeps)) {
+            index = app.browser.index(dlq.topic(), query, null);
+        }
+        pageIndex = Math.min(pageIndex, index.starts().size() - 1);
+        if (page == null) page = (redraw || failed) && currentPage != null ? currentPage : read(index, pageIndex);
+        if (!current(request) || page == null) return;
+        currentPage = page;
+        if (sources.addAll(index.sources()) | sources.addAll(page.sources())) source.getDataProvider().refreshAll();
+        if (dlq.allowedTargets().isEmpty()) notices.add(MainLayout.banner(MainLayout.REDRIVE_OFF));
+        var audits = new HashMap<DlqMessage, AuditRecord>();
+        var states = new HashMap<DlqMessage, MainLayout.Status>();
+        for (var m : page.messages()) {
+            var previous = app.audit.find(dlq.topic(), m.record().partition(), m.record().offset());
+            if (previous != null) audits.put(m, previous);
+            states.put(m, app.status(m, check, previous));
+        }
+        // Update the grid in place: its sort, column widths and scroll position stay as they are.
+        this.audits = audits;
+        this.states = states;
+        this.check = check;
+        writable = app.canArchive(check, dlq.topic());
+        rows.clear();
+        // Display order is independent of the offset cursor used by the next scan.
+        rows.addAll(page.messages().stream().sorted(Comparator
+                .comparingLong((DlqMessage m) -> m.record().timestamp()).reversed()).toList());
+        grid.getDataProvider().refreshAll();
+        updateActions(grid.getSelectedItems());
+        body.setVisible(true);
+        int size = app.config.ui().pageSize();
+        // Statuses can change between the count and the page.
+        int total = Math.max(index.total(), pageIndex * size + rows.size());
+        footer.add(summary(pageIndex * size, rows.size(), total, index.complete(), "message", "messages"));
+        if (!index.complete()) {
+            var counted = new Span("Counted up to " + app.time(index.scannedUpTo()) + " (" + String.format("%,d", app.config.ui().scanLimit())
+                    + " records per count).");
+            counted.addClassName("page-note");
+            footer.add(counted, new Button("Count more", e -> {
+                countMore = true;
+                load();
+            }));
+        }
+        if (index.starts().size() > 1) footer.add(new Pager(pageIndex, index.starts().size(), this::go));
+    }
+
+    private DlqBrowser.Page read(DlqBrowser.Index counted, int at) {
+        return counted.total() == 0 ? new DlqBrowser.Page(List.of(), Map.of(), null, Set.of())
+                : app.browser.page(dlq.topic(), query, counted.bounds(at));
+    }
+
+    /** "101-200 of 1,234 messages", with "+" while the count is incomplete. */
+    static Span summary(int first, int shown, int total, boolean complete, String one, String many) {
+        String count = String.format("%,d", total) + (complete ? "" : "+");
+        String noun = total == 1 && complete ? one : many;
+        var text = shown == 0 ? (total == 0 && complete ? "No " + many : count + " " + noun)
+                : String.format("%,d-%,d of ", first + 1, first + shown) + count + " " + noun;
+        var span = new Span(text);
+        span.addClassName("page-summary");
+        return span;
     }
 
     private static boolean archived(AuditRecord row) { return row != null && row.archived(); }

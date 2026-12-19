@@ -30,7 +30,7 @@ abstract class TopicView extends Div {
     final Div notices = new Div();
     final Div body = new Div();
     final Div footer = new Div();
-    final Button refresh = new Button(VaadinIcon.REFRESH.create(), e -> runSearch());
+    final Button refresh = new Button(VaadinIcon.REFRESH.create(), e -> rerun());
     private final DateTimePicker from = new DateTimePicker("From");
     private final DateTimePicker to = new DateTimePicker("To");
     /** Rolling windows; ZERO is Custom (the From/To values as entered). */
@@ -136,14 +136,26 @@ abstract class TopicView extends Div {
         return "Last " + d.toMinutes() + " min";
     }
 
+    /** A new search: fresh times, first page. */
     final void runSearch() {
+        advance();
+        reset();
+        load();
+    }
+
+    /** Refresh (the button or auto-refresh): fresh times and results, same page when it still exists. */
+    final void rerun() {
+        advance();
+        refreshResults();
+        load();
+    }
+
+    private void advance() {
         var now = app.clock.instant();
         if (rolling != null) {
             to.setValue(LocalDateTime.ofInstant(now, app.zone));
             from.setValue(LocalDateTime.ofInstant(now.minus(rolling), app.zone));
         } else if (!toEdited) to.setValue(LocalDateTime.ofInstant(now, app.zone));
-        reset();
-        load();
     }
 
     void copyRange(TopicView previous) {
@@ -185,20 +197,36 @@ abstract class TopicView extends Div {
         return d.toMinutes() + " min";
     }
 
-    /** True when an automatic refresh would not undo anything: no selection, first page. */
+    /** True when an automatic refresh would not undo anything: no selection, no extended count. */
     abstract boolean idle();
 
+    /** Back to the first page of a new search. */
     abstract void reset();
+
+    /** Forget the results but keep the page, for a refresh. */
+    abstract void refreshResults();
     abstract void display(AccessService.Snapshot check, long request, boolean redraw);
     final boolean current(long request) { return revision == request; }
     Instant from() { return from.getValue().atZone(app.zone).toInstant(); }
     Instant to() { return to.getValue().atZone(app.zone).toInstant(); }
 
+    /**
+     * Before each load except a time-zone redraw: forget what applied to the shown page only
+     * (the selection), even if this load then fails.
+     */
+    void startLoad() {}
+
+    /** Leaving the tab: forget what it shows. */
     void clearResults() { clearComponents(); }
 
+    /**
+     * Before each load. The results stay in the page and display() updates them in place; they
+     * are hidden only when this load ends without showing them (an error, an invalid range).
+     * Changes made in one request reach the browser together, so nothing flickers.
+     */
     private void clearComponents() {
         revision++;
-        body.removeAll();
+        body.setVisible(false);
         notices.removeAll();
         footer.removeAll();
     }
@@ -208,8 +236,8 @@ abstract class TopicView extends Div {
     final void load() { load(false); }
 
     private void load(boolean redraw) {
-        if (redraw) clearComponents();
-        else clearResults();
+        clearComponents();
+        if (!redraw) startLoad();
         long request = revision;
         var check = app.access.snapshot();
         var problems = new ArrayList<String>();

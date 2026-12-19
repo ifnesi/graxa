@@ -267,18 +267,22 @@ app Write on it. The page shows **No write access** until both are in place.
   second after you stop typing, or immediately on Enter.
 - Each new search moves **To** to the current time until you edit it. Your chosen end time
   then stays fixed across searches and tab changes.
-- The round arrow (**Refresh**) at the end of the filter bar repeats the search from the
-  first page without changing a filter.
+- The round arrow (**Refresh**) at the end of the filter bar repeats the search without
+  changing a filter and stays on the page you are reading (or the last page, if that one no
+  longer exists). Changing a filter or the range starts again at page 1.
 
 ### Auto-refresh
 
 **Auto-refresh** in the account menu repeats that search for the open tab every 5 s, 10 s,
 30 s, 1 min or 5 min (the choices come from `ui.auto-refresh-options`; default **Off**). It
 is one setting for both tabs: only the tab you are looking at refreshes, and your choice is
-remembered in this browser. To never undo your work, it **pauses** while rows are selected,
-a later page is shown, the message drawer is open or a confirmation dialog is open, and
-resumes on its own afterwards. A fixed **To** time stays fixed, so set none if you want new
-messages to appear. Each refresh scans the DLQ again (up to `ui.scan-limit` records), so
+remembered in this browser. Like **Refresh**, it stays on the page you are reading. To never
+undo your work, it **pauses** while rows are selected, the message drawer is open or a
+confirmation dialog is open, and resumes on its own once they are cleared or closed. After
+**Count more** it stays paused until you press **Refresh** or change the search, so the
+extended count is not thrown away. A refresh updates the table in place: sort, column widths
+and scroll position stay, and a spinner shows only when it takes a moment. A fixed **To**
+time stays fixed, so set none if you want new messages to appear. Each refresh scans the DLQ again (up to `ui.scan-limit` records), so
 prefer longer intervals on big queues. An open page with auto-refresh on keeps its session
 alive.
 
@@ -290,9 +294,16 @@ alive.
   clears the saved sort and restores the default order. Each tab remembers its own sort
   across searches, refreshes, tab changes and reloads. Pagination still follows the original
   order; each new page is sorted locally.
-- A search stops after `ui.scan-limit` records and offers **Continue**. **Previous page**
-  returns to the preceding cursor, including after **Continue**. A new search clears the list
-  of previous pages.
+- Both tabs show how many entries match (**101-200 of 1,234 messages**) and a pager:
+  **Previous**, the page numbers (the first, the last and the pages around the current one),
+  **Next** and a **Page** list to jump to any page.
+- **Messages** counts the matching DLQ records once per search, reading at most
+  `ui.scan-limit` records. When it stops early the total reads **1,234+** and **Count more**
+  continues from there. A new search, a refresh or an action counts again; moving between
+  pages does not. A page then reads exactly the records the count assigned to it, with no
+  limit of its own, so every counted record can be opened.
+- **History** filters the audit records the app already holds in memory, so its total is
+  always exact and has no scan limit.
 - **Destination** shows the output the converter selected (the `target.topic` error header).
   Re-drive sends the original bytes back to the source topic instead.
 - Hover over **Re-driven** to see who re-drove the record and when, and over **Archived** for
@@ -379,9 +390,13 @@ of the range. Each page scans up to the partition end offsets captured
 at the start of that request. The server compares the next timestamp from each
 partition and preserves offset order within a partition. It checks the time
 range on each record, so a late timestamp cannot hide later offsets with earlier
-timestamps. A later page can contain newer messages. The next cursor
-resumes at each partition's first unconsumed offset, even when no records match
-before `ui.scan-limit`.
+timestamps. A later page can contain newer messages. The count notes, for each
+page, every partition's offset just before the page's first match, and a page
+reads from there to the next page's start (or, on the last page, to where
+counting stopped). So a page opens at its own records, even when they lie past
+`ui.scan-limit` records of non-matching ones, and never shows more than the count
+found. Records that arrive after the count, even in a partition it had finished,
+wait for the next count (**Refresh**).
 
 All sessions share `ui.consumer-pool-size` browsing consumers and one transactional
 producer. Each search or exact read borrows a consumer exclusively. The audit reader
@@ -606,7 +621,7 @@ share group and its delivery count.
 | `ui.archive-note-limit` | 500 | Maximum characters in a plain-text archive note. |
 | `ui.max-redrive` | 500 | Server limit per action. In practice a selection is one page (`ui.page-size`, default 100). |
 | `ui.search-debounce-ms` | 1000 | Delay after the last keystroke in text filters. Enter searches immediately. |
-| `ui.scan-limit` | 20,000 | Records examined across partitions before offering **Continue** |
+| `ui.scan-limit` | 20,000 | Records one Messages count examines before offering **Count more** (pages read only what the count assigned them) |
 | `ui.message-display-limit` | 256 KB | Initial value preview |
 | `ui.pretty-print-limit` | 1 MB | Larger values stay raw |
 | `ui.consumer-pool-size` | 3 | Concurrent browsing and exact reads |

@@ -70,6 +70,32 @@ class DlqBrowser {
         }
     }
 
+    /**
+     * The pages of a search: where each one starts (just before its first match), how many records
+     * match, and where counting stopped. An empty {@code resume} means the count reached the end of
+     * the range; otherwise {@code scannedUpTo} is the last record time it examined.
+     */
+    record Index(List<Map<Integer, Long>> starts, int total, Map<Integer, Long> resume, Instant scannedUpTo,
+                 Set<String> sources, Map<Integer, Long> ends) {
+        boolean complete() { return resume.isEmpty(); }
+
+        /**
+         * The records of page {@code page}: from its start to the next page's start or, on the last page
+         * counted so far, to where counting stopped. Records that arrived after the count are left to
+         * the next count, so a page never shows more than the count found.
+         */
+        Bounds bounds(int page) {
+            var end = page + 1 < starts.size() ? starts.get(page + 1) : complete() ? ends : resume;
+            // A partition missing from a cursor had been read to the end of the count.
+            var full = new HashMap<Integer, Long>(ends);
+            full.putAll(end);
+            return new Bounds(starts.get(page), Map.copyOf(full));
+        }
+    }
+
+    /** Where a page starts, and the offsets it stops before (null: the current end of each partition). */
+    record Bounds(Map<Integer, Long> start, Map<Integer, Long> end) {}
+
     private final DlqProperties config;
     private final ConsumerPool consumers;
 
@@ -99,30 +125,105 @@ class DlqBrowser {
         var dlq = configured(topic);
         if (search.from().isAfter(search.to())) throw new IllegalArgumentException("Invalid time range");
         return consumers.use(consumer -> {
-            var partitions = consumer.partitionsFor(topic).stream()
-                    .map(p -> new TopicPartition(topic, p.partition())).toList();
-            consumer.assign(partitions);
-            var ends = consumer.endOffsets(partitions);
-            Map<TopicPartition, Long> starts = new HashMap<>();
-            if (cursor.isEmpty()) {
-                partitions.forEach(p -> starts.put(p, Math.max(0, search.from().toEpochMilli())));
-                var times = consumer.offsetsForTimes(starts);
-                starts.replaceAll((p, time) -> times.get(p) == null ? ends.get(p) : times.get(p).offset());
-            } else {
-                partitions.forEach(p -> starts.put(p, cursor.getOrDefault(p.partition(), ends.get(p))));
-            }
-            starts.forEach(consumer::seek);
-            return scan(dlq, search, consumer, ends);
+            var ends = seek(consumer, topic, search, cursor);
+            var messages = new ArrayList<DlqMessage>();
+            var walk = walk(dlq, search, consumer, ends, config.ui().scanLimit(), (message, before) -> {
+                messages.add(message);
+                return messages.size() == config.ui().pageSize();
+            });
+            return new Page(List.copyOf(messages), walk.next(), walk.limit(), walk.sources());
         });
     }
 
+    /**
+     * One counted page. The count already read these records within its budget, so the page reads all
+     * of them without a budget of its own, stopping at {@code bounds.end()}: every counted match stays
+     * reachable, and a page never shows more than the count found.
+     */
+    Page page(String topic, Search search, Bounds bounds) {
+        var dlq = configured(topic);
+        if (search.from().isAfter(search.to())) throw new IllegalArgumentException("Invalid time range");
+        return consumers.use(consumer -> {
+            var ends = seek(consumer, topic, search, bounds.start());
+            if (bounds.end() != null)
+                ends.replaceAll((p, end) -> Math.min(end, bounds.end().getOrDefault(p.partition(), end)));
+            var messages = new ArrayList<DlqMessage>();
+            var walk = walk(dlq, search, consumer, ends, Integer.MAX_VALUE, (message, before) -> {
+                messages.add(message);
+                return messages.size() == config.ui().pageSize();
+            });
+            return new Page(List.copyOf(messages), walk.next(), null, walk.sources());
+        });
+    }
+
+    /**
+     * Counts the records that match {@code search} and notes where each page starts, reading at most
+     * {@code ui.scan-limit} records. With {@code previous}, counting continues where it stopped.
+     */
+    Index index(String topic, Search search, Index previous) {
+        var dlq = configured(topic);
+        if (search.from().isAfter(search.to())) throw new IllegalArgumentException("Invalid time range");
+        int size = config.ui().pageSize();
+        var starts = new ArrayList<Map<Integer, Long>>();
+        var sources = new TreeSet<String>();
+        int[] total = {0};
+        var counted = new HashMap<Integer, Long>();
+        if (previous != null) {
+            counted.putAll(previous.ends());
+            if (previous.total() > 0) starts.addAll(previous.starts());
+            sources.addAll(previous.sources());
+            total[0] = previous.total();
+        }
+        return consumers.use(consumer -> {
+            var ends = seek(consumer, topic, search, previous == null ? Map.of() : previous.resume());
+            var walk = walk(dlq, search, consumer, ends, config.ui().scanLimit(), (message, before) -> {
+                if (total[0]++ % size == 0) starts.add(before.get());
+                return false;
+            });
+            sources.addAll(walk.sources());
+            // A partition the previous count finished keeps its end: what was appended to it since
+            // belongs to no counted page, and must not slip into an earlier one.
+            ends.forEach((p, end) -> {
+                if (previous == null || previous.resume().containsKey(p.partition()))
+                    counted.merge(p.partition(), end, Math::max);
+            });
+            if (starts.isEmpty()) starts.add(Map.of());
+            return new Index(List.copyOf(starts), total[0], walk.next(), walk.limit(), Set.copyOf(sources), Map.copyOf(counted));
+        });
+    }
+
+    /** Assigns every partition and seeks to {@code cursor}, or to the start of the range when it is empty. */
+    private Map<TopicPartition, Long> seek(Consumer<byte[], byte[]> consumer, String topic, Search search,
+                                           Map<Integer, Long> cursor) {
+        var partitions = consumer.partitionsFor(topic).stream()
+                .map(p -> new TopicPartition(topic, p.partition())).toList();
+        consumer.assign(partitions);
+        var ends = new HashMap<>(consumer.endOffsets(partitions));
+        Map<TopicPartition, Long> starts = new HashMap<>();
+        if (cursor.isEmpty()) {
+            partitions.forEach(p -> starts.put(p, Math.max(0, search.from().toEpochMilli())));
+            var times = consumer.offsetsForTimes(starts);
+            starts.replaceAll((p, time) -> times.get(p) == null ? ends.get(p) : times.get(p).offset());
+        } else {
+            partitions.forEach(p -> starts.put(p, cursor.getOrDefault(p.partition(), ends.get(p))));
+        }
+        starts.forEach(consumer::seek);
+        return ends;
+    }
+
+    /** Called for each matching record, with the cursor just before it; returns true to stop. */
+    private interface Visitor {
+        boolean visit(DlqMessage message, java.util.function.Supplier<Map<Integer, Long>> before);
+    }
+
+    private record Walk(Map<Integer, Long> next, Instant limit, Set<String> sources) {}
+
     // Keep a head for every unfinished partition before selecting the next timestamp.
     // A poll can advance beyond the page, so resume at the first unconsumed offset.
-    private Page scan(DlqProperties.Dlq dlq, Search search, Consumer<byte[], byte[]> consumer,
-                      Map<TopicPartition, Long> ends) {
+    private Walk walk(DlqProperties.Dlq dlq, Search search, Consumer<byte[], byte[]> consumer,
+                      Map<TopicPartition, Long> ends, int budget, Visitor visitor) {
         var queues = new HashMap<TopicPartition, Queue<ConsumerRecord<byte[], byte[]>>>();
         ends.keySet().forEach(p -> queues.put(p, new ArrayDeque<>()));
-        var messages = new ArrayList<DlqMessage>();
         var check = access.snapshot();
         var sources = new TreeSet<String>();
         int scanned = 0;
@@ -146,20 +247,22 @@ class DlqBrowser {
             var queue = Collections.min(queues.values(), Comparator
                     .comparingLong((Queue<ConsumerRecord<byte[], byte[]>> q) -> q.element().timestamp())
                     .thenComparingInt(q -> q.element().partition()));
-            var message = message(dlq, queue.remove());
+            var record = queue.remove();
+            var message = message(dlq, record);
             if (search.inRange(message.record().timestamp())) {
                 String source = message.source();
                 if (source != null && !source.isBlank()) sources.add(source);
             }
-            if (search.matches(message) && search.status().matches(message, audit, check)) messages.add(message);
-            if (++scanned >= config.ui().scanLimit()) limit = Instant.ofEpochMilli(message.record().timestamp());
-            if (limit != null || messages.size() == config.ui().pageSize()) break;
+            boolean stop = search.matches(message) && search.status().matches(message, audit, check)
+                    && visitor.visit(message, () -> cursor(queues, consumer, record));
+            if (++scanned >= budget) limit = Instant.ofEpochMilli(message.record().timestamp());
+            if (limit != null || stop) break;
         }
         // After a full page, skip only buffered out-of-range records within the scan budget.
         for (var queue : queues.values()) {
             while (limit == null && !queue.isEmpty() && !search.inRange(queue.element().timestamp())) {
                 var skipped = queue.remove();
-                if (++scanned >= config.ui().scanLimit()) limit = Instant.ofEpochMilli(skipped.timestamp());
+                if (++scanned >= budget) limit = Instant.ofEpochMilli(skipped.timestamp());
             }
         }
         var next = new HashMap<Integer, Long>();
@@ -168,7 +271,16 @@ class DlqBrowser {
             if (offset < ends.get(p))
                 next.put(p.partition(), offset);
         });
-        return new Page(List.copyOf(messages), Map.copyOf(next), next.isEmpty() ? null : limit, Set.copyOf(sources));
+        return new Walk(Map.copyOf(next), next.isEmpty() ? null : limit, Set.copyOf(sources));
+    }
+
+    /** The position of every unfinished partition just before {@code record} was taken. */
+    private static Map<Integer, Long> cursor(Map<TopicPartition, Queue<ConsumerRecord<byte[], byte[]>>> queues,
+                                             Consumer<byte[], byte[]> consumer, ConsumerRecord<byte[], byte[]> record) {
+        var cursor = new HashMap<Integer, Long>();
+        queues.forEach((p, q) -> cursor.put(p.partition(), q.isEmpty() ? consumer.position(p) : q.element().offset()));
+        cursor.put(record.partition(), record.offset());
+        return Map.copyOf(cursor);
     }
 
     Optional<DlqMessage> read(String topic, Location location) {

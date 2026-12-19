@@ -1,6 +1,5 @@
 :root {
   --dlq-toolbar-height: 4.75rem;
-  --dlq-loading-cover: color-mix(in srgb, var(--dlq-card) 68%, transparent);
   /* Neutral zinc surfaces, violet accent, crimson-to-gold brand line from the logo. */
   --dlq-brand: linear-gradient(90deg, #b7141f, #e0612a 45%, #f9c523);
   --dlq-accent: #6d28d9;
@@ -102,7 +101,25 @@ vaadin-app-layout::part(content) { height: 100%; box-sizing: border-box; }
 .results { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 12rem; }
 .results:empty, .topic-view > div:empty { display: none; }
 .actions { padding: .75rem 1rem; flex-wrap: wrap; }
-.actions .primary, .pager vaadin-button:first-of-type { margin-left: auto; }
+.actions .primary { margin-left: auto; }
+.pager { flex-wrap: wrap; row-gap: .5rem; }
+.page-summary { font-weight: 600; }
+.page-note { color: var(--dlq-status-muted); font-size: .85rem; }
+.page-nav { margin-left: auto; display: flex; align-items: center; gap: .4rem; padding: .35rem .5rem;
+  background: var(--dlq-card); border: 1px solid var(--dlq-border); border-radius: 12px; box-shadow: var(--dlq-shadow); }
+.page-nav vaadin-button { margin: 0; min-width: 0; height: 2.25rem; font-size: .9rem; }
+.page-nav .page-number { width: 2.25rem; padding: 0; background: var(--dlq-card); color: var(--dlq-ink);
+  border: 1px solid var(--dlq-border); border-radius: 8px; font-weight: 500; }
+.page-nav .page-number:hover { border-color: var(--dlq-accent); color: var(--dlq-accent); }
+.page-nav .page-number.current { background: var(--dlq-accent); border-color: var(--dlq-accent); color: var(--dlq-card); font-weight: 650; }
+.page-nav .page-step { background: transparent; color: var(--dlq-status-muted); padding: 0 .5rem; }
+.page-nav .page-step:not([disabled]) { color: var(--dlq-accent); font-weight: 650; }
+.page-nav .page-step[disabled] { opacity: .45; }
+.page-nav vaadin-button:not([disabled]), .page-jump { cursor: pointer; }
+.page-nav vaadin-button[disabled] { cursor: default; }
+.page-gap { color: var(--dlq-status-muted); padding: 0 .2rem; letter-spacing: .1em; }
+.page-label { color: var(--dlq-status-muted); font-size: .9rem; margin-left: .6rem; }
+.page-jump { width: 5.25rem; --vaadin-input-field-height: 2.25rem; --vaadin-input-field-value-font-size: .9rem; --lumo-font-size-m: .9rem; padding: 0; }
 vaadin-button.primary:not([disabled]) { background: var(--dlq-accent); color: var(--dlq-card); font-weight: 600; }
 vaadin-grid { border: none; font-size: .85rem; flex: 1; }
 vaadin-grid::part(cell) { white-space: nowrap; padding-block: .3rem; border-color: var(--dlq-border); }
@@ -129,8 +146,9 @@ vaadin-grid::part(blocked) { background: var(--dlq-row-hover, var(--dlq-page)); 
 .message-drawer .actions { padding-inline: 0; }
 .filters .topic-picker { flex-basis: 20rem; }
 
-/* Flow's connection indicator runs in the browser while the server is busy.
-   Its own progress bar stays visible above the content area. */
+/* Flow's connection indicator runs in the browser while the server is busy. A transparent
+   layer blocks clicks until the request ends; a spinner shows only when it takes long enough
+   to notice, so quick refreshes look unchanged. */
 vaadin-connection-indicator[loading]::before,
 vaadin-connection-indicator[loading]::after {
   content: "";
@@ -138,10 +156,13 @@ vaadin-connection-indicator[loading]::after {
   inset: var(--dlq-toolbar-height) 0 0;
   top: anchor(--dlq-topbar bottom, var(--dlq-toolbar-height));
   z-index: 1000;
-  cursor: wait;
-  pointer-events: auto;
 }
-vaadin-connection-indicator[loading]::before { background: var(--dlq-loading-cover); }
+/* While a request runs the pointer shows the system busy cursor. */
+vaadin-connection-indicator[loading]::before {
+  background: transparent;
+  pointer-events: auto;
+  cursor: wait;
+}
 vaadin-connection-indicator[loading]::after {
   margin: auto;
   width: 2.5rem;
@@ -149,8 +170,11 @@ vaadin-connection-indicator[loading]::after {
   border: .25rem solid var(--dlq-border);
   border-top-color: var(--dlq-accent);
   border-radius: 50%;
-  animation: dlq-spin .8s linear infinite;
+  pointer-events: none;
+  opacity: 0;
+  animation: dlq-appear 0s linear .3s forwards, dlq-spin .8s linear infinite;
 }
+@keyframes dlq-appear { to { opacity: 1; } }
 @keyframes dlq-spin { to { transform: rotate(1turn); } }
 
 /* Keep the scroll area inside the master pane, even with long topic names. */

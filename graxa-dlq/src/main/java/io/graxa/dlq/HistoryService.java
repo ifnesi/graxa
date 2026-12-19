@@ -13,6 +13,9 @@ import static io.graxa.dlq.AccessService.Availability;
 class HistoryService {
     record Row(AuditRecord record, Availability dlqRecord, Availability copy) {}
 
+    /** One page of rows and how many entries match in all. */
+    record Result(List<Row> rows, int total) {}
+
     private final AuditService audit;
     private final AccessService access;
     private final DlqProperties config;
@@ -28,22 +31,23 @@ class HistoryService {
                 || value != null && value.toLowerCase(Locale.ROOT).contains(filter.toLowerCase(Locale.ROOT));
     }
 
-    List<Row> page(String topic, Instant from, Instant to, String user, String target, AuditRecord.Action action, int page) {
+    Result page(String topic, Instant from, Instant to, String user, String target, AuditRecord.Action action, int page) {
         var dlq = config.dlqs().stream().filter(d -> d.topic().equals(topic)).findFirst().orElseThrow();
         int size = config.ui().pageSize();
         var snapshot = access.snapshot();
-        return audit.records().stream()
+        var matching = audit.records().stream()
                 .filter(r -> r.dlqTopic().equals(topic))
                 .filter(r -> !r.actionAt().isBefore(from) && !r.actionAt().isAfter(to))
                 .filter(r -> contains(r.actionBy(), user))
                 .filter(r -> action == null || r.action() == action)
                 .filter(r -> contains(r.targetTopic(), target))
                 .sorted(Comparator.comparing(AuditRecord::actionAt).reversed().thenComparing(AuditRecord::id))
-                .skip((long) page * size).limit(size)
+                .toList();
+        return new Result(matching.stream().skip((long) page * size).limit(size)
                 .map(r -> new Row(r, snapshot.availability(topic, r.dlqPartition(), r.dlqOffset()),
                         !r.redriven() ? null : dlq.allowedTargets().contains(r.targetTopic())
                                 ? snapshot.availability(r.targetTopic(), r.targetPartition(), r.targetOffset())
                                 : Availability.NO_ACCESS))
-                .toList();
+                .toList(), matching.size());
     }
 }

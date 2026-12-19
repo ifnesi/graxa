@@ -191,16 +191,16 @@ class AccessServiceTest {
         access.refresh();
         var history = new HistoryService(audit, access, config);
         var start = now.minusSeconds(2);
-        assertThat(history.page("dead", start, now, "alice", null, null, 0)).containsExactly(
+        assertThat(history.page("dead", start, now, "alice", null, null, 0).rows()).containsExactly(
                 new HistoryService.Row(archived, AVAILABLE, null), new HistoryService.Row(cleared, AVAILABLE, AVAILABLE));
-        assertThat(history.page("dead", start, now, null, null, AuditRecord.Action.ARCHIVE, 0))
+        assertThat(history.page("dead", start, now, null, null, AuditRecord.Action.ARCHIVE, 0).rows())
                 .extracting(HistoryService.Row::record).containsExactly(archived);
-        assertThat(history.page("dead", start, now, "LiC", "N", null, 0))
+        assertThat(history.page("dead", start, now, "LiC", "N", null, 0).rows())
                 .extracting(HistoryService.Row::record).containsExactly(cleared);
-        assertThat(history.page("dead", start, now, "alice", "in", AuditRecord.Action.UNARCHIVE, 0))
+        assertThat(history.page("dead", start, now, "alice", "in", AuditRecord.Action.UNARCHIVE, 0).rows())
                 .extracting(HistoryService.Row::record).containsExactly(cleared);
-        assertThat(history.page("dead", start, now, "bob", "N", null, 0)).isEmpty();
-        assertThat(history.page("dead", start, now, null, null, AuditRecord.Action.REDRIVE, 0)).isEmpty();
+        assertThat(history.page("dead", start, now, "bob", "N", null, 0).rows()).isEmpty();
+        assertThat(history.page("dead", start, now, null, null, AuditRecord.Action.REDRIVE, 0).rows()).isEmpty();
     }
 
     @Test void historyUsesCachedFloorsFiltersAndNewestFirstPages() {
@@ -214,13 +214,14 @@ class AccessServiceTest {
         access.refresh();
         var history = new HistoryService(audit, access, config);
         var start = now.minusSeconds(3);
-        assertThat(history.page("dead", start, now, null, null, null, 0)).containsExactly(
+        assertThat(history.page("dead", start, now, null, null, null, 0).rows()).containsExactly(
                 new HistoryService.Row(first, AVAILABLE, EXPIRED), new HistoryService.Row(second, EXPIRED, AVAILABLE));
-        assertThat(history.page("dead", start, now, null, null, null, 1)).containsExactly(
+        assertThat(history.page("dead", start, now, null, null, null, 0).total()).isEqualTo(4);
+        assertThat(history.page("dead", start, now, null, null, null, 1).rows()).containsExactly(
                 new HistoryService.Row(third, AVAILABLE, NO_ACCESS), new HistoryService.Row(fourth, AVAILABLE, NO_ACCESS));
-        assertThat(history.page("dead", start, now, "a", "in", null, 0))
+        assertThat(history.page("dead", start, now, "a", "in", null, 0).rows())
                 .extracting(HistoryService.Row::record).containsExactly(first);
-        assertThat(history.page("dead", start, now.minusSeconds(1), null, null, null, 0))
+        assertThat(history.page("dead", start, now.minusSeconds(1), null, null, null, 0).rows())
                 .extracting(HistoryService.Row::record).containsExactly(second, third);
         verify(admin).listOffsets(anyMap());
     }

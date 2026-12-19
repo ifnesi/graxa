@@ -247,12 +247,13 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
 
     /**
      * Refresh the open tab, unless the person is in the middle of something a refresh would
-     * undo: the message panel or a dialog is open, rows are selected, or a later page is shown.
+     * undo: the message panel or a dialog is open, rows are selected, or Count more extended the
+     * count (until a manual refresh or a new search). The page itself stays: a refresh keeps it.
      */
     void autoRefreshTick(UI ui) {
         if (autoRefresh.isZero() || view == null || split.getDetail() != null) return;
         if (ui.getChildren().anyMatch(c -> c instanceof Dialog dialog && dialog.isOpened())) return;
-        if (view.idle()) view.runSearch();
+        if (view.idle()) view.rerun();
     }
     void refresh() {
         closeDrawer();

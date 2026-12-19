@@ -2,6 +2,7 @@ package io.graxa.dlq;
 
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.UI;
+import com.vaadin.flow.component.select.Select;
 import com.vaadin.flow.function.DeploymentConfiguration;
 import com.vaadin.flow.server.VaadinSession;
 import com.vaadin.flow.component.ComponentUtil;
@@ -83,8 +84,24 @@ class MainLayoutTest {
         topics.put("blocked", new AccessService.Permission(false, true, true, false));
         when(access.snapshot()).thenReturn(new AccessService.Snapshot(TO, null, Set.of(), true, topics,
                 Map.of(new TopicPartition("dead", 0), 0L)));
-        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(new DlqBrowser.Page(List.of(good, denied), Map.of(), null));
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(good, denied), Map.of(), null));
+        when(browser.index(anyString(), any(), any())).thenReturn(index(2, Map.of()));
+        when(history.page(anyString(), any(), any(), any(), any(), any(), anyInt())).thenReturn(result());
         app = new MainLayout(config, access, audit, browser, history, redrive, Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
+    }
+
+    @SafeVarargs
+    private static DlqBrowser.Index index(int total, Map<Integer, Long>... starts) {
+        return new DlqBrowser.Index(List.of(starts), total, Map.of(), null, Set.of(), Map.of());
+    }
+
+    /** A page read that starts at {@code start}. */
+    private static DlqBrowser.Bounds startsAt(Map<Integer, Long> start) {
+        return argThat(b -> b != null && b.start().equals(start));
+    }
+
+    private static HistoryService.Result result(HistoryService.Row... rows) {
+        return new HistoryService.Result(List.of(rows), rows.length);
     }
 
     @AfterEach void clearUi() { CurrentInstance.clearAll(); }
@@ -187,7 +204,7 @@ class MainLayoutTest {
                 .filter(c -> "Status".equals(c.getLabel())).findFirst().orElseThrow();
         assertThat(status.getValue()).isEqualTo(DlqBrowser.StatusFilter.ALL);
         status.setValue(DlqBrowser.StatusFilter.BLOCKED);
-        verify(browser).page(eq("dead"), argThat(q -> q.status() == DlqBrowser.StatusFilter.BLOCKED), eq(Map.of()));
+        verify(browser).page(eq("dead"), argThat(q -> q.status() == DlqBrowser.StatusFilter.BLOCKED), startsAt(Map.of()));
         button(app, "Select all on page").click();
         assertThat(button(app, "Unarchive (1)").isEnabled()).isTrue();
         find(app, Tabs.class).getFirst().setSelectedIndex(1);
@@ -200,7 +217,7 @@ class MainLayoutTest {
     @Test void repeatsAreAvailableButExcludedFromDefaultCount() {
         var fresh = message(0, 3, 30, "input");
         when(audit.find("dead", 0, 1)).thenReturn(row);
-        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(
                 new DlqBrowser.Page(List.of(good, denied, fresh), Map.of(), null));
         app.refresh();
         button(app, "Select all on page").click();
@@ -286,25 +303,66 @@ class MainLayoutTest {
         assertThat(code.getText()).isEqualTo(raw);
     }
 
-    @Test void previousPageRestoresEachCursorAndNewSearchClearsStack() {
-        var second = Map.of(0, 3L);
+    @Test void pagerShowsTheTotalAndOpensAnyPageAtItsStart() {
+        when(config.ui().pageSize()).thenReturn(1);
+        var later = message(0, 5, 30, "input");
+        var second = Map.of(0, 2L);
         var third = Map.of(0, 5L);
-        when(browser.page(eq("dead"), any(), eq(Map.of()))).thenReturn(new DlqBrowser.Page(List.of(good), second, null));
-        when(browser.page(eq("dead"), any(), eq(second))).thenReturn(new DlqBrowser.Page(List.of(), third, TO));
-        when(browser.page(eq("dead"), any(), eq(third))).thenReturn(new DlqBrowser.Page(List.of(denied), Map.of(), null));
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(index(3, Map.of(0, 1L), second, third));
+        when(browser.page(eq("dead"), any(), startsAt(Map.of(0, 1L)))).thenReturn(new DlqBrowser.Page(List.of(good), second, null));
+        when(browser.page(eq("dead"), any(), startsAt(second))).thenReturn(new DlqBrowser.Page(List.of(denied), third, null));
+        when(browser.page(eq("dead"), any(), startsAt(third))).thenReturn(new DlqBrowser.Page(List.of(later), Map.of(), null));
         app.refresh();
-        button(app, "Next page").click();
-        button(app, "Continue").click();
-        assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 3 · 1 message");
-        button(app, "Previous page").click();
-        verify(browser, times(2)).page(eq("dead"), any(), eq(second));
-        assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 2 · 0 messages");
-        button(app, "Previous page").click();
-        assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(good);
-        button(app, "Next page").click();
+        clearInvocations(browser);
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("1-1 of 3 messages");
+        assertThat(find(app, Pager.class)).singleElement().satisfies(pager -> {
+            assertThat(find(pager, Button.class)).extracting(Button::getText).containsExactly("Previous", "1", "2", "3", "Next");
+            assertThat(button(pager, "Previous").isEnabled()).isFalse();
+            assertThat(button(pager, "1").hasClassName("current")).isTrue();
+        });
+        @SuppressWarnings("unchecked")
+        Select<Integer> jump = find(app, Select.class).stream().filter(c -> c.hasClassName("page-jump")).findFirst().orElseThrow();
+        jump.setValue(2);
+        verify(browser, never()).page(eq("dead"), any(), startsAt(third));
+        ComponentUtil.fireEvent(jump, new ComponentValueChangeEvent<>(jump, jump, 0, true));
+        verify(browser).page(eq("dead"), any(), startsAt(third));
+        button(app, "1").click();
+        button(app, "3").click();
+        verify(browser, times(2)).page(eq("dead"), any(), startsAt(third));
+        assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(later);
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("3-3 of 3 messages");
+        assertThat(button(app, "Next").isEnabled()).isFalse();
+        button(app, "Previous").click();
+        verify(browser).page(eq("dead"), any(), startsAt(second));
+        assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(denied);
+        // Refresh counts again but stays on the page being read.
         refresh().click();
-        assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 1 · 1 message");
-        assertThat(find(app, Button.class)).extracting(Button::getText).doesNotContain("Previous page");
+        verify(browser).index(eq("dead"), any(), isNull());
+        verify(browser, times(2)).page(eq("dead"), any(), startsAt(second));
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("2-2 of 3 messages");
+        assertThat(button(app, "2").hasClassName("current")).isTrue();
+        // A page that no longer exists after the recount falls back to the last one.
+        button(app, "3").click();
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(index(2, Map.of(0, 1L), second));
+        refresh().click();
+        verify(browser, times(3)).page(eq("dead"), any(), startsAt(second));
+        assertThat(button(app, "2").hasClassName("current")).isTrue();
+        // A new filter starts again at page 1.
+        find(app, TextField.class).getFirst().setValue("key");
+        verify(browser, times(2)).page(eq("dead"), any(), startsAt(Map.of(0, 1L)));
+        assertThat(button(app, "1").hasClassName("current")).isTrue();
+    }
+
+    @Test void pageNumbersKeepTheEndsAndTheNeighboursOfTheCurrentPage() {
+        int gap = Pager.GAP;
+        assertThat(Pager.numbers(0, 1)).containsExactly(0);
+        assertThat(Pager.numbers(3, 7)).containsExactly(0, 1, 2, 3, 4, 5, 6);
+        assertThat(Pager.numbers(0, 10)).containsExactly(0, 1, 2, 3, gap, 9);
+        assertThat(Pager.numbers(2, 10)).containsExactly(0, 1, 2, 3, gap, 9);
+        assertThat(Pager.numbers(5, 10)).containsExactly(0, gap, 4, 5, 6, gap, 9);
+        assertThat(Pager.numbers(6, 10)).containsExactly(0, gap, 5, 6, 7, gap, 9);
+        assertThat(Pager.numbers(7, 10)).containsExactly(0, gap, 6, 7, 8, 9);
+        assertThat(Pager.numbers(9, 10)).containsExactly(0, gap, 6, 7, 8, 9);
     }
 
     @Test void selectedTabCookieRestoresHistoryAndRejectsUnknownTabs() {
@@ -335,7 +393,7 @@ class MainLayoutTest {
     }
 
     @Test @SuppressWarnings("unchecked")
-    void zoneChangeRebuildsGridAndBannersAndUpdatesOpenDrawer() {
+    void zoneChangeRedrawsGridInPlaceAndRebuildsBannersAndUpdatesOpenDrawer() {
         when(access.snapshot()).thenReturn(new AccessService.Snapshot(FROM, TO, Set.of("input"), true,
                 topics, Map.of(new TopicPartition("dead", 0), 0L)));
         when(browser.read("dead", good.location())).thenReturn(Optional.of(good));
@@ -343,15 +401,106 @@ class MainLayoutTest {
         app.open(good.location(), null);
         var split = find(app, MasterDetailLayout.class).getFirst();
         var drawer = split.getDetail();
-        var grid = activeGrid();
+        Grid<DlqMessage> grid = activeGrid();
+        grid.select(good);
+        assertThat(button(app, "Archive (1)").isEnabled()).isTrue();
         ComboBox<String> zone = find(app, ComboBox.class).stream().filter(c -> c.hasClassName("time-zone"))
                 .findFirst().orElseThrow();
         zone.setValue("Asia/Tokyo");
-        assertThat(activeGrid()).isNotSameAs(grid);
+        assertThat(activeGrid()).isSameAs(grid);
         assertThat(split.getDetail()).isSameAs(drawer);
         assertThat(drawer.getElement().getTextRecursively()).contains("09:00:00.010", "09:00:00.040");
         assertThat(find(app, Div.class)).anyMatch(d -> d.hasClassName("access-banner")
                 && d.getText().contains("09:00:00.010") && d.getText().contains("09:00:00.040"));
+        // A redraw keeps the selection and its actions; a refresh starts without one.
+        assertThat(grid.getSelectedItems()).containsExactly(good);
+        assertThat(button(app, "Archive (1)").isEnabled()).isTrue();
+        app.refresh();
+        assertThat(grid.getSelectedItems()).isEmpty();
+        assertThat(button(app, "Archive (0)").isEnabled()).isFalse();
+    }
+
+    @Test void aFailedLoadClearsTheSelectionAndAZoneChangeNeverShowsAnOldPage() {
+        when(browser.index(eq("dead"), any(), any())).thenReturn(index(4, Map.of(), Map.of(0, 5L)));
+        app.refresh();
+        var messages = find(app, MessagesView.class).getFirst();
+        Grid<DlqMessage> grid = activeGrid();
+        grid.select(good);
+        assertThat(messages.idle()).isFalse();
+
+        // Page 2 cannot be read: the selection goes with the page, so auto-refresh can recover.
+        when(browser.page(eq("dead"), any(), startsAt(Map.of(0, 5L))))
+                .thenThrow(new org.apache.kafka.common.errors.TimeoutException("down"));
+        button(find(app, Pager.class).getFirst(), "2").click();
+        assertThat(shownGrids()).isEmpty();
+        assertThat(grid.getSelectedItems()).isEmpty();
+        assertThat(messages.idle()).isTrue();
+
+        // A time-zone change then loads page 2 again instead of showing page 1's records.
+        clearInvocations(browser);
+        ComboBox<String> zone = find(app, ComboBox.class).stream().filter(c -> c.hasClassName("time-zone"))
+                .findFirst().orElseThrow();
+        zone.setValue("Asia/Tokyo");
+        verify(browser).page(eq("dead"), any(), startsAt(Map.of(0, 5L)));
+        assertThat(shownGrids()).isEmpty();
+        assertThat(find(app, Span.class)).extracting(Span::getText).doesNotContain("1-2 of 4 messages", "3-4 of 4 messages");
+        assertThat(find(app, Div.class)).anyMatch(d -> d.getText().contains("Cannot load dead (TimeoutException)"));
+    }
+
+    @Test void switchingTabsForgetsTheRowsOfTheTabLeftAndRefillsTheOneShown() {
+        when(history.page(eq("dead"), any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(result(new HistoryService.Row(row, AVAILABLE, AVAILABLE)));
+        app.refresh();
+        Grid<DlqMessage> messages = activeGrid();
+        assertThat(messages.getListDataView().getItems()).containsExactly(denied, good);
+        var tabs = find(app, Tabs.class).getFirst();
+        tabs.setSelectedIndex(1);
+        Grid<HistoryService.Row> entries = activeGrid();
+        assertThat(entries).isNotSameAs(messages);
+        assertThat(messages.getListDataView().getItems()).isEmpty();
+        assertThat(entries.getListDataView().getItems()).hasSize(1);
+        tabs.setSelectedIndex(0);
+        assertThat(activeGrid()).isSameAs(messages);
+        assertThat(entries.getListDataView().getItems()).isEmpty();
+        assertThat(messages.getListDataView().getItems()).containsExactly(denied, good);
+    }
+
+    @Test void aCountMoreWhosePageFailsKeepsTheShownPageAndItsCount() {
+        var partial = new DlqBrowser.Index(List.of(Map.of()), 2, Map.of(0, 5L), FROM, Set.of(), Map.of(0, 9L));
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(partial);
+        when(browser.index(eq("dead"), any(), eq(partial)))
+                .thenReturn(new DlqBrowser.Index(List.of(Map.of()), 2, Map.of(), null, Set.of(), Map.of(0, 9L)));
+        app.refresh();
+        Grid<DlqMessage> grid = activeGrid();
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class)))
+                .thenThrow(new org.apache.kafka.common.errors.TimeoutException("down"));
+        button(app, "Count more").click();
+        assertThat(find(app, Div.class)).anyMatch(d -> d.getText().contains("Cannot count more of dead (TimeoutException)"));
+        assertThat(shownGrids()).containsExactly(grid);
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("1-2 of 2+ messages");
+        assertThat(button(app, "Count more").isEnabled()).isTrue();
+
+        // A time-zone redraw shows the same page with the same (old) count.
+        ComboBox<String> zone = find(app, ComboBox.class).stream().filter(c -> c.hasClassName("time-zone"))
+                .findFirst().orElseThrow();
+        zone.setValue("Asia/Tokyo");
+        assertThat(grid.getListDataView().getItems()).containsExactly(denied, good);
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("1-2 of 2+ messages");
+    }
+
+    @Test void aCountMoreThatStopsEarlyIsNotCarriedIntoTheNextLoad() {
+        var partial = new DlqBrowser.Index(List.of(Map.of()), 2, Map.of(0, 5L), FROM, Set.of(), Map.of(0, 9L));
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(partial);
+        app.refresh();
+        var ready = access.snapshot();
+        when(access.snapshot()).thenReturn(new AccessService.Snapshot(null, null, Set.of(), false, Map.of(), Map.of()));
+        button(app, "Count more").click();
+        assertThat(find(app, Div.class)).anyMatch(d -> d.getText().contains("Waiting for the audit snapshot"));
+        when(access.snapshot()).thenReturn(ready);
+        clearInvocations(browser);
+        app.refresh();
+        verify(browser, never()).index(eq("dead"), any(), eq(partial));
+        verify(browser).index(eq("dead"), any(), isNull());
     }
 
     @Test void shortBadgeKeepsUserAndTimeInTooltip() {
@@ -366,6 +515,44 @@ class MainLayoutTest {
         return find(app, Grid.class).getFirst();
     }
 
+    /** Grids the person can see: the results stay in the page, hidden, when a load shows none. */
+    private List<Grid<?>> shownGrids() {
+        return find(app, Grid.class).stream().<Grid<?>>map(g -> g).filter(g -> {
+            for (Optional<Component> c = Optional.of(g); c.isPresent(); c = c.get().getParent())
+                if (!c.get().isVisible()) return false;
+            return true;
+        }).toList();
+    }
+
+    @Test void aFailedCountMoreKeepsTheShownPageWithoutReadingItAgain() {
+        var partial = new DlqBrowser.Index(List.of(Map.of()), 2, Map.of(0, 5L), FROM, Set.of(), Map.of(0, 9L));
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(partial);
+        when(browser.index(eq("dead"), any(), eq(partial)))
+                .thenThrow(new org.apache.kafka.common.errors.TimeoutException("down"));
+        app.refresh();
+        Grid<DlqMessage> grid = activeGrid();
+        assertThat(grid.getListDataView().getItems()).containsExactly(denied, good);
+
+        // Kafka stays down: reading the page again would fail too, so the page stays as it is.
+        clearInvocations(browser);
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class)))
+                .thenThrow(new org.apache.kafka.common.errors.TimeoutException("down"));
+        button(app, "Count more").click();
+        verify(browser, never()).page(any(), any(), any(DlqBrowser.Bounds.class));
+        assertThat(find(app, Div.class)).anyMatch(d -> d.getText().contains("Cannot count more of dead (TimeoutException)"));
+        assertThat(shownGrids()).containsExactly(grid);
+        assertThat(grid.getListDataView().getItems()).containsExactly(denied, good);
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("1-2 of 2+ messages");
+        assertThat(button(app, "Count more").isEnabled()).isTrue();
+
+        // A refresh updates the same grid in place.
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class)))
+                .thenReturn(new DlqBrowser.Page(List.of(good), Map.of(), null));
+        app.refresh();
+        assertThat(activeGrid()).isSameAs(grid);
+        assertThat(grid.getListDataView().getItems()).containsExactly(good);
+    }
+
     private void reload(Cookie... cookies) {
         var request = mock(VaadinRequest.class);
         when(request.getCookies()).thenReturn(cookies);
@@ -377,17 +564,18 @@ class MainLayoutTest {
     @Test void sortSurvivesFilterRefreshAndNextPageWithoutChangingTheCursor() {
         var cursor = Map.of(0, 3L);
         var later = message(0, 3, 30, "input");
-        when(browser.page(eq("dead"), any(), eq(Map.of()))).thenReturn(
+        when(browser.page(eq("dead"), any(), startsAt(Map.of()))).thenReturn(
                 new DlqBrowser.Page(List.of(good, denied), cursor, null));
-        when(browser.page(eq("dead"), any(), eq(cursor))).thenReturn(
+        when(browser.page(eq("dead"), any(), startsAt(cursor))).thenReturn(
                 new DlqBrowser.Page(List.of(denied, later), Map.of(), null));
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(index(10, Map.of(), cursor));
         Grid<DlqMessage> grid = activeGrid();
         grid.sort(GridSortOrder.desc(grid.getColumnByKey("failureTime")).build());
         find(app, TextField.class).getFirst().setValue("key");
         assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(denied, good);
         refresh().click();
         assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(denied, good);
-        button(app, "Next page").click();
+        button(app, "Next").click();
         assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(later, denied);
         verify(response, only()).addCookie(any());
     }
@@ -395,7 +583,7 @@ class MainLayoutTest {
     @Test void independentSortCookiesSurviveTabChangesAndReload() {
         var latest = new HistoryService.Row(row, AVAILABLE, AVAILABLE);
         var earlier = new HistoryService.Row(row.withArchive(true, "user", FROM, null), AVAILABLE, AVAILABLE);
-        when(history.page(eq("dead"), any(), any(), any(), any(), any(), eq(0))).thenReturn(List.of(latest, earlier));
+        when(history.page(eq("dead"), any(), any(), any(), any(), any(), eq(0))).thenReturn(result(latest, earlier));
         Grid<DlqMessage> messages = activeGrid();
         messages.sort(GridSortOrder.desc(messages.getColumnByKey("failureTime")).build());
         find(app, Tabs.class).getFirst().setSelectedIndex(1);
@@ -474,15 +662,16 @@ class MainLayoutTest {
         when(audit.find("dead", 0, 1)).thenReturn(row.withArchive(false, "user", TO, null, 11));
         later.record().headers().add("retry.count", "2".getBytes(UTF_8));
         var cursor = Map.of(0, 3L, 1, 5L);
-        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(new DlqBrowser.Page(List.of(good, later), cursor, null));
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(good, later), cursor, null));
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(index(7, Map.of(), cursor));
         app.refresh();
         clearInvocations(browser);
         Grid<DlqMessage> grid = find(app, Grid.class).getFirst();
         assertThat(grid.getListDataView().getItems()).containsExactly(later, good);
         checkPageSort(grid, good, later, "Status", "Source · partition · offset", "Re-drives", "Attempt");
         verifyNoInteractions(browser);
-        button(app, "Next page").click();
-        verify(browser).page(eq("dead"), any(), eq(cursor));
+        button(app, "Next").click();
+        verify(browser).page(eq("dead"), any(), startsAt(cursor));
     }
 
     @Test @SuppressWarnings("unchecked")
@@ -490,7 +679,7 @@ class MainLayoutTest {
         var older = new AuditRecord("dead", 0, 10, "second", "other", "input", 0, 12, 10, "user", FROM).withArchive(true, "user", FROM, null, 3);
         var newest = new HistoryService.Row(row, EXPIRED, AVAILABLE);
         var oldest = new HistoryService.Row(older, AVAILABLE, NO_ACCESS);
-        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0))).thenReturn(List.of(newest, oldest));
+        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0))).thenReturn(result(newest, oldest));
         find(app, Tabs.class).getFirst().setSelectedIndex(1);
         Grid<HistoryService.Row> grid = find(app, Grid.class).getFirst();
         assertThat(grid.getListDataView().getItems()).containsExactly(newest, oldest);
@@ -504,7 +693,7 @@ class MainLayoutTest {
                 List.of("bad"), DlqProperties.ValueFormat.XML, List.of("input"));
         when(config.dlqs()).thenReturn(List.of(DLQ, other));
         topics.put("second", topics.get("dead"));
-        when(browser.page(eq("second"), any(), anyMap())).thenReturn(new DlqBrowser.Page(List.of(), Map.of(), null));
+        when(browser.page(eq("second"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(), Map.of(), null));
         app = new MainLayout(config, access, audit, browser, history, redrive, Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
         var bar = find(app, Div.class).stream().filter(d -> d.hasClassName("topbar")).findFirst().orElseThrow();
         var tabs = find(bar, Tabs.class).getFirst();
@@ -520,7 +709,7 @@ class MainLayoutTest {
         assertThat(picker.getListDataView().getItems()).containsExactly(DLQ, other);
         assertThat(picker.getItemLabelGenerator().apply(other)).isEqualTo("second");
         picker.setValue(other);
-        verify(browser).page(eq("second"), any(), eq(Map.of()));
+        verify(browser).page(eq("second"), any(), startsAt(Map.of()));
         tabs.setSelectedIndex(1);
         assertThat(tabs.getSelectedTab().getLabel()).isEqualTo("History");
         verify(history).page(eq("second"), any(), any(), isNull(), isNull(), isNull(), eq(0));
@@ -547,16 +736,17 @@ class MainLayoutTest {
         var clock = mock(Clock.class);
         when(clock.instant()).thenReturn(TO);
         var cursor = Map.of(0, 2L);
-        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(new DlqBrowser.Page(List.of(good), cursor, null));
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(good), cursor, null));
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(index(9, Map.of(), cursor));
         when(history.page(eq("dead"), any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(Collections.nCopies(5, new HistoryService.Row(row, AVAILABLE, AVAILABLE)));
+                .thenReturn(new HistoryService.Result(Collections.nCopies(5, new HistoryService.Row(row, AVAILABLE, AVAILABLE)), 12));
         app = new MainLayout(config, access, audit, browser, history, redrive, clock, () -> "tester", build);
         var tabs = find(app, Tabs.class).getFirst();
         ComboBox<DlqBrowser.StatusFilter> status = find(app, ComboBox.class).stream()
                 .filter(c -> "Status".equals(c.getLabel())).findFirst().orElseThrow();
         status.setValue(DlqBrowser.StatusFilter.ARCHIVED);
-        button(app, "Next page").click();
-        verify(browser).page(eq("dead"), any(), eq(cursor));
+        button(app, "Next").click();
+        verify(browser).page(eq("dead"), any(), startsAt(cursor));
 
         when(clock.instant()).thenReturn(TO.plusSeconds(1));
         tabs.setSelectedIndex(1);
@@ -564,13 +754,13 @@ class MainLayoutTest {
         ComboBox<AuditRecord.Action> action = find(app, ComboBox.class).stream()
                 .filter(c -> "Action".equals(c.getLabel())).findFirst().orElseThrow();
         action.setValue(AuditRecord.Action.ARCHIVE);
-        button(app, "Next page").click();
+        button(app, "Next").click();
         verify(history).page(eq("dead"), any(), any(), any(), any(), eq(AuditRecord.Action.ARCHIVE), eq(1));
 
         when(clock.instant()).thenReturn(TO.plusSeconds(2));
         tabs.setSelectedIndex(0);
         verify(browser).page(eq("dead"), argThat(q -> q.status() == DlqBrowser.StatusFilter.ARCHIVED
-                && q.to().equals(TO.plusSeconds(2))), eq(Map.of()));
+                && q.to().equals(TO.plusSeconds(2))), startsAt(Map.of()));
         when(clock.instant()).thenReturn(TO.plusSeconds(3));
         tabs.setSelectedIndex(1);
         verify(history).page(eq("dead"), any(), eq(TO.plusSeconds(3)), any(), any(), eq(AuditRecord.Action.ARCHIVE), eq(0));
@@ -594,7 +784,7 @@ class MainLayoutTest {
             when(audit.find("dead", 0, 1)).thenReturn(AuditRecord.initial(good).withArchive(archive, "tester", TO, null));
             clearInvocations(browser);
             layout.dialog.confirm.click();
-            verify(browser).page(eq("dead"), any(), eq(Map.of()));
+            verify(browser).page(eq("dead"), any(), startsAt(Map.of()));
             assertThat(split.getDetail()).isNull();
             button(layout, "Select all on page").click();
             assertThat(button(layout, archive ? "Unarchive (1)" : "Unarchive (0)").isEnabled()).isEqualTo(archive);
@@ -606,7 +796,9 @@ class MainLayoutTest {
         reload(new Cookie("dlq-sort-messages", "key.asc"));
         app.applyBrowserZone("Asia/Tokyo");
         assertThat(app.zone).isEqualTo(ZoneId.of("Asia/Tokyo"));
-        verify(browser, only()).page(eq("dead"), any(), eq(Map.of()));
+        verify(browser).page(eq("dead"), any(), startsAt(Map.of()));
+        verify(browser).index(eq("dead"), any(), isNull());
+        verifyNoMoreInteractions(browser);
     }
 
     @Test void typingAWordSearchesOnceWhenTheLazyInputSyncArrives() {
@@ -620,7 +812,9 @@ class MainLayoutTest {
             type(field, word.substring(i, i + 1), word.substring(0, i));
         verifyNoInteractions(browser);
         field.setValue(word);
-        verify(browser, only()).page(eq("dead"), argThat(q -> word.equals(q.keyContains())), eq(Map.of()));
+        verify(browser).page(eq("dead"), argThat(q -> word.equals(q.keyContains())), startsAt(Map.of()));
+        verify(browser).index(eq("dead"), argThat(q -> word.equals(q.keyContains())), isNull());
+        verifyNoMoreInteractions(browser);
     }
 
     @Test @SuppressWarnings("unchecked")
@@ -630,17 +824,19 @@ class MainLayoutTest {
         when(config.dlqs()).thenReturn(List.of(dlq));
         good.record().headers().add("custom.topic", "observed".getBytes(UTF_8));
         var observed = new DlqMessage(dlq, good.record());
-        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(
                 new DlqBrowser.Page(List.of(observed), Map.of(), null));
         clearInvocations(browser);
         reload();
-        verify(browser, only()).page(eq("dead"), any(), eq(Map.of()));
+        verify(browser).page(eq("dead"), any(), startsAt(Map.of()));
+        verify(browser).index(eq("dead"), any(), isNull());
+        verifyNoMoreInteractions(browser);
         ComboBox<String> source = find(app, ComboBox.class).stream()
                 .filter(c -> "Source topic".equals(c.getLabel())).findFirst().orElseThrow();
         assertThat(source.getListDataView().getItems()).containsExactly("observed");
         assertThat(find(app, Div.class)).filteredOn(c -> c.getText().equals(MainLayout.REDRIVE_OFF)).hasSize(1);
         source.setValue("observed");
-        verify(browser).page(eq("dead"), argThat(q -> "observed".equals(q.source())), eq(Map.of()));
+        verify(browser).page(eq("dead"), argThat(q -> "observed".equals(q.source())), startsAt(Map.of()));
         button(app, "Select all on page").click();
         assertThat(button(app, "Re-drive (0)").isEnabled()).isFalse();
         assertThat(button(app, "Archive (1)").isEnabled()).isTrue();
@@ -665,7 +861,7 @@ class MainLayoutTest {
         assertThat(dlq.reasons()).isEmpty();
         assertThat(message.reason()).isNull();
         when(config.dlqs()).thenReturn(List.of(dlq));
-        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(
                 new DlqBrowser.Page(List.of(message), Map.of(), null));
         reload();
         Grid<DlqMessage> grid = activeGrid();
@@ -691,7 +887,7 @@ class MainLayoutTest {
                 DlqProperties.ValueFormat.TEXT, List.of());
         var message = new DlqMessage(dlq, good.record());
         when(config.dlqs()).thenReturn(List.of(dlq));
-        when(browser.page(eq("dead"), any(), anyMap())).thenReturn(
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(
                 new DlqBrowser.Page(List.of(message), Map.of(), null));
         reload();
         var renderer = (com.vaadin.flow.data.renderer.ComponentRenderer<?, DlqMessage>)
@@ -716,11 +912,12 @@ class MainLayoutTest {
         type(key, "k", "a");
         verifyNoInteractions(browser);
         type(key, "Enter", "abc");
-        verify(browser).page(eq("dead"), argThat(q -> "abc".equals(q.keyContains())), eq(Map.of()));
+        verify(browser).page(eq("dead"), argThat(q -> "abc".equals(q.keyContains())), startsAt(Map.of()));
+        verify(browser).index(eq("dead"), argThat(q -> "abc".equals(q.keyContains())), isNull());
         key.setValue("abc");
         verifyNoMoreInteractions(browser);
         key.setValue("new");
-        verify(browser).page(eq("dead"), argThat(q -> "new".equals(q.keyContains())), eq(Map.of()));
+        verify(browser).page(eq("dead"), argThat(q -> "new".equals(q.keyContains())), startsAt(Map.of()));
 
         find(app, Tabs.class).getFirst().setSelectedIndex(1);
         var user = historyFilter("User");
@@ -758,7 +955,7 @@ class MainLayoutTest {
         verify(history).page(eq("dead"), any(), any(), eq("EST"), isNull(), isNull(), eq(0));
         verify(history).page(eq("dead"), any(), any(), eq("EST"), eq("NP"), isNull(), eq(0));
         verifyNoMoreInteractions(history);
-        assertThat(new HistoryService(audit, access, config).page("dead", FROM, TO, "EST", "NP", null, 0))
+        assertThat(new HistoryService(audit, access, config).page("dead", FROM, TO, "EST", "NP", null, 0).rows())
                 .extracting(HistoryService.Row::record).containsOnly(row);
         user.clear();
         verify(history).page(eq("dead"), any(), any(), isNull(), eq("NP"), isNull(), eq(0));
@@ -786,13 +983,13 @@ class MainLayoutTest {
         assertThat(find(app, Div.class)).anyMatch(d -> d.getText().equals("Enter a valid date range."));
         from.setValue(old.plusHours(1));
         ComponentUtil.fireEvent(from, new ComponentValueChangeEvent<>(from, from, old, true));
-        verify(browser).page(eq("dead"), argThat(q -> q.from().equals(from.getValue().atZone(app.zone).toInstant())), eq(Map.of()));
+        verify(browser).page(eq("dead"), argThat(q -> q.from().equals(from.getValue().atZone(app.zone).toInstant())), startsAt(Map.of()));
     }
 
     @Test @SuppressWarnings("unchecked")
     void supersededSearchCannotAppendStaleResults() {
         var key = find(app, TextField.class).getFirst();
-        when(browser.page(eq("dead"), any(), anyMap())).thenAnswer(invocation -> {
+        when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenAnswer(invocation -> {
             DlqBrowser.Search query = invocation.getArgument(1);
             if ("old".equals(query.keyContains())) {
                 key.setValue("new");
@@ -814,9 +1011,9 @@ class MainLayoutTest {
         ComboBox<String> source = find(app, ComboBox.class).stream()
                 .filter(c -> "Source topic".equals(c.getLabel())).findFirst().orElseThrow();
         reason.setValue("bad");
-        verify(browser).page(eq("dead"), argThat(q -> "bad".equals(q.reason()) && q.source() == null), eq(Map.of()));
+        verify(browser).page(eq("dead"), argThat(q -> "bad".equals(q.reason()) && q.source() == null), startsAt(Map.of()));
         source.setValue("input");
-        verify(browser).page(eq("dead"), argThat(q -> "input".equals(q.source())), eq(Map.of()));
+        verify(browser).page(eq("dead"), argThat(q -> "input".equals(q.source())), startsAt(Map.of()));
         for (int tab : List.of(0, 1)) {
             find(app, Tabs.class).getFirst().setSelectedIndex(tab);
             assertThat(find(app, Button.class)).extracting(Button::getText).doesNotContain("Search");
@@ -846,7 +1043,7 @@ class MainLayoutTest {
             var fields = find(app, DateTimePicker.class);
             assertThat(fields.getFirst().getValue()).isEqualTo(from);
             assertThat(fields.getLast().getValue()).isEqualTo(LocalDateTime.ofInstant(now, app.zone));
-            if (i <= 2) verify(browser).page(eq("dead"), argThat(q -> now.equals(q.to())), eq(Map.of()));
+            if (i <= 2) verify(browser).page(eq("dead"), argThat(q -> now.equals(q.to())), startsAt(Map.of()));
             else verify(history).page(eq("dead"), any(), eq(now), any(), any(), any(), eq(0));
         }
     }
@@ -886,7 +1083,7 @@ class MainLayoutTest {
             assertThat(fields.getLast().getValue()).isEqualTo(LocalDateTime.ofInstant(now, app.zone));
             assertThat(select("range").getValue()).as("shared by both tabs").isEqualTo(Duration.ofHours(1));
             if (i <= 2) verify(browser).page(eq("dead"), argThat(q -> now.equals(q.to())
-                    && now.minus(Duration.ofHours(1)).equals(q.from())), eq(Map.of()));
+                    && now.minus(Duration.ofHours(1)).equals(q.from())), startsAt(Map.of()));
             else verify(history).page(eq("dead"), eq(now.minus(Duration.ofHours(1))), eq(now), any(), any(), any(), eq(0));
         }
 
@@ -953,12 +1150,14 @@ class MainLayoutTest {
         assertThat(toggle.getAriaLabel()).contains("Switch to dark theme");
     }
 
-    @Test void loadingOverlayUsesFlowRequestStateAndInterceptsClicks() throws Exception {
+    @Test void loadingBlocksClicksWithAClearLayerAndSpinsOnlyOnSlowRequests() throws Exception {
         try (var resource = getClass().getResourceAsStream("/META-INF/resources/dlq.css")) {
-            var css = new String(resource.readAllBytes(), UTF_8);
-            assertThat(css).contains("vaadin-connection-indicator[loading]::before",
-                    "vaadin-connection-indicator[loading]::after", "pointer-events: auto",
-                    "animation: dlq-spin", "margin: auto").doesNotContain(".v-loading-indicator");
+            // Whitespace-free: a production build serves the stylesheet minified.
+            var css = new String(resource.readAllBytes(), UTF_8).replaceAll("\\s+", "");
+            assertThat(css).contains("[loading]::before{background:transparent;pointer-events:auto",
+                    "vaadin-connection-indicator[loading]::after", "pointer-events:none",
+                    "dlq-appear0slinear.3sforwards", "dlq-spin", "margin:auto", "cursor:wait")
+                    .doesNotContain("loading-cover", ".v-loading-indicator");
         }
     }
 
@@ -1003,7 +1202,7 @@ class MainLayoutTest {
 
     @Test void historyLoadsFromAuditAndDoesNotReadAnExpiredRecord() {
         when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0)))
-                .thenReturn(List.of(new HistoryService.Row(row, EXPIRED, AVAILABLE)));
+                .thenReturn(result(new HistoryService.Row(row, EXPIRED, AVAILABLE)));
         find(app, Tabs.class).getFirst().setSelectedIndex(1);
         verify(history).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
         when(access.snapshot()).thenReturn(new AccessService.Snapshot(TO, null, Set.of(), true, topics,
@@ -1076,21 +1275,32 @@ class MainLayoutTest {
                 .containsSubsequence("Attempt", "1", "DLQ record", row.id(), "Key", row.key(), "Reason", row.reason());
         assertThat(find(drawer, Button.class)).extracting(Button::getText).containsExactly("Close");
         app.refresh();
-        assertThat(find(app, Grid.class)).isEmpty();
+        assertThat(shownGrids()).isEmpty();
         assertThat(find(app, Div.class)).anyMatch(b -> b.getText().contains("Cannot read dead"));
     }
 
     @Test void historyPagesAndMissingCopyAreExplicit() {
         when(config.ui().pageSize()).thenReturn(1);
-        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0)))
-                .thenReturn(List.of(new HistoryService.Row(row, AVAILABLE, EXPIRED)));
+        var only = new HistoryService.Row(row, AVAILABLE, EXPIRED);
+        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), anyInt()))
+                .thenReturn(new HistoryService.Result(List.of(only), 2));
         find(app, Tabs.class).getFirst().setSelectedIndex(1);
-        assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 1 · 1 entry");
-        button(app, "Next page").click();
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("1-1 of 2 entries");
+        button(app, "Next").click();
         verify(history).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(1));
-        assertThat(find(app, Span.class)).extracting(Span::getText).contains("Page 2 · 0 entries");
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("2-2 of 2 entries");
         button(app, "Previous").click();
         verify(history, times(2)).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
+        // Page 2 empties (retention): History falls back to the last page that has entries.
+        button(app, "Next").click();
+        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(1)))
+                .thenReturn(new HistoryService.Result(List.of(), 1));
+        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0)))
+                .thenReturn(new HistoryService.Result(List.of(only), 1));
+        app.refresh();
+        verify(history, times(3)).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("1-1 of 1 entry");
+        assertThat(find(app, Pager.class)).isEmpty();
         assertThat(HistoryView.badge(null, null, false).getText()).isEqualTo("-");
         assertThat(HistoryView.badge(EXPIRED, "input", false).getText()).isEqualTo("Expired from input");
     }
@@ -1111,18 +1321,34 @@ class MainLayoutTest {
                     assertThat(c.isClearButtonVisible()).isTrue();
                 });
         var cursor = Map.of(0, 2L);
-        when(browser.page(eq("dead"), any(), eq(Map.of())))
-                .thenReturn(new DlqBrowser.Page(List.of(), cursor, FROM));
+        var partial = new DlqBrowser.Index(List.of(Map.of()), 0, cursor, FROM, Set.of(), Map.of(0, 9L));
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(partial);
+        clearInvocations(browser);
         app.refresh();
+        var messages = find(app, MessagesView.class).getFirst();
         assertThat(button(app, "Select all on page").isEnabled()).isFalse();
-        assertThat(find(app, Span.class)).extracting(Span::getText)
-                .contains("Page 1 · 0 messages", "Scanned up to " + app.time(FROM) + ". Continue?");
-        button(app, "Continue").click();
-        verify(browser).page(eq("dead"), any(), eq(cursor));
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("0+ messages",
+                "Counted up to " + app.time(FROM) + " (10 records per count).");
+        assertThat(find(app, Pager.class)).isEmpty();
+        verify(browser, never()).page(any(), any(), any(DlqBrowser.Bounds.class));
+        assertThat(messages.idle()).isTrue();
+
+        // A failed continuation keeps the count and the button; trying again continues.
+        when(browser.index(eq("dead"), any(), eq(partial)))
+                .thenThrow(new org.apache.kafka.common.errors.TimeoutException("slow"))
+                .thenReturn(index(6, Map.of(0, 3L), Map.of(0, 9L)));
+        button(app, "Count more").click();
+        assertThat(find(app, Div.class)).anyMatch(d -> d.getText().contains("Cannot count more of dead (TimeoutException)"));
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("0+ messages");
+        button(app, "Count more").click();
+        verify(browser, times(2)).index(eq("dead"), any(), eq(partial));
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains("1-2 of 6 messages");
+        assertThat(find(app, Pager.class)).hasSize(1);
+        assertThat(messages.idle()).as("auto-refresh keeps the extended count").isFalse();
         when(access.snapshot()).thenReturn(new AccessService.Snapshot(null, null, Set.of(), false, Map.of(), Map.of()));
         clearInvocations(browser);
         app.refresh();
-        assertThat(find(app, Grid.class)).isEmpty();
+        assertThat(shownGrids()).isEmpty();
         assertThat(find(app, Div.class)).anyMatch(d -> d.getText().contains("Waiting for the audit snapshot"));
         verifyNoInteractions(browser);
     }
@@ -1176,36 +1402,36 @@ class MainLayoutTest {
 
         clearInvocations(browser);
         layout.autoRefreshTick(ui);
-        verify(browser, times(1)).page(eq("dead"), any(), anyMap());
+        verify(browser, times(1)).page(eq("dead"), any(), any(DlqBrowser.Bounds.class));
 
         Grid<DlqMessage> grid = find(layout, Grid.class).getFirst();
         grid.select(good);
         layout.autoRefreshTick(ui);
-        verify(browser, times(1)).page(eq("dead"), any(), anyMap());
+        verify(browser, times(1)).page(eq("dead"), any(), any(DlqBrowser.Bounds.class));
         assertThat(grid.getSelectedItems()).as("selection kept").containsExactly(good);
         grid.deselectAll();
 
         layout.open(good.location(), null);
         layout.autoRefreshTick(ui);
-        verify(browser, times(1)).page(eq("dead"), any(), anyMap());
+        verify(browser, times(1)).page(eq("dead"), any(), any(DlqBrowser.Bounds.class));
         layout.closeDrawer();
 
         layout.autoRefreshTick(ui);
-        verify(browser, times(2)).page(eq("dead"), any(), anyMap());
+        verify(browser, times(2)).page(eq("dead"), any(), any(DlqBrowser.Bounds.class));
 
-        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0))).thenReturn(List.of());
+        when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0))).thenReturn(result());
         find(layout, Tabs.class).getFirst().setSelectedIndex(1);
         clearInvocations(browser, history);
         layout.autoRefreshTick(ui);
         verify(history, times(1)).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
-        verify(browser, never()).page(eq("dead"), any(), anyMap());
+        verify(browser, never()).page(eq("dead"), any(), any(DlqBrowser.Bounds.class));
         assertThat(every.getValue()).as("one setting for both tabs").isEqualTo(Duration.ofSeconds(5));
         assertThat(ui.getPollInterval()).isEqualTo(5000);
 
         layout.setAutoRefresh(Duration.ZERO);
         assertThat(ui.getPollInterval()).isEqualTo(-1);
         layout.autoRefreshTick(ui);
-        verify(browser, never()).page(eq("dead"), any(), anyMap());
+        verify(browser, never()).page(eq("dead"), any(), any(DlqBrowser.Bounds.class));
         verify(history, times(1)).page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0));
         ui.remove(layout);
         assertThat(ui.getPollInterval()).isEqualTo(-1);

@@ -144,6 +144,138 @@ class DlqBrowserTest {
         assertThat(next.scanLimitAt()).isNull();
     }
 
+    @Test void indexCountsMatchesAndEachPageOpensAtItsStart() {
+        var index = browser.index("dead", all, null);
+        assertThat(index.total()).isEqualTo(4);
+        assertThat(index.complete()).isTrue();
+        assertThat(index.scannedUpTo()).isNull();
+        assertThat(index.sources()).containsExactlyInAnyOrder("input", "blocked");
+        assertThat(index.starts()).hasSize(2);
+        assertThat(index.starts().get(1)).isEqualTo(Map.of(0, 3L, 1, 1L));
+        assertThat(browser.page("dead", all, index.starts().get(0)).messages())
+                .extracting(m -> m.record().timestamp()).containsExactly(10L, 20L);
+        assertThat(browser.page("dead", all, index.starts().get(1)).messages())
+                .extracting(m -> m.record().timestamp()).containsExactly(30L, 40L);
+
+        var none = browser.index("dead", new DlqBrowser.Search(FROM, TO, "unmatched", null, null), null);
+        assertThat(none.total()).isZero();
+        assertThat(none.starts()).containsExactly(Map.of());
+        assertThat(none.complete()).isTrue();
+    }
+
+    @Test void indexStopsAtTheScanLimitAndContinuesWithTheSamePages() {
+        var limited = new DlqBrowser(config(2, 2, 2), new ConsumerPool(2, this::consumer), audit, access);
+        var partial = limited.index("dead", all, null);
+        assertThat(partial.complete()).isFalse();
+        assertThat(partial.total()).isEqualTo(2);
+        assertThat(partial.scannedUpTo()).isEqualTo(Instant.ofEpochMilli(20));
+        var rest = partial;
+        while (!rest.complete()) rest = limited.index("dead", all, rest);
+        assertThat(rest.total()).isEqualTo(4);
+        assertThat(rest.starts()).isEqualTo(browser.index("dead", all, null).starts());
+
+        // A sparse filter opens its first page at the match, not at the start of the range.
+        var query = new DlqBrowser.Search(FROM, TO, "other", "input", "y-1");
+        var sparse = limited.index("dead", query, null);
+        while (!sparse.complete()) sparse = limited.index("dead", query, sparse);
+        assertThat(sparse.total()).isEqualTo(1);
+        assertThat(limited.page("dead", query, sparse.starts().get(0)).messages())
+                .extracting(DlqMessage::location).containsExactly(new Location(1, 1));
+    }
+
+    /** One partition: matches (source input) at offsets 0 and 3, non-matching records at 1 and 2. */
+    private MockConsumer<byte[], byte[]> sparse() {
+        var c = new MockConsumer<byte[], byte[]>("earliest") {
+            @Override public void assign(Collection<TopicPartition> partitions) {
+                super.assign(partitions);
+                addRecord(message(0, 0, 10, "input").record());
+                addRecord(message(0, 1, 20, "blocked").record());
+                addRecord(message(0, 2, 25, "blocked").record());
+                addRecord(message(0, 3, 30, "input").record());
+            }
+
+            @Override public Map<TopicPartition, OffsetAndTimestamp> offsetsForTimes(Map<TopicPartition, Long> times) {
+                return Map.of(a, new OffsetAndTimestamp(0, 10));
+            }
+        };
+        c.updatePartitions("dead", List.of(new PartitionInfo("dead", 0, null, null, null)));
+        c.updateBeginningOffsets(Map.of(a, 0L));
+        c.updateEndOffsets(Map.of(a, 4L));
+        return c;
+    }
+
+    @Test void sparseMatchesOfOnePageStayReachableAcrossCountMore() {
+        var reader = new DlqBrowser(config(2, 2, 2), new ConsumerPool(1, this::sparse), audit, access);
+        var query = new DlqBrowser.Search(FROM, TO, null, "input", null);
+        var index = reader.index("dead", query, null);
+        assertThat(index.complete()).isFalse();
+        while (!index.complete()) index = reader.index("dead", query, index);
+        assertThat(index.total()).isEqualTo(2);
+        assertThat(index.starts()).hasSize(1);
+        assertThat(reader.page("dead", query, index.bounds(0)).messages())
+                .extracting(m -> m.record().offset()).containsExactly(0L, 3L);
+    }
+
+    @Test void aPageStopsWhereTheCountStopped() {
+        var reader = new DlqBrowser(config(2, 3, 2), new ConsumerPool(1, this::sparse), audit, access);
+        var query = new DlqBrowser.Search(FROM, TO, null, "input", null);
+        var index = reader.index("dead", query, null);
+        assertThat(index.complete()).isFalse();
+        assertThat(index.total()).isEqualTo(1);
+        assertThat(index.bounds(0).end()).isEqualTo(Map.of(0, 3L));
+        assertThat(reader.page("dead", query, index.bounds(0)).messages())
+                .extracting(m -> m.record().offset()).containsExactly(0L);
+        index = reader.index("dead", query, index);
+        assertThat(index.complete()).isTrue();
+        assertThat(index.bounds(0).end()).isEqualTo(Map.of(0, 4L));
+        assertThat(reader.page("dead", query, index.bounds(0)).messages())
+                .extracting(m -> m.record().offset()).containsExactly(0L, 3L);
+    }
+
+    private boolean appended;
+
+    /**
+     * Partition 0: one match at 10, then (once {@code appended}) a late record at 15 in the range.
+     * Partition 1: matches at 20, 30 and 40.
+     */
+    private MockConsumer<byte[], byte[]> growing() {
+        var c = new MockConsumer<byte[], byte[]>("earliest") {
+            @Override public void assign(Collection<TopicPartition> partitions) {
+                super.assign(partitions);
+                addRecord(message(0, 0, 10, "input").record());
+                if (appended) addRecord(message(0, 1, 15, "input").record());
+                addRecord(message(1, 0, 20, "input").record());
+                addRecord(message(1, 1, 30, "input").record());
+                addRecord(message(1, 2, 40, "input").record());
+                updateEndOffsets(Map.of(a, appended ? 2L : 1L, b, 3L));
+            }
+
+            @Override public Map<TopicPartition, OffsetAndTimestamp> offsetsForTimes(Map<TopicPartition, Long> times) {
+                return Map.of(a, new OffsetAndTimestamp(0, 10), b, new OffsetAndTimestamp(0, 20));
+            }
+        };
+        c.updatePartitions("dead", List.of(new PartitionInfo("dead", 0, null, null, null),
+                new PartitionInfo("dead", 1, null, null, null)));
+        c.updateBeginningOffsets(Map.of(a, 0L, b, 0L));
+        return c;
+    }
+
+    @Test void recordsAppendedToAFinishedPartitionStayOutOfCountedPages() {
+        var reader = new DlqBrowser(config(2, 2, 2), new ConsumerPool(1, this::growing), audit, access);
+        var index = reader.index("dead", all, null);
+        assertThat(index.complete()).isFalse();
+        assertThat(index.resume()).isEqualTo(Map.of(1, 1L));
+        appended = true;
+        index = reader.index("dead", all, index);
+        assertThat(index.complete()).isTrue();
+        assertThat(index.total()).isEqualTo(4);
+        assertThat(index.ends()).containsEntry(0, 1L);
+        assertThat(reader.page("dead", all, index.bounds(0)).messages())
+                .extracting(m -> m.record().timestamp()).containsExactly(10L, 20L);
+        assertThat(reader.page("dead", all, index.bounds(1)).messages())
+                .extracting(m -> m.record().timestamp()).containsExactly(30L, 40L);
+    }
+
     @Test void cursorSurvivesAnAboveRangeTimestampAtTheScanLimit() {
         var c = new MockConsumer<byte[], byte[]>("earliest");
         c.updatePartitions("dead", List.of(new PartitionInfo("dead", 0, null, null, null)));

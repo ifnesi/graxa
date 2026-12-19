@@ -5,7 +5,9 @@ import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.html.Span;
 
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
@@ -18,6 +20,9 @@ class HistoryView extends TopicView {
     private final HistoryFilter target;
     private final ComboBox<AuditRecord.Action> action = new ComboBox<>("Action");
     private int page;
+    private final Grid<Row> grid = new Grid<>();
+    /** The rows of the shown page, the grid's items. */
+    private final List<Row> rows = new ArrayList<>();
 
     HistoryView(MainLayout app, DlqProperties.Dlq dlq) {
         super(app, dlq, Preferences.HISTORY_SORT);
@@ -28,6 +33,44 @@ class HistoryView extends TopicView {
         user = new HistoryFilter("User");
         target = new HistoryFilter("Target topic");
         filters.add(action, user, target, refresh);
+        buildGrid();
+    }
+
+    /** Built once: each load only replaces the rows, so sort, widths and scroll stay. */
+    private void buildGrid() {
+        grid.setSizeFull();
+        grid.addClassName("history-grid");
+        grid.setSelectionMode(Grid.SelectionMode.NONE);
+        grid.addColumn(r -> app.time(r.record().actionAt())).setKey("actionTime").setHeader("Time")
+                .setComparator(r -> r.record().actionAt());
+        grid.addColumn(r -> r.record().action().toString()).setKey("action").setHeader("Action");
+        grid.addColumn(r -> r.record().actionBy()).setKey("actor").setHeader("By");
+        grid.addColumn(r -> r.record().key()).setKey("key").setHeader("Key");
+        grid.addColumn(r -> r.record().reason()).setKey("reason").setHeader("Reason");
+        grid.addComponentColumn(r -> MainLayout.redrives(r.record())).setKey("count").setHeader("Re-drives")
+                .setComparator(r -> r.record().redrives());
+        grid.addColumn(r -> Objects.toString(r.record().attempt(), "-")).setKey("attempt").setHeader("Attempt")
+                .setComparator(Comparator.comparing(r -> r.record().attempt(), Comparator.nullsLast(Integer::compareTo)));
+        grid.addColumn(r -> r.record().dlqPartition() + " · " + r.record().dlqOffset()).setKey("dlqPosition").setHeader("DLQ partition · offset")
+                .setComparator(Comparator.comparingInt((Row r) -> r.record().dlqPartition())
+                        .thenComparingLong(r -> r.record().dlqOffset()));
+        grid.addColumn(r -> !r.record().redriven() ? "-" : r.record().targetTopic() + " · " + r.record().targetPartition() + " · "
+                + r.record().targetOffset()).setKey("targetPosition").setHeader("Target · partition · offset")
+                .setComparator(Comparator.comparing((Row r) -> r.record().targetTopic(), Comparator.nullsLast(String::compareTo))
+                        .thenComparing(r -> r.record().targetPartition(), Comparator.nullsLast(Integer::compareTo))
+                        .thenComparing(r -> r.record().targetOffset(), Comparator.nullsLast(Long::compareTo)));
+        grid.addComponentColumn(r -> badge(r.dlqRecord(), dlq.topic(), true)).setKey("dlqAvailability").setHeader("DLQ record")
+                .setComparator(Row::dlqRecord);
+        grid.addComponentColumn(r -> badge(r.copy(), r.record().targetTopic(), false)).setKey("copyAvailability").setHeader("Re-driven copy")
+                .setComparator(Comparator.comparing(Row::copy, Comparator.nullsLast(Comparator.naturalOrder())));
+        grid.setItems(rows);
+        sortableHeaders(grid);
+        grid.addItemClickListener(e -> {
+            var record = e.getItem().record();
+            app.open(new DlqMessage.Location(record.dlqPartition(), record.dlqOffset()), record);
+        });
+        body.addClassName("history-results");
+        body.add(grid);
     }
 
     private final class HistoryFilter extends ComboBox<String> {
@@ -91,49 +134,34 @@ class HistoryView extends TopicView {
 
     @Override void reset() { page = 0; }
 
-    @Override boolean idle() { return page == 0; }
+    @Override boolean idle() { return true; }
+
+    @Override void refreshResults() {}
+
+    @Override void clearResults() {
+        super.clearResults();
+        rows.clear();
+        grid.getDataProvider().refreshAll();
+    }
 
     @Override void display(AccessService.Snapshot check, long request, boolean redraw) {
         refreshChoices();
-        var rows = app.history.page(dlq.topic(), from(), to(), user.query, target.query, action.getValue(), page);
+        var result = app.history.page(dlq.topic(), from(), to(), user.query, target.query, action.getValue(), page);
+        int size = app.config.ui().pageSize();
+        if (result.rows().isEmpty() && page > 0) {
+            // Entries can disappear (retention, filters): show the last page that still has some.
+            page = Math.max(0, (result.total() - 1) / size);
+            result = app.history.page(dlq.topic(), from(), to(), user.query, target.query, action.getValue(), page);
+        }
+        var rows = result.rows();
         if (!current(request)) return;
-        var grid = new Grid<Row>();
-        grid.setSizeFull();
-        grid.addClassName("history-grid");
-        grid.setSelectionMode(Grid.SelectionMode.NONE);
-        grid.addColumn(r -> app.time(r.record().actionAt())).setKey("actionTime").setHeader("Time")
-                .setComparator(r -> r.record().actionAt());
-        grid.addColumn(r -> r.record().action().toString()).setKey("action").setHeader("Action");
-        grid.addColumn(r -> r.record().actionBy()).setKey("actor").setHeader("By");
-        grid.addColumn(r -> r.record().key()).setKey("key").setHeader("Key");
-        grid.addColumn(r -> r.record().reason()).setKey("reason").setHeader("Reason");
-        grid.addComponentColumn(r -> MainLayout.redrives(r.record())).setKey("count").setHeader("Re-drives")
-                .setComparator(r -> r.record().redrives());
-        grid.addColumn(r -> Objects.toString(r.record().attempt(), "-")).setKey("attempt").setHeader("Attempt")
-                .setComparator(Comparator.comparing(r -> r.record().attempt(), Comparator.nullsLast(Integer::compareTo)));
-        grid.addColumn(r -> r.record().dlqPartition() + " · " + r.record().dlqOffset()).setKey("dlqPosition").setHeader("DLQ partition · offset")
-                .setComparator(Comparator.comparingInt((Row r) -> r.record().dlqPartition())
-                        .thenComparingLong(r -> r.record().dlqOffset()));
-        grid.addColumn(r -> !r.record().redriven() ? "-" : r.record().targetTopic() + " · " + r.record().targetPartition() + " · "
-                + r.record().targetOffset()).setKey("targetPosition").setHeader("Target · partition · offset")
-                .setComparator(Comparator.comparing((Row r) -> r.record().targetTopic(), Comparator.nullsLast(String::compareTo))
-                        .thenComparing(r -> r.record().targetPartition(), Comparator.nullsLast(Integer::compareTo))
-                        .thenComparing(r -> r.record().targetOffset(), Comparator.nullsLast(Long::compareTo)));
-        grid.addComponentColumn(r -> badge(r.dlqRecord(), dlq.topic(), true)).setKey("dlqAvailability").setHeader("DLQ record")
-                .setComparator(Row::dlqRecord);
-        grid.addComponentColumn(r -> badge(r.copy(), r.record().targetTopic(), false)).setKey("copyAvailability").setHeader("Re-driven copy")
-                .setComparator(Comparator.comparing(Row::copy, Comparator.nullsLast(Comparator.naturalOrder())));
-        grid.setItems(rows);
-        sortableHeaders(grid);
-        grid.addItemClickListener(e -> {
-            var record = e.getItem().record();
-            app.open(new DlqMessage.Location(record.dlqPartition(), record.dlqOffset()), record);
-        });
-        body.addClassName("history-results");
-        body.add(grid);
-        footer.add(new Span("Page " + (page + 1) + " · " + rows.size() + (rows.size() == 1 ? " entry" : " entries")));
-        if (page > 0) footer.add(new Button("Previous", e -> { page--; load(); }));
-        if (rows.size() == app.config.ui().pageSize()) footer.add(new Button("Next page", e -> { page++; load(); }));
+        this.rows.clear();
+        this.rows.addAll(rows);
+        grid.getDataProvider().refreshAll();
+        body.setVisible(true);
+        footer.add(MessagesView.summary(page * size, rows.size(), result.total(), true, "entry", "entries"));
+        int pages = (result.total() + size - 1) / size;
+        if (pages > 1) footer.add(new Pager(page, pages, p -> { page = p; load(); }));
     }
 
     static Span badge(Availability state, String topic, boolean dlq) {
