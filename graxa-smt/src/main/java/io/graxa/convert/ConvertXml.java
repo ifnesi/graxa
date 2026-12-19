@@ -4,10 +4,13 @@ import com.fasterxml.jackson.core.JsonPointer;
 import io.confluent.connect.avro.AvroData;
 import org.apache.avro.Schema;
 import org.apache.avro.SchemaNormalization;
+import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.common.config.AbstractConfig;
 import org.apache.kafka.common.config.ConfigDef;
 import org.apache.kafka.common.config.ConfigException;
 import org.apache.kafka.connect.connector.ConnectRecord;
+import org.apache.kafka.connect.data.SchemaAndValue;
+import org.apache.kafka.connect.errors.DataException;
 import org.apache.kafka.connect.components.Versioned;
 import org.apache.kafka.connect.transforms.Transformation;
 import org.slf4j.Logger;
@@ -15,6 +18,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -110,9 +114,40 @@ public abstract class ConvertXml<R extends ConnectRecord<R>> implements Transfor
         return message.replace("--xsd ", XSD_FILE + " ").replace("--root", XSD_ROOT).replace("--record-path", RECORD_PATH);
     }
 
+    /**
+     * Converts the operating side (value or key); a null passes through. Everything else in the record
+     * is unchanged. A failure throws DataException("REASON: message"), for Connect's errors.* handling.
+     */
     @Override
     public R apply(R record) {
-        throw new UnsupportedOperationException("conversion is not implemented yet");
+        Object input = operatingValue(record);
+        if (input == null) return record;
+        if (typed == null) throw new UnsupportedOperationException("schemaless conversion is not implemented yet");
+        try {
+            XmlToAvro.Document document = XmlToAvro.parse(xml(input));
+            if (!typed.root().equals(document.root()))
+                throw new ConversionException(ConversionException.Reason.SHAPE_INVALID,
+                        "expected root <" + typed.root() + ">, found <" + document.root() + ">");
+            GenericRecord avro = typed.converter().convert(document);
+            SchemaAndValue connect = typed.avroData().toConnectData(avro.getSchema(), avro);
+            return newRecord(record, connect.schema(), connect.value());
+        } catch (ConversionException e) {
+            throw new DataException(e.reason() + ": " + e.getMessage(), e);
+        }
+    }
+
+    /** The XML text of a String, byte[] or ByteBuffer, whatever its Connect schema says. */
+    private static String xml(Object input) {
+        if (input instanceof String text) return text;
+        if (input instanceof byte[] bytes) return XmlToAvro.decode(bytes);
+        if (input instanceof ByteBuffer buffer) {
+            // A copy of the remaining bytes: the caller's buffer, position and array stay untouched.
+            var bytes = new byte[buffer.remaining()];
+            buffer.duplicate().get(bytes);
+            return XmlToAvro.decode(bytes);
+        }
+        throw new ConversionException(ConversionException.Reason.SHAPE_INVALID,
+                "expected XML as String, byte[] or ByteBuffer, found " + input.getClass().getName());
     }
 
     @Override

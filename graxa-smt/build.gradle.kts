@@ -15,6 +15,9 @@ dependencies {
     compileOnly("org.apache.kafka:connect-api:$confluent-ccs")
 
     testImplementation("org.apache.kafka:connect-api:$confluent-ccs")
+    testImplementation("org.apache.kafka:connect-json:$confluent-ccs")
+    testImplementation("io.confluent:kafka-connect-avro-converter:$confluent")
+    testImplementation("io.confluent:kafka-schema-registry-client:$confluent")
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
