@@ -203,21 +203,12 @@ public final class SuggestSchema {
                 options.requiredFromXsd && options.base == null);
         String xsdRoot = null;
         if (options.xsd != null) {
-            var xsd = XsdModel.load(options.xsd, options.wildcardArrays);
             String root = options.root;
             for (int i = 0; root == null && i < samples.size(); i++) {
                 try { root = XmlToAvro.parse(samples.get(i)).root(); }
                 catch (ConversionException e) { /* counted below */ }
             }
-            if (root == null) {
-                var roots = xsd.roots();
-                if (roots.size() != 1) throw new IllegalArgumentException("--root is required: the XSD has several possible roots " + roots);
-                root = roots.getFirst();
-            }
-            inference.declare(xsd.record(root, options.recordPath));
-            xsdRoot = root;
-            inference.report.add("XSD " + options.xsd + " root " + root);
-            inference.report.addAll(xsd.report);
+            xsdRoot = declareXsd(inference, options.xsd, options.wildcardArrays, root, options.recordPath);
         }
         List<String> selected = new ArrayList<>();
         int earlier = 0;
@@ -328,6 +319,25 @@ public final class SuggestSchema {
         outputs.put("routes.yaml", YAML.writeValueAsString(Map.of("routes", List.of(route))));
         outputs.put("report.txt", String.join("\n", inference.report) + "\n");
         return outputs;
+    }
+
+    /**
+     * Loads the XSD, resolves the root (the given one, else the XSD's single candidate, else the
+     * "--root is required" error), declares the structure at recordPath, and appends the XSD line and
+     * the XSD's report to the inference report. Returns the resolved root. Shared with graxa-smt.
+     */
+    static String declareXsd(SchemaInference inference, Path xsdFile, boolean wildcardArrays,
+                             String root, JsonPointer recordPath) {
+        var xsd = XsdModel.load(xsdFile, wildcardArrays);
+        if (root == null) {
+            var roots = xsd.roots();
+            if (roots.size() != 1) throw new IllegalArgumentException("--root is required: the XSD has several possible roots " + roots);
+            root = roots.getFirst();
+        }
+        inference.declare(xsd.record(root, recordPath));
+        inference.report.add("XSD " + xsdFile + " root " + root);
+        inference.report.addAll(xsd.report);
+        return root;
     }
 
     private static void collectFields(Schema schema, Set<String> seen, Set<String> fields) {
