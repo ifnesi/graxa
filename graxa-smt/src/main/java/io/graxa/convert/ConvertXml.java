@@ -1,6 +1,7 @@
 package io.graxa.convert;
 
 import com.fasterxml.jackson.core.JsonPointer;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.confluent.connect.avro.AvroData;
 import org.apache.avro.Schema;
 import org.apache.avro.SchemaNormalization;
@@ -22,6 +23,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -68,6 +70,7 @@ public abstract class ConvertXml<R extends ConnectRecord<R>> implements Transfor
 
     private Typed typed;
     private String recordPath;
+    private JsonPointer recordPointer;
 
     @Override
     public void configure(Map<String, ?> props) {
@@ -75,6 +78,7 @@ public abstract class ConvertXml<R extends ConnectRecord<R>> implements Transfor
         var config = new AbstractConfig(CONFIG_DEF, props, false);
         String xsd = config.getString(XSD_FILE);
         recordPath = config.getString(RECORD_PATH);
+        recordPointer = JsonPointer.compile(recordPath);
         List<String> lines = new ArrayList<>();
         if (xsd == null) {
             // Present in the connector's config, not merely defaulted.
@@ -95,7 +99,7 @@ public abstract class ConvertXml<R extends ConnectRecord<R>> implements Transfor
         Schema avro;
         XmlToAvro converter;
         try {
-            documentRoot = SuggestSchema.declareXsd(inference, xsd, true, root, JsonPointer.compile(recordPath));
+            documentRoot = SuggestSchema.declareXsd(inference, xsd, true, root, recordPointer);
             lines.addAll(inference.report);   // only the XSD's lines so far
             avro = new Schema.Parser().parse(inference.suggest(null, null).toString());
             converter = new XmlToAvro(avro, recordPath, inference.rename, mode, false, OUTPUT_LIMIT);
@@ -122,9 +126,9 @@ public abstract class ConvertXml<R extends ConnectRecord<R>> implements Transfor
     public R apply(R record) {
         Object input = operatingValue(record);
         if (input == null) return record;
-        if (typed == null) throw new UnsupportedOperationException("schemaless conversion is not implemented yet");
         try {
             XmlToAvro.Document document = XmlToAvro.parse(xml(input));
+            if (typed == null) return newRecord(record, null, schemaless(document.recordAt(recordPointer), recordPointer));
             if (!typed.root().equals(document.root()))
                 throw new ConversionException(ConversionException.Reason.SHAPE_INVALID,
                         "expected root <" + typed.root() + ">, found <" + document.root() + ">");
@@ -134,6 +138,33 @@ public abstract class ConvertXml<R extends ConnectRecord<R>> implements Transfor
         } catch (ConversionException e) {
             throw new DataException(e.reason() + ": " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Schemaless mode (plan section 4.6): the selected node of the core's tree, which must be an object,
+     * as Map/List/String/null; element text (Jackson's key "") becomes "#text". Deliberately lossy.
+     */
+    private static Map<String, Object> schemaless(JsonNode node, JsonPointer path) {
+        if (!node.isObject())
+            throw new ConversionException(ConversionException.Reason.SHAPE_INVALID,
+                    "expected an element with fields at recordPath " + path + ", found " + (node.isArray() ? "a repeated element" : "a value without fields"));
+        return object(node);
+    }
+
+    private static Map<String, Object> object(JsonNode node) {
+        var map = new LinkedHashMap<String, Object>();
+        node.properties().forEach(field -> map.put(field.getKey().isEmpty() ? "#text" : field.getKey(), plain(field.getValue())));
+        return map;
+    }
+
+    private static Object plain(JsonNode node) {
+        if (node.isObject()) return object(node);
+        if (node.isArray()) {
+            var list = new ArrayList<>(node.size());
+            node.forEach(item -> list.add(plain(item)));
+            return list;
+        }
+        return node.isNull() ? null : node.asText();
     }
 
     /** The XML text of a String, byte[] or ByteBuffer, whatever its Connect schema says. */
