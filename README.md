@@ -199,6 +199,9 @@ no login: it uses a fixed user, `local-tester`.
 - **Images**: `ghcr.io/ifnesi/graxa-convert` and `ghcr.io/ifnesi/graxa-dlq` (linux/amd64 and arm64),
   built by [CI](.github/workflows/ci.yml). Or build locally:
   `docker build -f graxa-convert/Dockerfile -t graxa-convert .`
+- **graxa-smt** has no image: it runs inside your Kafka Connect workers, so it ships as a plugin
+  zip (with `SHA256SUMS`) on each [GitHub release](https://github.com/ifnesi/graxa/releases). See
+  [graxa-smt/README.md](graxa-smt/README.md#install).
 - **Releases**: [GitHub releases](https://github.com/ifnesi/graxa/releases). Starting with v0.2.0, one
   version for all three packages, and each release has the notes (new, changed, breaking,
   known issues, also in the annotated tag), the image digests, the graxa-smt plugin zip, a source
