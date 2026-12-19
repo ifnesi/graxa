@@ -22,7 +22,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: graxa-convert
-          image: ghcr.io/ifnesi/graxa-convert:0.1.0   # pin by digest in production
+          image: ghcr.io/ifnesi/graxa-convert:0.2.0   # pin by digest in production
           env:
             - {name: GRAXA_ROUTES_FILE, value: /config/routes.yaml}
             # Every Kafka / Schema Registry client property comes from these files

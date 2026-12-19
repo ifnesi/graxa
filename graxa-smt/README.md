@@ -15,9 +15,10 @@ Connect worker, as a source and as a sink.
 
 ## Install
 
-Self-managed Connect, worker on **Java 21 or later**. Install the plugin zip
-(`graxa-graxa-smt-<version>.zip`, built by `./gradlew :graxa-smt:pluginZip`) on every worker, then
-restart them:
+Self-managed Connect, worker on **Java 21 or later**. Download the plugin zip
+(`graxa-graxa-smt-<version>.zip`) and `SHA256SUMS` from the
+[GitHub releases](https://github.com/ifnesi/graxa/releases), check it with `sha256sum --ignore-missing -c SHA256SUMS`
+(or build it with `./gradlew :graxa-smt:pluginZip`), install it on every worker, then restart them:
 
 ```bash
 confluent connect plugin install ./graxa-graxa-smt-<version>.zip   # Confluent CLI, or:

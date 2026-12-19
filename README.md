@@ -199,6 +199,10 @@ no login: it uses a fixed user, `local-tester`.
 - **Images**: `ghcr.io/ifnesi/graxa-convert` and `ghcr.io/ifnesi/graxa-dlq` (linux/amd64 and arm64),
   built by [CI](.github/workflows/ci.yml). Or build locally:
   `docker build -f graxa-convert/Dockerfile -t graxa-convert .`
+- **Releases**: [GitHub releases](https://github.com/ifnesi/graxa/releases). Starting with v0.2.0, one
+  version for all three packages, and each release has the notes (new, changed, breaking,
+  known issues, also in the annotated tag), the image digests, the graxa-smt plugin zip, a source
+  archive and their `SHA256SUMS`.
 
 ## Repository layout
 

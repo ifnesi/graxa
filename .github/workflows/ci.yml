@@ -87,3 +87,67 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  release:
+    # On a version tag, after the images: the GitHub Release. Its notes are the annotated tag's
+    # message (what is new, changed, breaking, known issues) plus the digests of both images; its
+    # files are the graxa-smt plugin zip, a source archive of the tag and their SHA256SUMS.
+    needs: images
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon :graxa-smt:pluginZip
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Release notes, checksums and the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          grep -qx "version=$version" gradle.properties   # the tag must match the build version
+          # checkout leaves the tag without its message: fetch the annotated tag itself.
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          test "$(git cat-file -t "$TAG")" = tag   # an annotated tag carries the release notes
+          # The whole message is the notes (create the tag with --cleanup=verbatim to keep # headings).
+          git for-each-ref "refs/tags/$TAG" --format='%(contents)' > notes.md
+          test -s notes.md
+          mkdir dist
+          cp "graxa-smt/build/plugin/graxa-graxa-smt-$version.zip" dist/
+          git archive --format=tar.gz --prefix="graxa-$version/" -o "dist/graxa-$version-src.tar.gz" "$TAG"
+          (cd dist && sha256sum *.zip *.tar.gz > SHA256SUMS)
+          {
+            echo
+            echo "### Checksums"
+            echo
+            echo "Images (multi-arch index digests, linux/amd64 and linux/arm64):"
+            echo
+            for module in graxa-convert graxa-dlq; do
+              image="ghcr.io/$OWNER/$module:$version"
+              digest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' | jq -r .digest)
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for $image: $digest" >&2; exit 1; }
+              echo "- \`$image@$digest\`"
+            done
+            echo
+            echo "\`SHA256SUMS\` (graxa-smt plugin zip and source archive):"
+            echo
+            echo '```text'
+            cat dist/SHA256SUMS
+            echo '```'
+          } >> notes.md
+          gh release create "$TAG" dist/* --verify-tag --title "graxa $TAG" --notes-file notes.md
