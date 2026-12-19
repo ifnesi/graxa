@@ -1,7 +1,7 @@
 # <img src="docs/favicon.png" alt="" width="56" align="center"> Graxa
 
-**XML to Avro on Kafka, driven by your Schema Registry, with a dead-letter queue you can
-actually work with.**
+**XML to Avro or JSON on Kafka: a Kafka Streams converter, a Kafka Connect SMT typed by your XSD,
+and a web UI to browse and re-drive dead-letter queues.**
 
 Graxa has three parts:
 
