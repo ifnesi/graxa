@@ -86,7 +86,7 @@ public final class ValidateRoutes {
 
     private static String hint(String error) {
         if (error.startsWith("routes.schema.json")) return "Check YAML types and keys against routes.schema.json. Quote numeric strings.";
-        if (error.contains("invalid Kafka topic")) return "Use 1–249 ASCII letters, digits, dots, underscores or hyphens. Avoid . and ..";
+        if (error.contains("invalid Kafka topic")) return "Use 1-249 ASCII letters, digits, dots, underscores or hyphens. Avoid . and ..";
         if (error.contains("applicationId is required")) return "Set a nonblank applicationId.";
         if (error.contains("dlqTopic is required")) return "Set a separate DLQ topic.";
         if (error.contains("routes is empty")) return "Add at least one input route.";

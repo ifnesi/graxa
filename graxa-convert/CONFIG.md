@@ -71,7 +71,7 @@ to routes. They also check Kafka topic names, relationships between topics,
 case order, RE2 patterns and Avro fields. Only a live environment can verify
 topic availability, permissions and registered versions.
 
-Each `from`, direct or case `to`, and `dlqTopic` must contain 1–249 ASCII letters,
+Each `from`, direct or case `to`, and `dlqTopic` must contain 1-249 ASCII letters,
 digits, dots, underscores or hyphens. Kafka reserves `.` and `..`. For a numeric
 topic name write `from: '123'`. An unquoted `from: 123` is a number and fails
 validation. Omit `empty-as-null` to use its default. Explicit `null` is invalid.
