@@ -1,7 +1,6 @@
 package io.graxa.convert;
 
 import io.confluent.connect.avro.AvroConverter;
-import io.confluent.kafka.schemaregistry.testutil.MockSchemaRegistry;
 import org.apache.kafka.common.record.TimestampType;
 import org.apache.kafka.connect.connector.ConnectRecord;
 import org.apache.kafka.connect.data.Schema;
@@ -14,7 +13,7 @@ import org.apache.kafka.connect.json.JsonConverter;
 import org.apache.kafka.connect.sink.SinkRecord;
 import org.apache.kafka.connect.source.SourceRecord;
 import org.apache.kafka.connect.storage.Converter;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -27,7 +26,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** What the SMT does to the record around the conversion (plan section 10, tests 7 and 9). */
 class ConvertXmlRecordTest {
-    private static final String SCOPE = "graxa-smt-record-test";
     private static final Map<String, String> TYPED =
             Map.of(ConvertXml.XSD_FILE, ConvertXmlTypedTest.XSD, ConvertXml.XSD_ROOT, "ShipmentEvent");
 
@@ -87,7 +85,6 @@ class ConvertXmlRecordTest {
         assertEquals(99L, out.originalKafkaOffset());
     }
 
-    @AfterEach void dropMockRegistry() { MockSchemaRegistry.dropScope(SCOPE); }
 
     // Test 7: everything outside the operating side is unchanged.
     @Test void valueSideOfASourceRecord() throws IOException {
@@ -189,24 +186,27 @@ class ConvertXmlRecordTest {
         assertNull(out.kafkaPartition());
     }
 
-    @Test void convertedKeySerializesThroughAvroAndJson() throws IOException {
+    @Tag(ComposeSchemaRegistry.TAG)
+    @Test void convertedKeySerializesThroughAvroAndJson() throws Exception {
         SourceRecord out = ConvertXmlRecordTest.<SourceRecord>key().apply(source(Schema.STRING_SCHEMA, xml(), null, null, 0));
-        var avro = new AvroConverter();
-        avro.configure(Map.of("schema.registry.url", "mock://" + SCOPE), true);
-        var json = new JsonConverter();
-        json.configure(Map.of("converter.type", "key"), true);
-        for (Converter converter : new Converter[]{avro, json}) {
-            byte[] bytes = converter.fromConnectData("topic", out.keySchema(), out.key());
-            SchemaAndValue back = converter.toConnectData("topic", bytes);
-            // Lossless: the key read back serializes to the same data. AvroConverter's schema read back
-            // carries the registry version, so it registers as a new schema id: compare after Avro's
-            // 5-byte header (magic byte, schema id).
-            String name = converter.getClass().getSimpleName();
-            byte[] again = converter.fromConnectData("topic", back.schema(), back.value());
-            int header = converter instanceof AvroConverter ? 5 : 0;
-            assertArrayEquals(Arrays.copyOfRange(bytes, header, bytes.length),
-                    Arrays.copyOfRange(again, header, again.length), name);
-            assertEquals(out.key().toString(), back.value().toString(), name);
+        try (var registry = new ComposeSchemaRegistry()) {
+            String topic = registry.topic("key");
+            var avro = registry.converter(true, true, false);
+            var json = new JsonConverter();
+            json.configure(Map.of("converter.type", "key"), true);
+            for (Converter converter : new Converter[]{avro, json}) {
+                byte[] bytes = converter.fromConnectData(topic, out.keySchema(), out.key());
+                SchemaAndValue back = converter.toConnectData(topic, bytes);
+                // Lossless: the key read back serializes to the same data. AvroConverter's schema read back
+                // carries the registry version, so it registers as a new schema id: compare after Avro's
+                // 5-byte header (magic byte, schema id).
+                String name = converter.getClass().getSimpleName();
+                byte[] again = converter.fromConnectData(topic, back.schema(), back.value());
+                int header = converter instanceof AvroConverter ? 5 : 0;
+                assertArrayEquals(Arrays.copyOfRange(bytes, header, bytes.length),
+                        Arrays.copyOfRange(again, header, again.length), name);
+                assertEquals(out.key().toString(), back.value().toString(), name);
+            }
         }
     }
 }

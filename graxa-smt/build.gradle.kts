@@ -30,8 +30,25 @@ tasks.processResources {
     filesMatching("io/graxa/convert/graxa-smt.properties") { expand("version" to version) }
 }
 
-tasks.test {
+tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     inputs.dir("../examples")
     systemProperty("graxa.version", project.version.toString())
 }
+
+// Offline: everything except the tests against docker-compose's Schema Registry.
+tasks.test { useJUnitPlatform { excludeTags("registry") } }
+
+// Needs docker-compose's broker and schema-registry (GRAXA_TEST_SCHEMA_REGISTRY_URL, default
+// http://localhost:8081). Its result depends on external state, so it is never up to date or cached.
+val registryTest by tasks.registering(Test::class) {
+    description = "Runs the tests against the docker-compose Schema Registry."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("registry") }
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+    shouldRunAfter(tasks.test)
+}
+tasks.check { dependsOn(registryTest) }
