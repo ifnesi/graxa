@@ -1,15 +1,14 @@
 # <img src="docs/favicon.png" alt="" width="56" align="center"> Graxa
 
-**XML to Avro or JSON on Kafka: a Kafka Streams converter, a Kafka Connect SMT typed by your XSD,
-and a web UI to browse and re-drive dead-letter queues.**
+**XML to Avro or JSON on Kafka: a Kafka Streams converter, a Kafka Connect SMT typed by your XSD, and a web UI to browse and re-drive dead-letter queues.**
 
 Graxa has three parts:
 
 | Component | What it does |
 |---|---|
 | [**graxa-convert**](graxa-convert/README.md) | A stateless Kafka Streams app. Reads XML from input topics and writes Avro to output topics, using the latest schema of each output subject as the contract. Routes by message content (first match wins), runs exactly-once, and sends anything it cannot convert to a DLQ **unchanged**, with its source in `__dlq.errors.*` headers (the names Kafka's share group dead-letter queues use) and a stable reason code and the field path in `__dlq.graxa.errors.*`. Includes offline tools to suggest a schema from samples or an XSD, validate routes and dry-run samples. |
-| [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app to browse dead-letter topics, filter by reason, source and time, and re-drive the original bytes to approved topics, with `__dlq.graxa.redrive.*` lineage headers and an audit trail of who did what. Works with any DLQ whose records carry `__dlq.errors.*` source headers, including share group (Queues for Kafka) DLQs. |
 | [**graxa-smt**](graxa-smt/README.md) | A Kafka Connect transform (SMT) with the same conversion core: XML to a `Struct` typed by an XSD, or to schemaless JSON, inside any source or sink connector. Failures follow Connect's `errors.*` settings; on a sink with a dead letter queue topic and its context headers enabled, they land in Connect's DLQ, which graxa-dlq also browses and re-drives. |
+| [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app to browse dead-letter topics, filter by reason, source and time, and re-drive the original bytes to approved topics, with `__dlq.graxa.redrive.*` lineage headers and an audit trail of who did what. Works with any DLQ whose records carry `__dlq.errors.*` source headers, including share group (Queues for Kafka) DLQs. |
 
 No new schema language and no code per message type: you write the Avro schema (or let
 [`suggest-schema`](#offline-tools-from-xml-to-a-schema-and-routes) draft it from your XML
