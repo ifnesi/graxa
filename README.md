@@ -107,22 +107,20 @@ docker compose up -d --build   # Confluent Platform, example topics/schemas, gra
 
 - Control Center: <http://localhost:9021>
 - Gx DLQ Manager: <http://localhost:8080>
+- Shipment events delivered by Kafka Connect: <http://localhost:8090>
 
-Then send the [example messages](examples/README.md) and watch them convert, or land in the DLQ:
+The [example XML](examples/README.md) then flows in continuously, one message every 3 seconds per
+feed, valid and deliberately broken alike, through both ways of converting it:
 
-```bash
-examples/send.sh   # 14 shipment events and 9 payments, 9 of them deliberately broken
-```
+| Path | Reads | Writes | Broken messages |
+|---|---|---|---|
+| **graxa-convert** (Kafka Streams) | `logistics.shipment-events.xml`, `payments.credit-transfers.xml` | Avro on `logistics.shipment-events`, `logistics.shipment-departures`, `logistics.shipment-arrivals`, `payments.credit-transfers` | `graxa.dlq` |
+| **graxa-smt** in Kafka Connect, sources | the same example files, through SpoolDir | Avro on `connect.logistics.shipment-events` (typed by the XSD), JSON on `connect.payments.credit-transfers` (no XSD) | skipped and logged (`docker logs connect`) |
+| **graxa-smt** in Kafka Connect, HTTP Sink | `logistics.shipment-events.xml` | JSON to <http://localhost:8090> | `connect.dlq` |
 
-Converted records appear on the output topics (Control Center → Topics), the broken ones on
-`graxa.dlq` with their reason, ready to browse and re-drive in the Gx DLQ Manager.
-
-`docker compose up -d --build` also starts a Kafka Connect worker with the graxa-smt plugin, which
-converts the example files straight away, without `examples/send.sh`: shipment events to Avro on
-`connect.logistics.shipment-events` (typed by the XSD) and payments to plain JSON on
-`connect.payments.credit-transfers` (no XSD). The 4 invalid shipment files are skipped and logged with
-their reason (`docker logs connect`). To start again from scratch: `docker compose down -v`, then
-`docker compose up -d --build`.
+Watch the topics in Control Center; browse and re-drive both DLQs in the Gx DLQ Manager. Pause the flow
+with `docker compose stop graxa-feeder` (`FEED_INTERVAL=1 docker compose up -d` changes the pace, in seconds); start
+from scratch with `docker compose down -v`, then `docker compose up -d --build`.
 
 ## Offline tools: from XML to a schema and routes
 

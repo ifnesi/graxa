@@ -110,6 +110,6 @@ scripts/suggest-schema.sh --xsd ../examples/logistics/xsd/shipment-event.xsd --r
   --out "$(mktemp -d)" ../examples/logistics/samples
 ```
 
-Against the local stack, `docker compose up -d --build` from the repository root, then
-`examples/send.sh` to produce every sample (or `examples/send.sh samples` for the good ones
-only) and read the outputs with `kafka-avro-console-consumer` or Control Center. Failed samples appear on `graxa.dlq`, where graxa-dlq can browse them.
+Against the local stack, `docker compose up -d --build` from the repository root: these files then
+flow in continuously ([Quick start](../README.md#quick-start)). Read the outputs in Control Center;
+failed samples appear on `graxa.dlq`, where graxa-dlq can browse them.

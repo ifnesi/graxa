@@ -6,7 +6,7 @@
   "file.minimum.age.ms": "2000",
   "finished.path": "/data/logistics/finished",
   "error.path": "/data/logistics/error",
-  "cleanup.policy": "MOVE",
+  "cleanup.policy": "DELETE",
   "halt.on.error": "false",
   "topic": "connect.logistics.shipment-events",
   "key.converter": "org.apache.kafka.connect.storage.StringConverter",

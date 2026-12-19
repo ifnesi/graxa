@@ -53,3 +53,11 @@ graxa-dlq:
       value-format: auto
       auto-archive-attempts: 5
       allowed-targets: [logistics.shipment-events.xml, payments.credit-transfers.xml]
+    # Kafka Connect's DLQ (the http-logistics sink in docker-compose.yml): Connect's own headers, no reason
+    # codes (the reason starts the exception message, shown in the message details).
+    - topic: connect.dlq
+      source-header-prefix: "__connect.errors."
+      error-header-prefix: "__connect.errors."
+      reasons: []
+      value-format: auto
+      allowed-targets: [logistics.shipment-events.xml]

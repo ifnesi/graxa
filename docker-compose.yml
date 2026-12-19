@@ -5,7 +5,7 @@
 #
 #   docker compose up -d --build                  # everything; Control Center http://localhost:9021,
 #                                                 # Gx DLQ Manager http://localhost:8080 (user local-tester),
-#                                                 # Connect REST http://localhost:8083
+#                                                 # Connect REST http://localhost:8083, HTTP Sink receiver http://localhost:8090
 #   docker compose up -d --force-recreate graxa-smt-plugin connect   # after changing graxa-smt
 #   docker compose up -d graxa-topics graxa-schemas   # just the cluster + example topics/schemas
 #                                                 # (then scripts/run-app.sh runs graxa-convert locally)
@@ -243,14 +243,12 @@ services:
       MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
       GRAXA_KAFKA_BOOTSTRAP_SERVERS: broker:29092
 
-  # The SpoolDir folders on the spooldir volume, seeded once with the example files (read from ./examples,
-  # which stays untouched) and owned by the worker's user. `docker compose down -v` resets them.
+  # The SpoolDir folders on the spooldir volume, owned by the worker's user. `docker compose down -v` resets them.
   graxa-spooldir:
     image: confluentinc/cp-server-connect:${CP_VERSION:-8.4.0}
     container_name: graxa-spooldir
     user: root
     volumes:
-      - ./examples:/examples:ro
       - spooldir:/data
     entrypoint: ["bash", "-ec"]
     command:
@@ -258,12 +256,45 @@ services:
         for feed in logistics payments; do
           for dir in input finished error; do mkdir -p "/data/$$feed/$$dir"; done
         done
-        if [ ! -e /data/.seeded ]; then
-          cp /examples/logistics/samples/*.xml /examples/logistics/invalid/*.xml /data/logistics/input/
-          cp /examples/payments/samples/*.xml /data/payments/input/
-          touch /data/.seeded
-        fi
         chown -R appuser:appuser /data
+
+  # A steady flow of the example XML (valid and invalid), one file per feed every FEED_INTERVAL seconds:
+  # to the XML input topics (graxa-convert and the HTTP Sink read them) and into the SpoolDir input folders
+  # (the Connect sources). Pause it with `docker compose stop graxa-feeder`.
+  graxa-feeder:
+    image: confluentinc/cp-server:${CP_VERSION:-8.4.0}
+    container_name: graxa-feeder
+    depends_on:
+      graxa-topics:
+        condition: service_completed_successfully
+      graxa-spooldir:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    volumes:
+      - ./examples:/examples:ro
+      - spooldir:/data
+    environment:
+      FEED_INTERVAL: ${FEED_INTERVAL:-3}
+    entrypoint: ["bash", "-ec"]
+    command:
+      - |
+        feed() {   # feed <name> <topic> <dir>...: one file per interval, forever, round-robin
+          local name=$$1 topic=$$2; shift 2
+          local files=() n=0
+          for dir in "$$@"; do files+=("$$dir"/*.xml); done
+          while true; do
+            for f in "$${files[@]}"; do
+              n=$$((n + 1)); id="$$(basename "$$f" .xml)-$$n"
+              printf '%s|%s\n' "$$id" "$$(tr '\r\n' '  ' < "$$f")"         # one record: line breaks folded
+              cp "$$f" "/data/$$name/input/.$$id.part" && mv "/data/$$name/input/.$$id.part" "/data/$$name/input/$$id.xml"
+              sleep "$$FEED_INTERVAL"
+            done
+          done | kafka-console-producer --bootstrap-server broker:29092 --topic "$$topic" \
+                   --reader-property parse.key=true --reader-property key.separator='|'
+        }
+        feed logistics logistics.shipment-events.xml /examples/logistics/samples /examples/logistics/invalid &
+        feed payments payments.credit-transfers.xml /examples/payments/samples /examples/payments/invalid &
+        wait -n
 
   # Builds the graxa-smt plugin zip from a copy of this repository (no Java needed on the host), with
   # its offline checks, into the graxa-plugins volume. registryTest is left to CI (needs a Schema Registry).
@@ -345,6 +376,16 @@ services:
       interval: 5s
       retries: 60
 
+  # Receives the HTTP Sink's requests and shows them live: http://localhost:8090 (examples/connect/http-receiver/).
+  http-receiver:
+    image: python:3.12-slim
+    container_name: http-receiver
+    ports:
+      - "8090:5000"
+    volumes:
+      - ./examples/connect/http-receiver:/app:ro
+    command: ["python", "-u", "/app/server.py"]
+
   # Registers every connector in examples/connect/connectors/ (file name = connector name), once Connect
   # is healthy. PUT /connectors/<name>/config creates or updates, so re-running it is safe.
   graxa-connectors:
@@ -353,6 +394,8 @@ services:
     depends_on:
       connect:
         condition: service_healthy
+      http-receiver:
+        condition: service_started
     volumes:
       - ./examples/connect/connectors:/connectors:ro
     entrypoint: ["sh", "-ec"]

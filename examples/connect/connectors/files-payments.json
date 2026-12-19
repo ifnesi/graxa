@@ -6,7 +6,7 @@
   "file.minimum.age.ms": "2000",
   "finished.path": "/data/payments/finished",
   "error.path": "/data/payments/error",
-  "cleanup.policy": "MOVE",
+  "cleanup.policy": "DELETE",
   "halt.on.error": "false",
   "topic": "connect.payments.credit-transfers",
   "key.converter": "org.apache.kafka.connect.storage.StringConverter",

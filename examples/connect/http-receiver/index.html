@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shipment events · Kafka Connect HTTP Sink</title>
+<script type="importmap">
+{ "imports": {
+    "react": "https://esm.sh/react@18.3.1",
+    "react-dom/client": "https://esm.sh/react-dom@18.3.1/client?deps=react@18.3.1",
+    "htm": "https://esm.sh/htm@3.1.1"
+} }
+</script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#e3e6ec; --ok:#1f9d55; --bad:#d64545; --accent:#3b5bdb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#111827; color:#fff; padding:20px 32px; }
+  header h1 { margin:0; font-size:20px; font-weight:600; }
+  .flow { margin-top:6px; color:#aab2c5; font-size:13px; }
+  .flow b { color:#fff; font-weight:500; }
+  main { max-width:1100px; margin:0 auto; padding:24px 32px 64px; }
+  .bar { display:flex; gap:12px; flex-wrap:wrap; align-items:stretch; margin-bottom:20px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px; min-width:130px; }
+  .tile .n { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .tile .l { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .ok .n { color:var(--ok); } .bad .n { color:var(--bad); }
+  .live { display:flex; align-items:center; gap:8px; margin-left:auto; color:var(--muted); font-size:13px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 0 rgba(31,157,85,.5); animation:pulse 1.6s infinite; }
+  .dot.off { background:var(--bad); animation:none; }
+  @keyframes pulse { 70% { box-shadow:0 0 0 8px rgba(31,157,85,0); } 100% { box-shadow:0 0 0 0 rgba(31,157,85,0); } }
+  .tools { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+  input[type=search] { flex:1; min-width:220px; padding:9px 12px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+  button { padding:9px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--accent); color:var(--accent); }
+  button.armed { border-color:var(--bad); color:var(--bad); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin-bottom:10px; animation:enter .5s ease-out; }
+  .card.fresh { border-color:var(--accent); box-shadow:0 0 0 3px rgba(59,91,219,.12); }
+  @keyframes enter { from { opacity:0; transform:translateY(-6px); } }
+  .row { display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
+  .badge { font-size:12px; font-weight:600; padding:3px 8px; border-radius:999px; white-space:nowrap; }
+  .TRANSPORT { background:#e7edff; color:#3b5bdb; } .EQUIPMENT { background:#fff3e0; color:#b35c00; } .SHIPMENT { background:#e6f6ec; color:#1f7a44; }
+  .plan { font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:2px 7px; }
+  .sid { font-weight:600; font-family:ui-monospace,Menlo,monospace; }
+  .where { color:var(--muted); }
+  .when { margin-left:auto; color:var(--muted); font-size:12px; text-align:right; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .chip { font-size:12px; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:2px 8px; }
+  .toggle { margin-top:8px; font-size:12px; color:var(--accent); background:none; border:none; padding:0; }
+  pre { background:#0f172a; color:#d6deeb; padding:14px; border-radius:8px; overflow:auto; font-size:12px; margin:10px 0 0; }
+  .empty { text-align:center; color:var(--muted); padding:60px 20px; border:2px dashed var(--line); border-radius:12px; }
+  code { background:#eef0f4; padding:1px 6px; border-radius:4px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="module">
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import htm from "htm";
+const html = htm.bind(React.createElement);
+
+const ACTIONS = { DEPA: "Departure", ARRI: "Arrival", LOAD: "Loaded", DISC: "Discharged", GTIN: "Gate in",
+                  GTOT: "Gate out", DLVD: "Delivered", RECE: "Received" };
+const PLAN = { ACT: "actual", EST: "estimated", PLN: "planned" };
+
+function describe(eventType = "") {
+  const [group, action, plan] = eventType.split(".");
+  return { group, label: ACTIONS[action] || action || eventType, plan: PLAN[plan] || plan };
+}
+
+const fmt = (ms) => ms == null ? "" : new Date(ms).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+function ago(ms, now) {
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`;
+}
+
+function chips(e) {
+  const out = [];
+  if (e.carrier) out.push(`Carrier ${e.carrier.name || e.carrier.scac}`);
+  if (e.pieces != null) out.push(`${e.pieces} pieces`);
+  if (e.grossWeight) out.push(`${e.grossWeight.grossWeightText} ${e.grossWeight.unit || ""}`.trim());
+  const x = e.extensions || {};
+  (x.delay || []).forEach((d) => out.push(`Delay ${d.minutes} min · ${d.reasonCode}`));
+  if (x.temperature) out.push("Temperature reading");
+  if (x.customs) out.push("Customs");
+  if (x.proofOfDelivery) out.push("Proof of delivery");
+  (e.reference || []).forEach((r) => out.push(`${r.type} ${r.referenceText}`));
+  return out;
+}
+
+function Message({ m, now, fresh }) {
+  const [open, setOpen] = useState(false);
+  const e = typeof m.body === "object" && m.body ? m.body : {};
+  const d = describe(e.eventType);
+  const loc = e.location || {};
+  return html`
+    <div class=${"card" + (fresh ? " fresh" : "")}>
+      <div class="row">
+        <span class=${"badge " + d.group}>${d.label}</span>
+        ${d.plan && html`<span class="plan">${d.plan}</span>`}
+        <span class="sid">${e.shipmentId || "(no shipmentId)"}</span>
+        <span class="where">${[loc.facility, loc.name, loc.unLocode].filter(Boolean).join(" · ")}</span>
+        <span class="when">${fmt(e.occurredAt)}<br/>received ${ago(m.receivedAt, now)}</span>
+      </div>
+      <div class="chips">${chips(e).map((c) => html`<span class="chip">${c}</span>`)}</div>
+      <button class="toggle" onClick=${() => setOpen(!open)}>${open ? "Hide" : "Show"} JSON</button>
+      ${open && html`<pre>${typeof m.body === "string" ? m.body : JSON.stringify(m.body, null, 2)}</pre>`}
+    </div>`;
+}
+
+function App() {
+  const [data, setData] = useState({ counts: { attempted: 0, failed: 0, accepted: 0 }, failNext: 0, messages: [] });
+  const [online, setOnline] = useState(true);
+  const [query, setQuery] = useState("");
+  const [now, setNow] = useState(Date.now());
+  const seen = useRef(null);
+  const [fresh, setFresh] = useState(new Set());
+
+  useEffect(() => {
+    let stop = false;
+    async function poll() {
+      try {
+        const r = await fetch("/api/state", { cache: "no-store" });
+        const next = await r.json();
+        const ids = new Set(next.messages.map((m) => m.id));
+        if (seen.current) setFresh(new Set([...ids].filter((id) => !seen.current.has(id))));
+        seen.current = ids;
+        setData(next); setOnline(true);
+      } catch { setOnline(false); }
+      setNow(Date.now());
+      if (!stop) setTimeout(poll, 1000);
+    }
+    poll();
+    return () => { stop = true; };
+  }, []);
+
+  const failTwo = () => fetch("/fail?count=2", { method: "POST" });
+  const q = query.trim().toLowerCase();
+  const shown = data.messages.filter((m) => !q || JSON.stringify(m.body).toLowerCase().includes(q));
+  const c = data.counts;
+
+  return html`
+    <header>
+      <h1>Shipment events delivered by Kafka Connect</h1>
+      <div class="flow"><b>logistics.shipment-events.xml</b> → ConvertXml SMT (typed by the XSD) → HTTP Sink → this page</div>
+    </header>
+    <main>
+      <div class="bar">
+        <div class="tile ok"><div class="n">${c.accepted}</div><div class="l">Delivered</div></div>
+        <div class="tile bad"><div class="n">${c.failed}</div><div class="l">Failed (HTTP 500)</div></div>
+        <div class="tile"><div class="n">${c.attempted}</div><div class="l">Requests</div></div>
+        <div class="live"><span class=${"dot" + (online ? "" : " off")}></span>${online ? "Live, updates every second" : "Receiver unreachable"}</div>
+      </div>
+      <div class="tools">
+        <input type="search" placeholder="Filter: shipment, event, place…" value=${query} onInput=${(e) => setQuery(e.target.value)} />
+        <button class=${data.failNext ? "armed" : ""} onClick=${failTwo}
+          title="The next two requests get HTTP 500: the HTTP Sink retries once, then reports the record on connect.http.errors">
+          ${data.failNext ? `Failing the next ${data.failNext}…` : "Fail the next 2 requests"}
+        </button>
+      </div>
+      ${shown.length === 0
+        ? html`<div class="empty">${data.messages.length ? "Nothing matches the filter." :
+            html`Waiting for messages. <code>docker compose up -d</code> feeds the example XML continuously:
+                 valid shipment events appear here, invalid ones go to <code>connect.dlq</code>.`}</div>`
+        : shown.map((m) => html`<${Message} key=${m.id} m=${m} now=${now} fresh=${fresh.has(m.id)} />`)}
+    </main>`;
+}
+
+createRoot(document.getElementById("root")).render(html`<${App} />`);
+</script>
+</body>
+</html>
