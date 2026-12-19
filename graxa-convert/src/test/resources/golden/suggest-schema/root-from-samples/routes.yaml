@@ -1,0 +1,13 @@
+---
+routes:
+- from: "sample-xml"
+  select: "@root"
+  cases:
+  - equals: "ShipmentEvent"
+    to: "sample-xml-avro"
+    rename:
+      referenceText: "#text"
+      grossWeightText: "#text"
+      handlingInstructions: "handling-instructions"
+    unknown-fields: "drop"
+    empty-as-null: false

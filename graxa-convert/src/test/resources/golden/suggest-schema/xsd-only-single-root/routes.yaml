@@ -1,0 +1,10 @@
+---
+routes:
+- from: "sample-xml"
+  select: "@root"
+  cases:
+  - equals: "Order"
+    to: "sample-xml-avro"
+    rename: {}
+    unknown-fields: "drop"
+    empty-as-null: false

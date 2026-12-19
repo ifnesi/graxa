@@ -1,0 +1,95 @@
+XSD ../examples/logistics/xsd/shipment-event.xsd root ShipmentEvent
+xsd ShipmentEvent/@schemaVersion: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/location/@lat: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/location/@lon: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/grossWeight/#text: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/extensions/temperature/@setpoint: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/extensions/temperature/@actual: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/extensions: wildcard admits 8 global elements as arrays (--wildcard-elements)
+Excluded 1 of 11 samples (malformed=0, other root than the XSD's=1)
+Samples: 10 (first-seen order, presence per message)
+eventType 10/10 string (xsd) examples=["TRANSPORT.DEPA.ACT","TRANSPORT.DEPA.EST","TRANSPORT.ARRI.ACT"]
+source 9/10 string (xsd) examples=["carrier-api","tms","terminal-edi"]
+eventId 10/10 string (xsd) examples=["e7c1f0a2-5b8d-4e61-9a3f-0c2d7e4b9a11","1d0b7a35-90c4-4a7e-8f52-61e3c9b0d4f7","8f4a2c61-3e07-4b9d-b1a8-5d6f0e7c2b39"]
+schemaVersion 10/10 double (xsd) examples=["1.2","1.0"]
+occurredAt 10/10 timestamp-millis (xsd) examples=["2026-12-14T06:42:00Z","2026-12-15T16:30:00+01:00","2026-12-16T04:18:00+01:00"]
+recordedAt 6/10 timestamp-millis (xsd) examples=["2026-12-14T06:44:13.207Z","2026-12-15T09:12:48.551+01:00","2026-12-16T04:25:02.030+01:00"]
+shipmentId 10/10 string (xsd) examples=["NRSL2612000481","ALPX-2026-118204","NRSL2611009917"]
+equipment 7/10 record (xsd)
+record equipment: equipment -> Equipment
+equipment.containerId 7/10 string (xsd) examples=["NRSU4471203","NRSU2209851","NRMU7730164"]
+equipment.isoType 7/10 string (xsd) examples=["45G1","22G1","45R1"]
+equipment.emptyIndicator 5/10 boolean (xsd) examples=["false"]
+carrier 10/10 record (xsd)
+record carrier: carrier -> Carrier
+carrier.scac 10/10 string (xsd) examples=["NRSL","ALPX","RHNR"]
+carrier.name 9/10 string (xsd) examples=["Nordsee Lines","Alpine Express Logistik","Rhein Rail Cargo"]
+location 10/10 record (xsd)
+record location: location -> Location
+location.unLocode 9/10 string (xsd) examples=["CNSHA","CHBSL","NLRTM"]
+location.facility 7/10 string (xsd) examples=["Yangshan Deep Water Port, Phase IV","Basel Kleinhüningen Terminal","Maasvlakte II, Rotterdam World Gateway"]
+location.name 8/10 string (xsd) examples=["Shanghai","Basel","Rotterdam"]
+location.lat 5/10 double (xsd) examples=["30.6267","51.9575","-33.5939"]
+location.lon 5/10 double (xsd) examples=["122.0647","4.0186","-71.6156"]
+reference 8/10 array<record> (xsd)
+record reference: reference -> Reference
+reference.type 8/10 string (xsd) examples=["BOL","BKG","PO"]
+field reference.#text -> referenceText
+reference.referenceText 8/10 string (xsd)
+grossWeight 4/10 record (xsd)
+record grossWeight: grossWeight -> GrossWeight
+grossWeight.unit 4/10 string (xsd) examples=["KGM"]
+field grossWeight.#text -> grossWeightText
+grossWeight.grossWeightText 4/10 double (xsd)
+pieces 4/10 int (xsd) examples=["1180","22","20"]
+extensions 9/10 record (xsd)
+record extensions: extensions -> Extensions
+extensions.proofOfDelivery 1/10 array<record> (xsd)
+record extensions.proofOfDelivery: proofOfDelivery -> ProofOfDelivery
+extensions.proofOfDelivery.signedBy 1/10 string (xsd) examples=["M. Keller"]
+extensions.proofOfDelivery.signedAt 1/10 timestamp-millis (xsd) examples=["2026-12-17T10:11:38+01:00"]
+extensions.customs 2/10 array<record> (xsd)
+record extensions.customs: customs -> Customs
+extensions.customs.status 2/10 string (xsd) examples=["HOLD","RELEASED"]
+extensions.customs.declarationId 2/10 string (xsd) examples=["26NL0000441871AB"]
+extensions.customs.releasedAt 1/10 timestamp-millis (xsd) examples=["2026-12-16T11:20:00+01:00"]
+extensions.delay 2/10 array<record> (xsd)
+record extensions.delay: delay -> Delay
+extensions.delay.reasonCode 2/10 string (xsd) examples=["CONGESTION","WEATHER"]
+extensions.delay.minutes 2/10 int (xsd) examples=["95","720"]
+extensions.vessel 3/10 array<record> (xsd)
+record extensions.vessel: vessel -> Vessel
+extensions.vessel.imo 3/10 string (xsd) examples=["9811000","9811012"]
+extensions.vessel.name 3/10 string (xsd) examples=["NORDSEE AURORA","NORDSEE BOREALIS"]
+extensions.vessel.voyage 3/10 string (xsd) examples=["051W","048E"]
+extensions.vessel.flag 3/10 string (xsd) examples=["DE",""]
+extensions.temperature 2/10 array<record> (xsd)
+record extensions.temperature: temperature -> Temperature
+extensions.temperature.setpoint 2/10 double (xsd) examples=["-0.5"]
+extensions.temperature.actual 2/10 double (xsd) examples=["-0.4","-0.6"]
+extensions.temperature.unit 1/10 string (xsd) examples=["CEL"]
+extensions.temperature.probeId 1/10 string (forced string) examples=["RTX-30519"]
+extensions.temperature.humidity 1/10 long examples=["88"]
+field extensions.handling-instructions -> handlingInstructions
+extensions.handlingInstructions 2/10 array<string> (xsd) examples=["Cherries, keep at -0.5 °C, ventilation 15 m³/h, do not stow near heat sources.","Deliver to ramp 7 only, call 30 minutes ahead."]
+extensions.seal 3/10 array<record> (xsd)
+record extensions.seal: seal -> Seal
+extensions.seal.number 3/10 string (xsd) examples=["CN7741802","SH-44102","CL5521907"]
+extensions.seal.source 3/10 string (xsd) examples=["CARRIER","SHIPPER","CUSTOMS"]
+extensions.plannedRoute 1/10 array<record> (xsd)
+record extensions.plannedRoute: plannedRoute -> PlannedRoute
+extensions.plannedRoute.leg 1/10 array<record> (xsd)
+record extensions.plannedRoute.leg: leg -> Leg
+extensions.plannedRoute.leg.mode 1/10 string (xsd) examples=["VESSEL","BARGE"]
+extensions.plannedRoute.leg.port 1/10 array<record> (xsd)
+record extensions.plannedRoute.leg.port: port -> Port
+extensions.plannedRoute.leg.port.unLocode 1/10 string (xsd) examples=["CNSHA","SGSIN","NLRTM"]
+extensions.plannedRoute.leg.port.eta 1/10 timestamp-millis (xsd) examples=["2026-12-19T14:00:00+08:00","2027-01-16T05:00:00+01:00","2027-01-19T12:00:00+01:00"]
+extensions.geofence 1/10 record
+record extensions.geofence: geofence -> Geofence
+extensions.geofence.zone 1/10 string examples=["SAI-GATE-3"]
+extensions.geofence.dwellSeconds 1/10 long examples=["412"]
+rename referenceText -> #text
+rename grossWeightText -> #text
+rename handlingInstructions -> handling-instructions
+route accepts only <ShipmentEvent> documents; others go to the DLQ as SELECTOR_UNKNOWN

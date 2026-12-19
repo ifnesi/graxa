@@ -1,0 +1,12 @@
+XSD src/test/resources/golden/suggest-schema/single-root.xsd root Order
+Samples: 0 (first-seen order, presence per message)
+channel 0/0 string (xsd)
+orderId 0/0 string (xsd)
+placedOn 0/0 date (xsd)
+total 0/0 decimal(12,2) (xsd)
+line 0/0 array<record> (xsd)
+record line: line -> Line
+line.sku 0/0 string (xsd)
+line.quantity 0/0 int (xsd)
+note 0/0 string (xsd)
+route accepts only <Order> documents; others go to the DLQ as SELECTOR_UNKNOWN

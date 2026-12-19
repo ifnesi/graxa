@@ -1,0 +1,53 @@
+{
+  "type" : "record",
+  "name" : "Order",
+  "fields" : [ {
+    "name" : "channel",
+    "type" : [ "null", "string" ],
+    "default" : null
+  }, {
+    "name" : "orderId",
+    "type" : [ "null", "string" ],
+    "default" : null
+  }, {
+    "name" : "placedOn",
+    "type" : [ "null", {
+      "type" : "int",
+      "logicalType" : "date"
+    } ],
+    "default" : null
+  }, {
+    "name" : "total",
+    "type" : [ "null", {
+      "type" : "bytes",
+      "logicalType" : "decimal",
+      "precision" : 12,
+      "scale" : 2
+    } ],
+    "default" : null
+  }, {
+    "name" : "line",
+    "type" : [ "null", {
+      "type" : "array",
+      "items" : {
+        "type" : "record",
+        "name" : "Line",
+        "fields" : [ {
+          "name" : "sku",
+          "type" : [ "null", "string" ],
+          "default" : null
+        }, {
+          "name" : "quantity",
+          "type" : [ "null", "int" ],
+          "default" : null,
+          "doc" : "XSD xs:int >= -2147483648, <= 2147483647"
+        } ]
+      }
+    } ],
+    "default" : null
+  }, {
+    "name" : "note",
+    "type" : [ "null", "string" ],
+    "default" : null
+  } ]
+}

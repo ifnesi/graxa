@@ -1,0 +1,90 @@
+XSD ../examples/logistics/xsd/shipment-event.xsd root ShipmentEvent
+xsd ShipmentEvent/@schemaVersion: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/location/@lat: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/location/@lon: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/grossWeight/#text: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/extensions/temperature/@setpoint: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/extensions/temperature/@actual: xs:decimal without totalDigits mapped to double (inexact); set a decimal logical type with your precision for exact amounts
+xsd ShipmentEvent/extensions: wildcard admits 8 global elements as arrays (--wildcard-elements)
+WARN skipped malformed sample 1: XML parsing failed: com.fasterxml.jackson.core.JsonParseException: Unexpected EOF in attribute value
+Excluded 1 of 2 samples (malformed=1, other root than the XSD's=0)
+Samples: 1 (first-seen order, presence per message)
+eventType 1/1 string (xsd) examples=["TRANSPORT.DEPA.ACT"]
+source 1/1 string (xsd) examples=["carrier-api"]
+eventId 1/1 string (xsd) examples=["e7c1f0a2-5b8d-4e61-9a3f-0c2d7e4b9a11"]
+schemaVersion 1/1 double (xsd) examples=["1.2"]
+occurredAt 1/1 timestamp-millis (xsd) examples=["2026-12-14T06:42:00Z"]
+recordedAt 1/1 timestamp-millis (xsd) examples=["2026-12-14T06:44:13.207Z"]
+shipmentId 1/1 string (xsd) examples=["NRSL2612000481"]
+equipment 1/1 record (xsd)
+record equipment: equipment -> Equipment
+equipment.containerId 1/1 string (xsd) examples=["NRSU4471203"]
+equipment.isoType 1/1 string (xsd) examples=["45G1"]
+equipment.emptyIndicator 1/1 boolean (xsd) examples=["false"]
+carrier 1/1 record (xsd)
+record carrier: carrier -> Carrier
+carrier.scac 1/1 string (xsd) examples=["NRSL"]
+carrier.name 1/1 string (xsd) examples=["Nordsee Lines"]
+location 1/1 record (xsd)
+record location: location -> Location
+location.unLocode 1/1 string (xsd) examples=["CNSHA"]
+location.facility 1/1 string (xsd) examples=["Yangshan Deep Water Port, Phase IV"]
+location.name 1/1 string (xsd) examples=["Shanghai"]
+location.lat 1/1 double (xsd) examples=["30.6267"]
+location.lon 1/1 double (xsd) examples=["122.0647"]
+reference 1/1 array<record> (xsd)
+record reference: reference -> Reference
+reference.type 1/1 string (xsd) examples=["BOL","BKG"]
+field reference.#text -> referenceText
+reference.referenceText 1/1 string (xsd)
+grossWeight 1/1 record (xsd)
+record grossWeight: grossWeight -> GrossWeight
+grossWeight.unit 1/1 string (xsd) examples=["KGM"]
+field grossWeight.#text -> grossWeightText
+grossWeight.grossWeightText 1/1 double (xsd)
+pieces 1/1 int (xsd) examples=["1180"]
+extensions 1/1 record (xsd)
+record extensions: extensions -> Extensions
+extensions.proofOfDelivery 0/1 array<record> (xsd)
+record extensions.proofOfDelivery: proofOfDelivery -> ProofOfDelivery
+extensions.proofOfDelivery.signedBy 0/1 string (xsd)
+extensions.proofOfDelivery.signedAt 0/1 timestamp-millis (xsd)
+extensions.customs 0/1 array<record> (xsd)
+record extensions.customs: customs -> Customs
+extensions.customs.status 0/1 string (xsd)
+extensions.customs.declarationId 0/1 string (xsd)
+extensions.customs.releasedAt 0/1 timestamp-millis (xsd)
+extensions.delay 0/1 array<record> (xsd)
+record extensions.delay: delay -> Delay
+extensions.delay.reasonCode 0/1 string (xsd)
+extensions.delay.minutes 0/1 int (xsd)
+extensions.vessel 1/1 array<record> (xsd)
+record extensions.vessel: vessel -> Vessel
+extensions.vessel.imo 1/1 string (xsd) examples=["9811000"]
+extensions.vessel.name 1/1 string (xsd) examples=["NORDSEE AURORA"]
+extensions.vessel.voyage 1/1 string (xsd) examples=["051W"]
+extensions.vessel.flag 1/1 string (xsd) examples=["DE"]
+extensions.temperature 0/1 array<record> (xsd)
+record extensions.temperature: temperature -> Temperature
+extensions.temperature.setpoint 0/1 double (xsd)
+extensions.temperature.actual 0/1 double (xsd)
+extensions.temperature.unit 0/1 string (xsd)
+field extensions.handling-instructions -> handlingInstructions
+extensions.handlingInstructions 0/1 array<string> (xsd)
+extensions.seal 1/1 array<record> (xsd)
+record extensions.seal: seal -> Seal
+extensions.seal.number 1/1 string (xsd) examples=["CN7741802","SH-44102"]
+extensions.seal.source 1/1 string (xsd) examples=["CARRIER","SHIPPER"]
+extensions.plannedRoute 1/1 array<record> (xsd)
+record extensions.plannedRoute: plannedRoute -> PlannedRoute
+extensions.plannedRoute.leg 1/1 array<record> (xsd)
+record extensions.plannedRoute.leg: leg -> Leg
+extensions.plannedRoute.leg.mode 1/1 string (xsd) examples=["VESSEL","BARGE"]
+extensions.plannedRoute.leg.port 1/1 array<record> (xsd)
+record extensions.plannedRoute.leg.port: port -> Port
+extensions.plannedRoute.leg.port.unLocode 1/1 string (xsd) examples=["CNSHA","SGSIN","NLRTM"]
+extensions.plannedRoute.leg.port.eta 1/1 timestamp-millis (xsd) examples=["2026-12-19T14:00:00+08:00","2027-01-16T05:00:00+01:00","2027-01-19T12:00:00+01:00"]
+rename referenceText -> #text
+rename grossWeightText -> #text
+rename handlingInstructions -> handling-instructions
+route accepts only <ShipmentEvent> documents; others go to the DLQ as SELECTOR_UNKNOWN

@@ -1,0 +1,357 @@
+{
+  "type" : "record",
+  "name" : "ShipmentEvent",
+  "doc" : "One milestone in the life of a shipment",
+  "fields" : [ {
+    "name" : "eventType",
+    "type" : [ "null", "string" ],
+    "default" : null
+  }, {
+    "name" : "source",
+    "type" : [ "null", "string" ],
+    "default" : null
+  }, {
+    "name" : "eventId",
+    "type" : [ "null", "string" ],
+    "default" : null
+  }, {
+    "name" : "schemaVersion",
+    "type" : [ "null", "double" ],
+    "default" : null,
+    "doc" : "XSD xs:decimal >= 1.0"
+  }, {
+    "name" : "occurredAt",
+    "type" : [ "null", {
+      "type" : "long",
+      "logicalType" : "timestamp-millis"
+    } ],
+    "default" : null,
+    "doc" : "When the milestone happened: a time stamp with UTC designator or offset"
+  }, {
+    "name" : "recordedAt",
+    "type" : [ "null", {
+      "type" : "long",
+      "logicalType" : "timestamp-millis"
+    } ],
+    "default" : null,
+    "doc" : "When the carrier's system recorded it"
+  }, {
+    "name" : "shipmentId",
+    "type" : [ "null", "string" ],
+    "default" : null
+  }, {
+    "name" : "equipment",
+    "type" : [ "null", {
+      "type" : "record",
+      "name" : "Equipment",
+      "fields" : [ {
+        "name" : "containerId",
+        "type" : [ "null", "string" ],
+        "default" : null
+      }, {
+        "name" : "isoType",
+        "type" : [ "null", "string" ],
+        "default" : null
+      }, {
+        "name" : "emptyIndicator",
+        "type" : [ "null", "boolean" ],
+        "default" : null
+      } ]
+    } ],
+    "default" : null
+  }, {
+    "name" : "carrier",
+    "type" : [ "null", {
+      "type" : "record",
+      "name" : "Carrier",
+      "fields" : [ {
+        "name" : "scac",
+        "type" : [ "null", "string" ],
+        "default" : null
+      }, {
+        "name" : "name",
+        "type" : [ "null", "string" ],
+        "default" : null
+      } ]
+    } ],
+    "default" : null
+  }, {
+    "name" : "location",
+    "type" : [ "null", {
+      "type" : "record",
+      "name" : "Location",
+      "fields" : [ {
+        "name" : "unLocode",
+        "type" : [ "null", "string" ],
+        "default" : null
+      }, {
+        "name" : "facility",
+        "type" : [ "null", "string" ],
+        "default" : null
+      }, {
+        "name" : "name",
+        "type" : [ "null", "string" ],
+        "default" : null
+      }, {
+        "name" : "lat",
+        "type" : [ "null", "double" ],
+        "default" : null,
+        "doc" : "XSD xs:decimal >= -90.0, <= 90.0"
+      }, {
+        "name" : "lon",
+        "type" : [ "null", "double" ],
+        "default" : null,
+        "doc" : "XSD xs:decimal >= -180.0, <= 180.0"
+      } ]
+    } ],
+    "default" : null
+  }, {
+    "name" : "reference",
+    "type" : [ "null", {
+      "type" : "array",
+      "items" : {
+        "type" : "record",
+        "name" : "Reference",
+        "fields" : [ {
+          "name" : "type",
+          "type" : [ "null", "string" ],
+          "default" : null
+        }, {
+          "name" : "referenceText",
+          "type" : [ "null", "string" ],
+          "default" : null
+        } ]
+      }
+    } ],
+    "default" : null
+  }, {
+    "name" : "grossWeight",
+    "type" : [ "null", {
+      "type" : "record",
+      "name" : "GrossWeight",
+      "fields" : [ {
+        "name" : "unit",
+        "type" : [ "null", "string" ],
+        "default" : null,
+        "doc" : "XSD xs:string one of KGM|LBR"
+      }, {
+        "name" : "grossWeightText",
+        "type" : [ "null", "double" ],
+        "default" : null
+      } ]
+    } ],
+    "default" : null
+  }, {
+    "name" : "pieces",
+    "type" : [ "null", "int" ],
+    "default" : null,
+    "doc" : "XSD xs:int >= -2147483648, <= 2147483647"
+  }, {
+    "name" : "extensions",
+    "type" : [ "null", {
+      "type" : "record",
+      "name" : "Extensions",
+      "fields" : [ {
+        "name" : "proofOfDelivery",
+        "type" : [ "null", {
+          "type" : "array",
+          "items" : {
+            "type" : "record",
+            "name" : "ProofOfDelivery",
+            "fields" : [ {
+              "name" : "signedBy",
+              "type" : [ "null", "string" ],
+              "default" : null
+            }, {
+              "name" : "signedAt",
+              "type" : [ "null", {
+                "type" : "long",
+                "logicalType" : "timestamp-millis"
+              } ],
+              "default" : null
+            } ]
+          }
+        } ],
+        "default" : null
+      }, {
+        "name" : "customs",
+        "type" : [ "null", {
+          "type" : "array",
+          "items" : {
+            "type" : "record",
+            "name" : "Customs",
+            "fields" : [ {
+              "name" : "status",
+              "type" : [ "null", "string" ],
+              "default" : null
+            }, {
+              "name" : "declarationId",
+              "type" : [ "null", "string" ],
+              "default" : null
+            }, {
+              "name" : "releasedAt",
+              "type" : [ "null", {
+                "type" : "long",
+                "logicalType" : "timestamp-millis"
+              } ],
+              "default" : null
+            } ]
+          }
+        } ],
+        "default" : null
+      }, {
+        "name" : "delay",
+        "type" : [ "null", {
+          "type" : "array",
+          "items" : {
+            "type" : "record",
+            "name" : "Delay",
+            "fields" : [ {
+              "name" : "reasonCode",
+              "type" : [ "null", "string" ],
+              "default" : null
+            }, {
+              "name" : "minutes",
+              "type" : [ "null", "int" ],
+              "default" : null,
+              "doc" : "XSD xs:int >= -2147483648, <= 2147483647"
+            } ]
+          }
+        } ],
+        "default" : null
+      }, {
+        "name" : "vessel",
+        "type" : [ "null", {
+          "type" : "array",
+          "items" : {
+            "type" : "record",
+            "name" : "Vessel",
+            "fields" : [ {
+              "name" : "imo",
+              "type" : [ "null", "string" ],
+              "default" : null
+            }, {
+              "name" : "name",
+              "type" : [ "null", "string" ],
+              "default" : null
+            }, {
+              "name" : "voyage",
+              "type" : [ "null", "string" ],
+              "default" : null
+            }, {
+              "name" : "flag",
+              "type" : [ "null", "string" ],
+              "default" : null
+            } ]
+          }
+        } ],
+        "default" : null,
+        "doc" : "Vessel carrying the equipment on a sea leg"
+      }, {
+        "name" : "temperature",
+        "type" : [ "null", {
+          "type" : "array",
+          "items" : {
+            "type" : "record",
+            "name" : "Temperature",
+            "fields" : [ {
+              "name" : "setpoint",
+              "type" : [ "null", "double" ],
+              "default" : null
+            }, {
+              "name" : "actual",
+              "type" : [ "null", "double" ],
+              "default" : null
+            }, {
+              "name" : "unit",
+              "type" : [ "null", "string" ],
+              "default" : null,
+              "doc" : "XSD default CEL"
+            } ]
+          }
+        } ],
+        "default" : null,
+        "doc" : "Reefer reading; telematics vendors add their own attributes"
+      }, {
+        "name" : "handlingInstructions",
+        "type" : [ "null", {
+          "type" : "array",
+          "items" : "string"
+        } ],
+        "default" : null
+      }, {
+        "name" : "seal",
+        "type" : [ "null", {
+          "type" : "array",
+          "items" : {
+            "type" : "record",
+            "name" : "Seal",
+            "fields" : [ {
+              "name" : "number",
+              "type" : [ "null", "string" ],
+              "default" : null
+            }, {
+              "name" : "source",
+              "type" : [ "null", "string" ],
+              "default" : null,
+              "doc" : "XSD xs:string one of CARRIER|SHIPPER|CUSTOMS"
+            } ]
+          }
+        } ],
+        "default" : null
+      }, {
+        "name" : "plannedRoute",
+        "type" : [ "null", {
+          "type" : "array",
+          "items" : {
+            "type" : "record",
+            "name" : "PlannedRoute",
+            "fields" : [ {
+              "name" : "leg",
+              "type" : [ "null", {
+                "type" : "array",
+                "items" : {
+                  "type" : "record",
+                  "name" : "Leg",
+                  "fields" : [ {
+                    "name" : "mode",
+                    "type" : [ "null", "string" ],
+                    "default" : null,
+                    "doc" : "XSD xs:string one of VESSEL|RAIL|TRUCK|BARGE"
+                  }, {
+                    "name" : "port",
+                    "type" : [ "null", {
+                      "type" : "array",
+                      "items" : {
+                        "type" : "record",
+                        "name" : "Port",
+                        "fields" : [ {
+                          "name" : "unLocode",
+                          "type" : [ "null", "string" ],
+                          "default" : null
+                        }, {
+                          "name" : "eta",
+                          "type" : [ "null", {
+                            "type" : "long",
+                            "logicalType" : "timestamp-millis"
+                          } ],
+                          "default" : null
+                        } ]
+                      }
+                    } ],
+                    "default" : null
+                  } ]
+                }
+              } ],
+              "default" : null
+            } ]
+          }
+        } ],
+        "default" : null,
+        "doc" : "Remaining legs as planned by the carrier"
+      } ]
+    } ],
+    "default" : null,
+    "doc" : "Carrier-specific details"
+  } ]
+}
