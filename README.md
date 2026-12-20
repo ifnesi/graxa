@@ -8,7 +8,7 @@ Graxa has three parts:
 |---|---|
 | [**graxa-convert**](graxa-convert/README.md) | A stateless Kafka Streams app. Reads XML from input topics and writes Avro to output topics, using the latest schema of each output subject as the contract. Routes by message content (first match wins), runs exactly-once, and sends anything it cannot convert to a DLQ **unchanged**, with its source in `__dlq.errors.*` headers (the names Kafka's share group dead-letter queues use) and a stable reason code and the field path in `__dlq.graxa.errors.*`. Includes offline tools to suggest a schema from samples or an XSD, validate routes and dry-run samples. |
 | [**graxa-smt**](graxa-smt/README.md) | A Kafka Connect transform (SMT) with the same conversion core: XML to a `Struct` typed by an XSD, or to schemaless JSON, inside any source or sink connector. Failures follow Connect's `errors.*` settings; on a sink with a dead letter queue topic and its context headers enabled, they land in Connect's DLQ, which graxa-dlq also browses and re-drives. |
-| [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app to browse dead-letter topics, filter by reason, source and time, and re-drive the original bytes to approved topics, with `__dlq.graxa.redrive.*` lineage headers and an audit trail of who did what. Works with any DLQ whose records carry `__dlq.errors.*` source headers, including share group (Queues for Kafka) DLQs. |
+| [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app to browse dead-letter topics, filter by reason, source and time, and re-drive the original bytes to approved topics, with an audit trail of who did what. Works with any DLQ whose records carry `__dlq.errors.*` source headers, including share group (Queues for Kafka) DLQs. |
 
 No new schema language and no code per message type: you write the Avro schema (or let
 [`suggest-schema`](#offline-tools-from-xml-to-a-schema-and-routes) draft it from your XML
@@ -18,7 +18,7 @@ samples or XSD), register it, and add a few lines to [`routes.yaml`](examples/ro
 
 The Gx DLQ Manager in the [demo](#quick-start): a failed record found, inspected, re-driven and audited (100 s):
 
-![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the copy is back on the XML topic with __dlq.graxa.redrive.* headers, fails again as attempt 2, and every action shows in History and in the graxa.dlq-audit topic](docs/graxa-dlq-demo.gif)
+![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the copy is back on the XML topic, fails again, and every action shows in History and in the graxa.dlq-audit topic](docs/graxa-dlq-demo.gif)
 
 ## Documentation
 
@@ -223,8 +223,7 @@ Build and test everything: `./gradlew test` (JDK 21).
 
 ## Roadmap
 
-- graxa-dlq: roles from OIDC groups (viewer / re-driver), built-in OIDC login without a proxy,
-  and a header profile for Kafka Connect dead-letter queues (`__connect.errors.*`).
+- graxa-dlq: roles from OIDC groups (viewer / re-driver) and built-in OIDC login without a proxy.
 
 ## License
 

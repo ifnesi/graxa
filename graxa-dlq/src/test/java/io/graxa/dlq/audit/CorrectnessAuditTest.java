@@ -21,12 +21,10 @@ class CorrectnessAuditTest {
         String ok = "\"dlqTopic\":\"dead\",\"dlqPartition\":2,\"dlqOffset\":7,\"actionBy\":\"a\",\"actionAt\":\"2026-12-15T11:00:00Z\"";
         List<String> payloads = List.of(
                 "{" + ok + ",\"action\":\"BOGUS\"}",
-                "{" + ok + ",\"action\":\"ARCHIVE\",\"attempt\":1}",          // attempt without redrives
                 "{" + ok + ",\"action\":\"ARCHIVE\",\"redrives\":\"x\"}",
                 "{" + ok + ",\"action\":\"ARCHIVE\",\"dlqPartition\":99999999999}",
                 "{\"dlqTopic\":\"dead\",\"dlqPartition\":2,\"dlqOffset\":7,\"action\":\"ARCHIVE\",\"actionAt\":\"yesterday\"}",
-                "[]", "null", "42", "\"s\"", "{", "\u0000ÿ",
-                "{" + ok + ",\"action\":\"ARCHIVE\",\"redrives\":1,\"attempt\":2147483648}");
+                "[]", "null", "42", "\"s\"", "{", "\u0000ÿ");
         var escaped = new ArrayList<String>();
         long offset = 0;
         for (String p : payloads) {

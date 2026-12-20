@@ -91,8 +91,6 @@ class MessagesView extends TopicView {
                         .thenComparingLong(m -> number(m.sourceHeader("offset"))));
         grid.addComponentColumn(m -> MainLayout.redrives(audits.get(m))).setKey("redrives").setHeader("Re-drives")
                 .setComparator(m -> audits.containsKey(m) ? audits.get(m).redrives() : 0);
-        grid.addColumn(DlqMessage::attemptText).setKey("attempt").setHeader("Attempt")
-                .setComparator(Comparator.comparing(DlqMessage::attempt, Comparator.nullsLast(Integer::compareTo)));
         grid.setItems(rows);
         sortableHeaders(grid);
         grid.addItemClickListener(e -> {

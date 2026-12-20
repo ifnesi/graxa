@@ -56,27 +56,6 @@ class AuditServiceTest {
         assertThat(audit.records()).isEmpty();
     }
 
-    @Test void remembersWhereEachReDrivenCopyLanded() {
-        var drive = row(1, clock.instant());                       // attempt 1, copy at input:1:8
-        audit.apply(event(1, drive));
-        assertThat(audit.redriveAttempt("input", "1", "8")).isEqualTo(1);
-        assertThat(audit.redriveAttempt("input", "1", "9")).isNull();
-        assertThat(audit.redriveAttempt("input", "x", "8")).isNull();
-        assertThat(audit.redriveAttempt(null, "1", "8")).isNull();
-        assertThat(audit.redriveAttempt("input", null, "8")).isNull();
-        // A later archive of the same DLQ entry does not forget the copy.
-        audit.apply(event(2, drive.withArchive(true, "alice", clock.instant(), null)));
-        assertThat(audit.redriveAttempt("input", "1", "8")).isEqualTo(1);
-        audit.evict();
-        assertThat(audit.redriveAttempt("input", "1", "8")).isEqualTo(1);
-        // Gone with the audit retention.
-        var old = new AuditService(config, Clock.offset(clock, Duration.ofDays(3)), consumer);
-        old.committed(drive, 0, 1);
-        assertThat(old.redriveAttempt("input", "1", "8")).isEqualTo(1);
-        old.evict();
-        assertThat(old.redriveAttempt("input", "1", "8")).isNull();
-    }
-
     @Test void delayedReplayCannotUndoNewerLocalCommit() {
         var drive = row(1, clock.instant());
         var archive = drive.withArchive(true, "alice", clock.instant(), "checked");
@@ -89,7 +68,7 @@ class AuditServiceTest {
         assertThat(audit.records()).isEmpty();
     }
 
-    @Test void actionsWriteEnumNamesAndReadNamesAndLegacyLabels() {
+    @Test void actionsWriteEnumNames() {
         var drive = row(1, clock.instant());
         var archive = drive.withArchive(true, "alice", clock.instant(), "checked");
         var undo = archive.withArchive(false, "bob", clock.instant(), null);
@@ -100,38 +79,11 @@ class AuditServiceTest {
             var name = record.action().name();
             assertThat(json).contains("\"action\":\"" + name + "\"");
             assertThat(AuditRecord.parse(record.json())).isEqualTo(record);
-            var legacy = json.replace(name, record.action().toString());
-            assertThat(AuditRecord.parse(legacy.getBytes(UTF_8))).isEqualTo(record);
         }
     }
 
-    @Test void legacyArchiveWithoutRedriveShowsZeroAndUnknownAttempt() {
-        var old = AuditRecord.parse("""
-                {"dlqTopic":"dead","dlqPartition":2,"dlqOffset":7,"redriveCount":0,
-                 "archivedBy":"alice","archivedAt":"2026-12-15T11:00:00Z","action":"ARCHIVE",
-                 "actionBy":"alice","actionAt":"2026-12-15T11:00:00Z"}
-                """.getBytes(UTF_8));
-        assertThat(old.redrives()).isZero();
-        assertThat(old.attempt()).isNull();
-        assertThat(MainLayout.redrives(old).getElement().hasAttribute("title")).isFalse();
-    }
-
-    @Test void oldRecordsLoadAndLatestActionControlsRetention() {
-        String legacy = """
-                {"dlqTopic":"dead","dlqPartition":2,"dlqOffset":7,"key":"k","reason":"bad",
-                 "targetTopic":"input","targetPartition":1,"targetOffset":8,"redriveCount":2,
-                 "redrivenBy":"bob","redrivenAt":"2026-12-01T00:00:00Z"}
-                """;
-        audit.apply(new ConsumerRecord<>(config.topic(), 0, 0, "dead:2:7".getBytes(UTF_8), legacy.getBytes(UTF_8)));
-        var old = audit.find("dead", 2, 7);
-        assertThat(old.attempt()).isNull();
-        assertThat(old.redrives()).isOne();
-        assertThat(MainLayout.redrives(old).getElement().getAttribute("title"))
-                .isEqualTo("older entry: exact count not recorded");
-        assertThat(old.action()).isEqualTo(AuditRecord.Action.REDRIVE);
-        assertThat(old.actionBy()).isEqualTo("bob");
-        assertThat(old.actionAt()).isEqualTo(old.redrivenAt());
-        assertThat(old.archived()).isFalse();
+    @Test void latestActionControlsRetention() {
+        var old = row(1, clock.instant().minus(config.retention()).minusSeconds(1));
         var archived = old.withArchive(true, "alice", clock.instant(), "checked");
         audit.apply(event(1, archived));
         audit.evict();

@@ -306,10 +306,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
     }
 
     static Span redrives(AuditRecord row) {
-        var count = new Span(Integer.toString(row == null ? 0 : row.redrives()));
-        if (row != null && row.redriven() && row.attempt() == null)
-            count.getElement().setAttribute("title", "older entry: exact count not recorded");
-        return count;
+        return new Span(Integer.toString(row == null ? 0 : row.redrives()));
     }
 
     static Span badge(String label, String tone) {

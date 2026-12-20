@@ -53,7 +53,6 @@ graxa-dlq:
       # Optional details: reason, target.topic, original.timestamp (Kafka Connect: exception.message/stacktrace).
       # Leave it out (and reasons) for a DLQ whose records only carry the source headers.
       error-header-prefix: "__dlq.graxa.errors."
-      redrive-header-prefix: "__dlq.graxa.redrive."  # count/from/by/at/original.timestamp
       # Reason filter values; optional, leave out when the records carry no reason.
       # graxa-convert's codes: graxa-convert/CONFIG.md, "DLQ reasons". Keep this list in step.
       reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID,

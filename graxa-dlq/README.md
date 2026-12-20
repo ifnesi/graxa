@@ -10,11 +10,11 @@ It was built for [graxa-convert](../graxa-convert/README.md)'s dead-letter queue
 header prefixes, reason codes and value format are configured per DLQ, so it can manage
 any DLQ whose records carry the source topic, partition and offset in headers.
 
-![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the copy is back on the XML topic with __dlq.graxa.redrive.* headers, fails again as attempt 2, and every action shows in History and in the graxa.dlq-audit topic](../docs/graxa-dlq-demo.gif)
+![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the copy is back on the XML topic, fails again, and every action shows in History and in the graxa.dlq-audit topic](../docs/graxa-dlq-demo.gif)
 
 How a failed message reaches the DLQ and comes back:
 
-![DLQ lifecycle: the graxa-convert Kafka Streams app sends a failing record to the graxa.dlq topic with its source and reason; an operator browses it in the graxa-dlq web app, fixes the cause and re-drives the same bytes to the input topic in one transaction, recorded in the graxa.dlq-audit topic; graxa-convert then converts it or sends it back with the lineage kept](../docs/dlq-lifecycle.svg)
+![DLQ lifecycle: the graxa-convert Kafka Streams app sends a failing record to the graxa.dlq topic with its source and reason; an operator browses it in the graxa-dlq web app, fixes the cause and re-drives the same bytes to the input topic in one transaction, recorded in the graxa.dlq-audit topic; graxa-convert then converts it or sends it back as a new DLQ record](../docs/dlq-lifecycle.svg)
 
 ## Terms
 
@@ -26,7 +26,6 @@ How a failed message reaches the DLQ and comes back:
 | Pending | Not archived and ready to re-drive: not re-driven and not blocked. With re-drive off, simply neither archived nor re-driven. |
 | Blocked | Cannot be re-driven: no source header, a source outside the allow-list, a missing topic or no Write access |
 | Re-drives | How many times this exact DLQ record was re-driven |
-| Attempt | How many times the message has failed across re-drives ([details](#attempt-deliveries-and-re-drives)) |
 | Deliveries | `__dlq.errors.delivery.count`: deliveries of the one failed record before it was dead-lettered |
 | Audit topic | `graxa.dlq-audit`: every re-drive and archive, with who and when. The app keeps no other state. |
 
@@ -38,7 +37,7 @@ How a failed message reaches the DLQ and comes back:
 | Put it behind a login and connect it to Kafka | [Authentication](#authentication), [Kafka permissions](#kafka-permissions) |
 | Learn the screens | [Using the screens](#using-the-screens) |
 | Know exactly what a re-drive sends | [Browsing and re-drive](#browsing-and-re-drive) |
-| Understand Attempt, Deliveries and Re-drives | [Attempt, Deliveries and Re-drives](#attempt-deliveries-and-re-drives) |
+| Understand Deliveries and Re-drives | [Deliveries and Re-drives](#deliveries-and-re-drives) |
 | Fix a graxa-convert failure | [Fixing a failed graxa-convert message](#fixing-a-failed-graxa-convert-message) |
 | Use it with another DLQ, such as a share group's | [Which headers the app reads](#which-headers-the-app-reads) |
 | Configure, build or deploy it | [Configuration](#configuration), [Building the image](#building-the-image), [Deploying](#deploying) |
@@ -100,7 +99,7 @@ uses the person's rights.
 |---|---|---|
 | Who | operators, signed in through your identity provider | one technical Kafka principal, not a person |
 | How | a **login proxy** in front of the app passes the user name in a trusted header (`X-Forwarded-User`, then `X-Forwarded-Email`); without it the app answers HTTP 403 | any mechanism the Kafka client supports, from `GRAXA_KAFKA_*` |
-| What it can do | everyone who passes the proxy can use the page; **their name is recorded** in every re-drive and archive (`__dlq.graxa.redrive.by`, History tab) | the [Kafka permissions](#kafka-permissions) below. No Schema Registry access is needed. |
+| What it can do | everyone who passes the proxy can use the page; **their name is recorded** in every re-drive and archive (History tab and audit topic) | the [Kafka permissions](#kafka-permissions) below. No Schema Registry access is needed. |
 
 The app sets `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`
 on authenticated and rejected requests.
@@ -344,7 +343,6 @@ Re-drive are also available in the message drawer, and all use the same page-siz
   archived messages with the user and note. Review the destinations before confirming.
 - **Archived messages cannot be re-driven**: they are greyed out and skipped, and the drawer
   disables **Re-drive this message**. Unarchive them first.
-- A malformed count header skips just that record. The result lists each offset.
 - **Unknown outcome.** If the commit throws any exception, including a timeout or
   interruption, the outcome is unknown: the server closes the producer with a one-second
   timeout, and you should check **History**. The affected records stay blocked for re-drive
@@ -414,57 +412,19 @@ decodes them, so Avro, Protobuf or JSON Schema records (with their Schema Regist
 framing), plain JSON, text or any other bytes go back exactly as they were, and it needs
 no Schema Registry access. A message without the `__dlq.errors.topic` header shows
 **Unknown source** and cannot be re-driven: nothing says which topic it came from. Kafka selects
-the partition. The timestamp is the current time. The app keeps producer headers,
-removes the configured header groups and adds these re-drive headers. For
-graxa-convert the removed prefixes are `__dlq.errors.`, `__dlq.graxa.errors.` and `__dlq.graxa.redrive.`.
-The new headers all use `__dlq.graxa.redrive.`. The original timestamp comes from
-the first available source in the order shown below.
+the partition. The timestamp is the current time. The app keeps producer headers and
+removes the source and error headers (`source-header-prefix`, `error-header-prefix`). It adds
+no headers of its own: who re-drove what, and when, is in History and the audit topic.
 
-| Suffix | Value |
-| --- | --- |
-| `count` | The message's Attempt (below) |
-| `from` | DLQ topic, partition and offset separated by colons |
-| `by` | Signed-in user |
-| `at` | Re-drive time in UTC, ISO-8601 |
-| `original.timestamp` | Epoch milliseconds from the prior re-drive header, then the error header, then the DLQ record timestamp |
+### Deliveries and Re-drives
 
-### Attempt, Deliveries and Re-drives
-
-Two counters describe different things, so a message on its second round shows
-**Attempt 2** next to **Deliveries 1**:
-
-| Shown as | Header | Counts |
+| Shown as | Source | Counts |
 |---|---|---|
 | **Deliveries** | `__dlq.errors.delivery.count` | Deliveries of the one record (offset) that failed, before it was dead-lettered. A share group redelivers the same offset up to its limit; graxa-convert does not retry, so it is always 1. A re-drive writes a new record, which starts again. |
-| **Attempt** | `__dlq.graxa.redrive.count` (and the audit) | How many times the message has failed across re-drives |
+| **Re-drives** | the audit | Successful re-drives of this DLQ record, starting at zero. Archive-only entries show 0. |
 
-So **Deliveries 1** on both the first failure and its re-driven copy is expected: each failure is
-a new record. Only **Attempt** (and `__dlq.graxa.redrive.count`) grows.
-
-To trace a DLQ record back to the original message: `__dlq.errors.topic`, `partition` and
-`offset` name the record that failed. If that record carries `__dlq.graxa.redrive.from`, it
-was a re-drive of that DLQ record: open it and repeat. For example `graxa.dlq:0:20` →
-`logistics.shipment-events.xml` offset 4, re-driven from `graxa.dlq:0:2` → offset 3, the
-original.
-
-**Re-drives** counts successful re-drives of this exact DLQ offset, starting
-at zero. **Attempt** counts failure generations. It starts at one and is the higher of:
-
-- the incoming re-drive count header plus one, and
-- the audited re-drive whose copy is this record's source (`__dlq.errors.topic`,
-  `partition`, `offset`), plus one.
-
-The second keeps the count right when whatever dead-letters the copy again drops the
-re-drive headers. It lasts as long as the
-audit keeps the entry (`audit.retention`); after that the header alone counts. Re-driving
-the same offset again increments only Re-drives and sends the same outgoing count header.
-
-Messages and the drawer compute Attempt from the DLQ record and the audit whenever
-the record is available. A missing count with no audited re-drive means **1**. An unreadable count shows
-**Invalid count**. New audit entries store `redrives` and `attempt`. Only
-History and its audit-only details show **-** for a missing legacy Attempt.
-A prior legacy re-drive shows **1** with a tooltip explaining that the exact
-count is unknown. Archive-only entries show **0**. There is no migration.
+Like a share group, graxa does not count failures across re-drives: a re-driven copy that
+fails again is a new DLQ record with its own Deliveries and Re-drives.
 
 ## Fixing a failed graxa-convert message
 
@@ -499,9 +459,8 @@ partition and `compact,delete` cleanup. In production use three replicas and a m
 of two in-sync replicas, with 14 days retention and one-day segments (see [Deploying](#deploying)). The JSON entry records
 the DLQ position, original key, failure reason and latest action, user and UTC time.
 It retains the last re-drive destination, actor, time and cumulative count alongside
-any archive flag, actor, time and optional note. Entries without an action load as re-drives.
-New entries store `REDRIVE`, `ARCHIVE` or `UNARCHIVE`. The reader also accepts
-the earlier display labels Re-drive, Archive and Unarchive. Binary keys use a `base64:` prefix. The payload stays out of
+any archive flag, actor, time and optional note. The action is stored as `REDRIVE`, `ARCHIVE`
+or `UNARCHIVE`. Binary keys use a `base64:` prefix. The payload stays out of
 the audit record and action log.
 
 The audit reader assigns partitions directly, reads committed records from the
@@ -514,7 +473,7 @@ cannot replace that local update. The reader catches up again before UI refresh.
 
 History shows the latest action per `DLQ topic:partition:offset`, newest first,
 with the cumulative re-drive count. Another failure creates a new DLQ offset and
-a separate row linked by the configured re-drive prefix plus `from`. A tombstone
+a separate, unlinked row. A tombstone
 removes an entry. Keep `audit.retention` equal to the audit topic's `retention.ms`
 and at least as long as the longest DLQ retention. The in-memory map also evicts
 old entries by latest action time because Kafka retention sends no tombstones.
@@ -555,7 +514,6 @@ disjoint. Selection covers one page per action (`ui.page-size`).
 | --- | --- | --- | --- |
 | `source-header-prefix` | `__dlq.errors.` | `topic`, `partition`, `offset`: where the record came from and where a re-drive goes; `group` and `delivery.count` shown in the message details; `message`, the Reason when there is no `reason` header and the error text when there is no `exception.message` | `topic` |
 | `error-header-prefix` | none | `reason`, `target.topic`, `original.timestamp` (graxa-convert); `exception.message`, `exception.stacktrace` (Kafka Connect) | no |
-| `redrive-header-prefix` | `__dlq.graxa.redrive.` | `count`, `from`, `by`, `at`, `original.timestamp`, written on re-drive | no |
 | `reasons` | empty | values of the **Reason** filter | no |
 
 The source names are those of Kafka's share group dead-letter queues (Queues for Kafka),
@@ -636,6 +594,4 @@ the account menu (person icon) shows your user name.
 
 - **Roles from OIDC groups:** viewer, re-driver and admin, from a groups header set by the
   proxy. Today everyone who passes the proxy may re-drive and archive.
-- **Kafka Connect header profile:** read `__connect.errors.*` headers (topic, partition,
-  offset, exception class as the reason) so Connect DLQs work without configuration.
 - **Built-in OIDC login** (Spring Security) as an alternative to the proxy sidecar.

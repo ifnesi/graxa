@@ -1,10 +1,9 @@
 package io.graxa.dlq;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonValue;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.cfg.EnumFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.ByteBuffer;
@@ -16,8 +15,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AuditRecord(String dlqTopic, int dlqPartition, long dlqOffset, String key, String reason,
-                          String targetTopic, Integer targetPartition, Long targetOffset, Integer redrives,
-                          @JsonInclude(JsonInclude.Include.ALWAYS) Integer attempt,
+                          String targetTopic, Integer targetPartition, Long targetOffset, int redrives,
                           String redrivenBy, Instant redrivenAt,
                           String archivedBy, Instant archivedAt, String archiveNote,
                           Action action, String actionBy, Instant actionAt) {
@@ -25,34 +23,12 @@ public record AuditRecord(String dlqTopic, int dlqPartition, long dlqOffset, Str
         REDRIVE("Re-drive"), ARCHIVE("Archive"), UNARCHIVE("Unarchive");
         private final String label;
         Action(String label) { this.label = label; }
-        @JsonValue public String storedName() { return name(); }
-
-        @JsonCreator
-        static Action parse(String value) {
-            for (var action : values()) {
-                if (action.label.equals(value)) return action;
-            }
-            return valueOf(value);
-        }
-
         @Override public String toString() { return label; }
-    }
-
-    // Before archiving existed, every audit entry was a re-drive.
-    public AuditRecord {
-        // Legacy redriveCount included the incoming generation, so its exact total is unknown.
-        if (attempt == null) redrives = redrivenAt == null ? 0 : 1;
-        else if (redrives == null) throw new IllegalArgumentException("Missing redrives");
-        if (action == null && redrivenAt != null) {
-            action = Action.REDRIVE;
-            actionBy = redrivenBy;
-            actionAt = redrivenAt;
-        }
     }
 
     AuditRecord(String topic, int partition, long offset, String key, String reason, String target,
                 int targetPartition, long targetOffset, int count, String by, Instant at) {
-        this(topic, partition, offset, key, reason, target, targetPartition, targetOffset, count, 1,
+        this(topic, partition, offset, key, reason, target, targetPartition, targetOffset, count,
                 by, at, null, null, null, Action.REDRIVE, by, at);
     }
 
@@ -62,28 +38,25 @@ public record AuditRecord(String dlqTopic, int dlqPartition, long dlqOffset, Str
     static AuditRecord initial(DlqMessage message) {
         var input = message.record();
         return new AuditRecord(input.topic(), input.partition(), input.offset(), encodeKey(input.key()),
-                message.reason(), null, null, null, 0, message.attempt(), null, null, null, null, null, null, null, null);
+                message.reason(), null, null, null, 0, null, null, null, null, null, null, null, null);
     }
 
     AuditRecord withArchive(boolean archive, String user, Instant now, String note) {
-        return withArchive(archive, user, now, note, attempt);
-    }
-
-    AuditRecord withArchive(boolean archive, String user, Instant now, String note, Integer generation) {
         return new AuditRecord(dlqTopic, dlqPartition, dlqOffset, key, reason,
-                targetTopic, targetPartition, targetOffset, redrives, generation, redrivenBy, redrivenAt,
+                targetTopic, targetPartition, targetOffset, redrives, redrivenBy, redrivenAt,
                 archive ? user : null, archive ? now : null, archive && note != null && !note.isBlank() ? note : null,
                 archive ? Action.ARCHIVE : Action.UNARCHIVE, user, now);
     }
 
-    AuditRecord withRedrive(RecordMetadata target, int generation, String user, Instant now) {
+    AuditRecord withRedrive(RecordMetadata target, String user, Instant now) {
         return new AuditRecord(dlqTopic, dlqPartition, dlqOffset, key, reason,
-                target.topic(), target.partition(), target.offset(), Math.incrementExact(redrives), generation, user, now,
+                target.topic(), target.partition(), target.offset(), Math.incrementExact(redrives), user, now,
                 archivedBy, archivedAt, archiveNote, Action.REDRIVE, user, now);
     }
 
     private static final JsonMapper JSON = JsonMapper.builder()
-            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .disable(EnumFeature.WRITE_ENUMS_USING_TO_STRING, EnumFeature.READ_ENUMS_USING_TO_STRING).build();
 
     static String id(String topic, int partition, long offset) {
         return topic + ":" + partition + ":" + offset;

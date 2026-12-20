@@ -101,7 +101,6 @@ dlq:
   #     dlqs:
   #       - topic: graxa.dlq
   #         error-header-prefix: "__dlq.graxa.errors."
-  #         redrive-header-prefix: "__dlq.graxa.redrive."
   #         reasons: [FIELD_MISSING, ...]    # graxa-convert's codes: graxa-convert/CONFIG.md, "DLQ reasons"
   #         value-format: auto
   #         allowed-targets: [payments.credit-transfers.xml]

@@ -193,7 +193,6 @@ dlq:
       dlqs:
         - topic: graxa.dlq
           error-header-prefix: "__dlq.graxa.errors."
-          redrive-header-prefix: "__dlq.graxa.redrive."
           reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID,
                     SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                     UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED, OUTPUT_TOO_LARGE]

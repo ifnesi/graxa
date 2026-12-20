@@ -9,12 +9,7 @@ import java.util.HexFormat;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/**
- * @param redriveAttempt attempt of the audited re-drive that wrote this record's source record, or null.
- *                       It keeps the count right when a dead-lettering step dropped the re-drive headers.
- */
-record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record, Integer redriveAttempt) {
-    DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) { this(dlq, record, null); }
+record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) {
 
     record Location(int partition, long offset) {
         Location {
@@ -41,21 +36,13 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record, 
         String text = error("exception.message");
         return text != null ? text : sourceHeader("message");
     }
+    /** A source or error header: shown under Error, removed by a re-drive. */
+    boolean errorHeader(String key) {
+        String errors = dlq.errorHeaderPrefix();
+        return key.startsWith(dlq.sourceHeaderPrefix()) || errors != null && key.startsWith(errors);
+    }
     /** An optional detail header (reason, exception, destination...), or null when the DLQ has none. */
     String error(String name) { return dlq.errorHeaderPrefix() == null ? null : header(dlq.errorHeaderPrefix() + name); }
-    String redrive(String name) { return header(dlq.redriveHeaderPrefix() + name); }
-
-    /** The higher of the re-drive header count and the audit trail, plus one; null if the header is invalid. */
-    Integer attempt() {
-        try { return RedriveHeaders.nextCount(this); }
-        catch (NumberFormatException | ArithmeticException invalid) { return null; }
-    }
-
-    String attemptText() {
-        var generation = attempt();
-        return generation == null ? "Invalid count" : generation.toString();
-    }
-
     private String header(String name) {
         Header h = record.headers().lastHeader(name);
         return h == null ? null : text(h.value());

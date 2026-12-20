@@ -49,8 +49,6 @@ class HistoryView extends TopicView {
         grid.addColumn(r -> r.record().reason()).setKey("reason").setHeader("Reason");
         grid.addComponentColumn(r -> MainLayout.redrives(r.record())).setKey("count").setHeader("Re-drives")
                 .setComparator(r -> r.record().redrives());
-        grid.addColumn(r -> Objects.toString(r.record().attempt(), "-")).setKey("attempt").setHeader("Attempt")
-                .setComparator(Comparator.comparing(r -> r.record().attempt(), Comparator.nullsLast(Integer::compareTo)));
         grid.addColumn(r -> r.record().dlqPartition() + " · " + r.record().dlqOffset()).setKey("dlqPosition").setHeader("DLQ partition · offset")
                 .setComparator(Comparator.comparingInt((Row r) -> r.record().dlqPartition())
                         .thenComparingLong(r -> r.record().dlqOffset()));

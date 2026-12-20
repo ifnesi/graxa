@@ -159,30 +159,13 @@ class RedriveServiceTest {
         var message = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 5, 1L,
                 org.apache.kafka.common.record.TimestampType.CREATE_TIME, key.length, value.length, key, value,
                 headers, Optional.empty()));
-        var target = RedriveHeaders.build(message, "alice", now).target();
+        var target = RedriveService.copy(message, now);
         assertThat(target.topic()).isEqualTo("input");
         assertThat(target.key()).isEqualTo(key);
         assertThat(target.value()).isEqualTo(value);
-        assertThat(target.headers()).extracting(Header::key).containsExactly("traceparent", "bin", "bin",
-                "retry.count", "retry.from", "retry.by", "retry.at", "retry.original.timestamp");
+        assertThat(target.headers()).extracting(Header::key).containsExactly("traceparent", "bin", "bin");
         assertThat(target.headers().headers("bin")).extracting(Header::value)
                 .containsExactly(new byte[]{(byte) 0xFE, 0}, null);
-    }
-
-    @Test void attemptFollowsTheAuditWhenReDriveHeadersWereLost() {
-        var plain = DlqBrowserTest.message(0, 1, 1, "input");   // no re-drive headers
-        assertThat(plain.attempt()).isEqualTo(1);
-        // The audit says its source record was written by a re-drive on attempt 4.
-        var audited = new DlqMessage(plain.dlq(), plain.record(), 4);
-        assertThat(audited.attempt()).isEqualTo(5);
-        assertThat(audited.attemptText()).isEqualTo("5");
-        assertThat(header(RedriveHeaders.build(audited, "alice", now).target(), "count")).isEqualTo("5");
-        // Headers ahead of the audit (for example after its retention): the higher count wins.
-        plain.record().headers().add("retry.count", "7".getBytes(UTF_8));
-        assertThat(new DlqMessage(plain.dlq(), plain.record(), 4).attempt()).isEqualTo(8);
-        // An invalid header stays invalid, whatever the audit says.
-        plain.record().headers().add("retry.count", "x".getBytes(UTF_8));
-        assertThat(new DlqMessage(plain.dlq(), plain.record(), 4).attempt()).isNull();
     }
 
     @Test void missingSourceHeaderNamesTheHeader() {
@@ -191,35 +174,19 @@ class RedriveServiceTest {
                 "No __dlq.errors.topic header, so the topic it came from (where a re-drive goes) is unknown");
     }
 
-    @Test void transformsOnlyConfiguredPrefixesAndPreservesBytes() {
+    @Test void dropsOnlyConfiguredPrefixesAndPreservesBytes() {
         var m = records.get(first);
         var h = m.record().headers();
         h.add("producer", new byte[]{-1}).add("producer", null).add("retry.old", new byte[]{1});
         h.add("err.original.timestamp", "7".getBytes(UTF_8));
         h.add("__dlq.errors.group", "graxa-convert".getBytes(UTF_8)).add("__dlq.errors.delivery.count", "1".getBytes(UTF_8));
-        var target = RedriveHeaders.build(m, "alice", now).target();
+        var target = RedriveService.copy(m, now);
         assertThat(target.timestamp()).isEqualTo(now.toEpochMilli());
         assertThat(target.partition()).isNull();
         assertThat(target.key()).isEqualTo(m.record().key());
         assertThat(target.value()).isEqualTo(m.record().value());
-        assertThat(target.headers()).extracting(Header::key).containsExactly("producer", "producer", "retry.count",
-                "retry.from", "retry.by", "retry.at", "retry.original.timestamp");
+        assertThat(target.headers()).extracting(Header::key).containsExactly("producer", "producer", "retry.old");
         assertThat(target.headers().lastHeader("producer").value()).isNull();
-        assertThat(header(target, "count")).isEqualTo("1");
-        assertThat(header(target, "from")).isEqualTo("dead:0:1");
-        assertThat(header(target, "by")).isEqualTo("alice");
-        assertThat(header(target, "at")).isEqualTo(now.toString());
-        assertThat(header(target, "original.timestamp")).isEqualTo("7");
-        h.add("retry.count", "3".getBytes(UTF_8)).add("retry.original.timestamp", "2".getBytes(UTF_8));
-        var repeat = RedriveHeaders.build(m, "bob", now).target();
-        assertThat(header(repeat, "count")).isEqualTo("4");
-        assertThat(header(repeat, "original.timestamp")).isEqualTo("2");
-        assertThat(header(RedriveHeaders.build(records.get(second), "bob", now).target(), "original.timestamp"))
-                .isEqualTo("20");
-    }
-
-    private String header(ProducerRecord<byte[], byte[]> target, String suffix) {
-        return new String(target.headers().lastHeader("retry." + suffix).value(), UTF_8);
     }
 
     @Test @ExtendWith(OutputCaptureExtension.class)
@@ -254,15 +221,6 @@ class RedriveServiceTest {
         assertThat(replacement.transactionCommitted()).isTrue();
         shared.close();
         assertThat(replacement.closed()).isTrue();
-    }
-
-    @Test void malformedCountSkipsOnlyThatRecord() {
-        records.get(first).record().headers().add("retry.count", "bad".getBytes(UTF_8));
-        var results = service.redrive("dead", both, false, "alice");
-        assertThat(results.get(first)).isEqualTo(new RedriveService.Result(SKIPPED, "Invalid retry.count header"));
-        assertThat(results.get(second).outcome()).isEqualTo(OK);
-        assertThat(attempted).containsExactly("input", "audit");
-        verify(audit, times(2)).catchUp();
     }
 
     @Test void commitTimeoutHasUnknownOutcomeAndRefreshesHistory() {
@@ -388,28 +346,21 @@ class RedriveServiceTest {
         assertThat(producer.transactionInitialized()).isFalse();
     }
 
-    @Test void failureGenerationIsIndependentOfThisRecordsRedrives() {
+    @Test void eachReDriveCountsAndSurvivesArchive() {
         var selected = List.of(first);
-        records.get(first).record().headers().add("retry.count", "4".getBytes(UTF_8));
         service.archive("dead", selected, true, "alice", null);
         var archived = AuditRecord.parse(producer.history().getLast().value());
         assertThat(archived.redrives()).isZero();
-        assertThat(archived.attempt()).isEqualTo(5);
         when(audit.find("dead", 0, 1)).thenReturn(archived);
         service.archive("dead", selected, false, "alice", null); // re-drive needs it unarchived
         var unarchived = AuditRecord.parse(producer.history().getLast().value());
-        assertThat(unarchived.attempt()).isEqualTo(5);
         when(audit.find("dead", 0, 1)).thenReturn(unarchived);
         for (int n = 1; n <= 2; n++) {
             service.redrive("dead", selected, true, "alice");
-            var events = producer.history();
-            assertThat(header(events.get(events.size() - 2), "count")).isEqualTo("5");
-            var value = events.getLast().value();
-            assertThat(new String(value, UTF_8)).contains("\"redrives\":" + n, "\"attempt\":5")
-                    .doesNotContain("redriveCount");
+            var value = producer.history().getLast().value();
+            assertThat(new String(value, UTF_8)).contains("\"redrives\":" + n);
             var updated = AuditRecord.parse(value);
             assertThat(updated.redrives()).isEqualTo(n);
-            assertThat(updated.attempt()).isEqualTo(5);
             when(audit.find("dead", 0, 1)).thenReturn(updated);
         }
     }
@@ -421,7 +372,6 @@ class RedriveServiceTest {
         assertThat(service.redrive("dead", selected, false, "alice").get(first).outcome()).isEqualTo(SKIPPED);
         assertThat(service.redrive("dead", selected, true, "alice").get(first).outcome()).isEqualTo(OK);
         assertThat(AuditRecord.parse(producer.history().getLast().value()).redrives()).isEqualTo(2);
-        assertThat(header(producer.history().getFirst(), "count")).isEqualTo("1");
     }
 
     @Test void refusesStaleAccessAndMissingAuditPermission() {

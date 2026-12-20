@@ -124,7 +124,7 @@ public record DlqProperties(
      * reasons describe optional extra details, such as graxa-convert's {@code __dlq.graxa.errors.*}.
      */
     public record Dlq(@NotBlank String topic, @Pattern(regexp = ".*\\S.*") String errorHeaderPrefix,
-                      @Pattern(regexp = ".*\\S.*") String redriveHeaderPrefix, @NotNull List<@NotBlank String> reasons,
+                      @NotNull List<@NotBlank String> reasons,
                       ValueFormat valueFormat, @NotNull @UniqueElements List<@NotBlank String> allowedTargets,
                       @NotBlank String sourceHeaderPrefix) {
         /**
@@ -132,8 +132,6 @@ public record DlqProperties(
          * share group (Queues for Kafka) dead-letter queues, which graxa-convert also writes.
          */
         static final String DEFAULT_SOURCE_HEADER_PREFIX = "__dlq.errors.";
-        /** The lineage headers a re-drive adds: count, from, by, at, original.timestamp. */
-        static final String DEFAULT_REDRIVE_HEADER_PREFIX = "__dlq.graxa.redrive.";
 
         @ConstructorBinding
         public Dlq {
@@ -141,12 +139,11 @@ public record DlqProperties(
             allowedTargets = snapshot(allowedTargets);
             if (sourceHeaderPrefix == null) sourceHeaderPrefix = DEFAULT_SOURCE_HEADER_PREFIX;
             if (valueFormat == null) valueFormat = ValueFormat.AUTO;
-            if (redriveHeaderPrefix == null) redriveHeaderPrefix = DEFAULT_REDRIVE_HEADER_PREFIX;
         }
 
-        public Dlq(String topic, String errorHeaderPrefix, String redriveHeaderPrefix, List<String> reasons,
+        public Dlq(String topic, String errorHeaderPrefix, List<String> reasons,
                    ValueFormat valueFormat, List<String> allowedTargets) {
-            this(topic, errorHeaderPrefix, redriveHeaderPrefix, reasons, valueFormat, allowedTargets, null);
+            this(topic, errorHeaderPrefix, reasons, valueFormat, allowedTargets, null);
         }
     }
 

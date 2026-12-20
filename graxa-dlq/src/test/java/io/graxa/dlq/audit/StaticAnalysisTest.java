@@ -25,7 +25,7 @@ class StaticAnalysisTest {
         var identity = new DlqProperties.Identity(headers, null, null);
         var reasons = new ArrayList<>(List.of("sample"));
         var targets = new ArrayList<>(List.of("output"));
-        var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", reasons,
+        var dlq = new DlqProperties.Dlq("dead", "err.", reasons,
                 DlqProperties.ValueFormat.TEXT, targets);
         var queues = new ArrayList<>(List.of(dlq));
         var config = config(identity, queues);
@@ -44,7 +44,7 @@ class StaticAnalysisTest {
 
     @Test void dlqAccessorsCannotChangeConfiguration() {
         var identity = new DlqProperties.Identity(new ArrayList<>(List.of("X-Test-Identity")), null, null);
-        var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", new ArrayList<>(List.of("sample")),
+        var dlq = new DlqProperties.Dlq("dead", "err.", new ArrayList<>(List.of("sample")),
                 DlqProperties.ValueFormat.TEXT, new ArrayList<>(List.of("output")));
         var config = config(identity, new ArrayList<>(List.of(dlq)));
 

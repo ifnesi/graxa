@@ -231,45 +231,13 @@ class MainLayoutTest {
         assertThat(dialog.confirm.isEnabled()).isTrue();
     }
 
-    @Test void messagesAndDrawerReadAttemptFromHeadersDespiteLegacyAuditEntries() {
-        var legacy = AuditRecord.parse("""
-                {"dlqTopic":"dead","dlqPartition":0,"dlqOffset":1,"redriveCount":9,
-                 "redrivenBy":"tester","redrivenAt":"2026-12-01T00:00:00Z"}
-                """.getBytes(UTF_8));
-        assertThat(legacy.attempt()).isNull();
-        when(audit.find("dead", 0, 1)).thenReturn(legacy);
-        when(audit.find("dead", 0, 2)).thenReturn(AuditRecord.initial(denied)
-                .withArchive(true, "tester", TO, null, null));
-        good.record().headers().add("retry.count", "3".getBytes(UTF_8));
-        app.refresh();
-        Grid<DlqMessage> grid = activeGrid();
-        var column = grid.getColumnByKey("attempt");
-        var renderer = column.getRenderer().render(column.getElement(), grid.getDataCommunicator().getKeyMapper(), "attempt");
-        var data = JsonNodeFactory.instance.objectNode();
-        var generator = renderer.getDataGenerator().orElseThrow();
-        generator.generateData(good, data);
-        assertThat(data.values().iterator().next().asString()).isEqualTo("4");
-        generator.generateData(denied, data);
-        assertThat(data.values().iterator().next().asString()).isEqualTo("1");
-        grid.sort(GridSortOrder.asc(column).build());
-        assertThat(grid.getListDataView().getItems()).containsExactly(denied, good);
-        for (var message : List.of(good, denied)) {
-            when(browser.read("dead", message.location())).thenReturn(Optional.of(message));
-            app.open(message.location(), null);
-            var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
-            assertThat(find(drawer, Span.class)).extracting(Span::getText)
-                    .containsSubsequence("Attempt", message == good ? "4" : "1");
-        }
-    }
-
-    @Test void drawerDistinguishesAttemptFromReDrivesAndBindsEscapeToClose() {
-        good.record().headers().add("retry.count", "3".getBytes(UTF_8));
+    @Test void drawerShowsReDrivesAndBindsEscapeToClose() {
         when(browser.read("dead", good.location())).thenReturn(Optional.of(good));
         app.open(good.location(), null);
         var split = find(app, MasterDetailLayout.class).getFirst();
         var drawer = (MessageDrawer) split.getDetail();
         assertThat(find(drawer, Span.class)).extracting(Span::getText)
-                .containsSubsequence("Re-drives", "0", "Attempt", "4");
+                .containsSubsequence("Re-drives", "0");
         assertThat(drawer.escape.getKey().matches("Escape")).isTrue();
         var close = button(drawer, "Close");
         assertThat(drawer.escape.getLifecycleOwner()).isSameAs(close);
@@ -659,9 +627,8 @@ class MainLayoutTest {
     @Test @SuppressWarnings("unchecked")
     void messagesSortOnlyThePageAndKeepTheCursor() {
         var later = message(1, 2, 20, "blocked");
-        good.record().headers().add("retry.count", "10".getBytes(UTF_8)).add("err.target.topic", "output".getBytes(UTF_8));
-        when(audit.find("dead", 0, 1)).thenReturn(row.withArchive(false, "user", TO, null, 11));
-        later.record().headers().add("retry.count", "2".getBytes(UTF_8));
+        good.record().headers().add("err.target.topic", "output".getBytes(UTF_8));
+        when(audit.find("dead", 0, 1)).thenReturn(row.withArchive(false, "user", TO, null));
         var cursor = Map.of(0, 3L, 1, 5L);
         when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(good, later), cursor, null));
         when(browser.index(eq("dead"), any(), isNull())).thenReturn(index(7, Map.of(), cursor));
@@ -669,7 +636,7 @@ class MainLayoutTest {
         clearInvocations(browser);
         Grid<DlqMessage> grid = find(app, Grid.class).getFirst();
         assertThat(grid.getListDataView().getItems()).containsExactly(later, good);
-        checkPageSort(grid, good, later, "Status", "Source · partition · offset", "Re-drives", "Attempt");
+        checkPageSort(grid, good, later, "Status", "Source · partition · offset", "Re-drives");
         verifyNoInteractions(browser);
         button(app, "Next").click();
         verify(browser).page(eq("dead"), any(), startsAt(cursor));
@@ -677,7 +644,7 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void historySortsTimesNumbersAndBadgesLocally() {
-        var older = new AuditRecord("dead", 0, 10, "second", "other", "input", 0, 12, 10, "user", FROM).withArchive(true, "user", FROM, null, 3);
+        var older = new AuditRecord("dead", 0, 10, "second", "other", "input", 0, 12, 10, "user", FROM).withArchive(true, "user", FROM, null);
         var newest = new HistoryService.Row(row, EXPIRED, AVAILABLE);
         var oldest = new HistoryService.Row(older, AVAILABLE, NO_ACCESS);
         when(history.page(eq("dead"), any(), any(), isNull(), isNull(), isNull(), eq(0))).thenReturn(result(newest, oldest));
@@ -690,7 +657,7 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void topicPickerDrivesBothViewsWithoutDuplicatingNavigation() {
-        var other = new DlqProperties.Dlq("second", "error.", "retry.",
+        var other = new DlqProperties.Dlq("second", "error.",
                 List.of("bad"), DlqProperties.ValueFormat.XML, List.of("input"));
         when(config.dlqs()).thenReturn(List.of(DLQ, other));
         topics.put("second", topics.get("dead"));
@@ -820,7 +787,7 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void sourcesComeFromHeadersEvenWhenRedriveIsOff() {
-        var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", List.of("bad"),
+        var dlq = new DlqProperties.Dlq("dead", "err.", List.of("bad"),
                 DlqProperties.ValueFormat.TEXT, List.of(), "custom.");   // source headers under another prefix
         when(config.dlqs()).thenReturn(List.of(dlq));
         good.record().headers().add("custom.topic", "observed".getBytes(UTF_8));
@@ -849,7 +816,7 @@ class MainLayoutTest {
     @Test @SuppressWarnings("unchecked")
     void shareGroupDlqWithOnlySourceHeadersCanBeBrowsedAndRedriven() {
         // A Queues for Kafka (share group) DLQ: no reasons, no detail headers, only __dlq.errors.*
-        var dlq = new DlqProperties.Dlq("dead", null, "retry.", null, DlqProperties.ValueFormat.TEXT, List.of("input"));
+        var dlq = new DlqProperties.Dlq("dead", null, null, DlqProperties.ValueFormat.TEXT, List.of("input"));
         var headers = new org.apache.kafka.common.header.internals.RecordHeaders()
                 .add("__dlq.errors.topic", "input".getBytes(UTF_8)).add("__dlq.errors.partition", "2".getBytes(UTF_8))
                 .add("__dlq.errors.offset", "9".getBytes(UTF_8)).add("__dlq.errors.group", "workers".getBytes(UTF_8))
@@ -877,10 +844,9 @@ class MainLayoutTest {
         assertThat(find(drawer, Span.class)).extracting(Span::getText).containsSubsequence(
                 "Source", "input · 2 · 9", "Group", "workers", "Deliveries", "5", "Status", "Pending");
         assertThat(button(drawer, "Re-drive this message").isEnabled()).isTrue();
-        var target = RedriveHeaders.build(message, "alice", TO).target();
+        var target = RedriveService.copy(message, TO);
         assertThat(target.topic()).isEqualTo("input");
-        assertThat(target.headers()).extracting(Header::key).containsExactly("app", "retry.count",
-                "retry.from", "retry.by", "retry.at", "retry.original.timestamp");
+        assertThat(target.headers()).extracting(Header::key).containsExactly("app");
     }
 
     private static DlqMessage dead(DlqProperties.Dlq dlq, org.apache.kafka.common.header.Headers headers) {
@@ -892,7 +858,7 @@ class MainLayoutTest {
 
     @Test void errorTextComesFromTheKipMessageOrConnectsOwnHeader() {
         // graxa-convert: a reason code, and the error text in the KIP's __dlq.errors.message; no stack trace.
-        var graxa = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.", "retry.", List.of("FIELD_MISSING"),
+        var graxa = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.", List.of("FIELD_MISSING"),
                 DlqProperties.ValueFormat.TEXT, List.of("input"));
         var converted = dead(graxa, new org.apache.kafka.common.header.internals.RecordHeaders()
                 .add("__dlq.errors.topic", "input".getBytes(UTF_8))
@@ -910,7 +876,7 @@ class MainLayoutTest {
         assertThat(find(drawer, Details.class)).isEmpty();
 
         // Kafka Connect: both prefixes are __connect.errors.; no reason, its own message and stack trace.
-        var connect = new DlqProperties.Dlq("dead", "__connect.errors.", "retry.", List.of(),
+        var connect = new DlqProperties.Dlq("dead", "__connect.errors.", List.of(),
                 DlqProperties.ValueFormat.TEXT, List.of("input"), "__connect.errors.");
         var failed = dead(connect, new org.apache.kafka.common.header.internals.RecordHeaders()
                 .add("__connect.errors.topic", "input".getBytes(UTF_8))
@@ -924,7 +890,7 @@ class MainLayoutTest {
 
     @Test void longReasonIsShortInTheGridButFilteredOnTheFullText() {
         String full = "Offset delivery count exceeded the threshold. " + "é".repeat(40);
-        var dlq = new DlqProperties.Dlq("dead", null, "retry.", List.of(full), DlqProperties.ValueFormat.TEXT, List.of("input"));
+        var dlq = new DlqProperties.Dlq("dead", null, List.of(full), DlqProperties.ValueFormat.TEXT, List.of("input"));
         var message = dead(dlq, new org.apache.kafka.common.header.internals.RecordHeaders()
                 .add("__dlq.errors.topic", "input".getBytes(UTF_8)).add("__dlq.errors.message", full.getBytes(UTF_8)));
         String shown = MessagesView.shortText(message.reason());
@@ -936,7 +902,7 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void pendingWhenRedriveIsOffMatchesGridDrawerAndFilter() {
-        var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", List.of("bad"),
+        var dlq = new DlqProperties.Dlq("dead", "err.", List.of("bad"),
                 DlqProperties.ValueFormat.TEXT, List.of());
         var message = new DlqMessage(dlq, good.record());
         when(config.dlqs()).thenReturn(List.of(dlq));
@@ -1286,24 +1252,24 @@ class MainLayoutTest {
     @Test void drawerShowsSourceOriginalTimeAndAuditFactsWithGroupedHeaders() {
         good.record().headers().add("__dlq.errors.partition", "3".getBytes(UTF_8)).add("__dlq.errors.offset", "17".getBytes(UTF_8))
                 .add("__dlq.errors.group", "graxa-convert".getBytes(UTF_8)).add("__dlq.errors.delivery.count", "1".getBytes(UTF_8))
-                .add("err.original.timestamp", "12".getBytes(UTF_8)).add("retry.original.timestamp", "8".getBytes(UTF_8))
+                .add("err.original.timestamp", "12".getBytes(UTF_8))
                 .add("err.target.topic", "orders".getBytes(UTF_8)).add("err.exception.message", "boom".getBytes(UTF_8))
                 .add("producer-id", null);
         var archived = row.withArchive(true, "alice", TO, "reviewed");
         var drawer = new MessageDrawer(app, good, archived, "dead", AVAILABLE);
         assertThat(drawer.hasClassName("message-drawer")).isTrue();
-        assertThat(find(drawer, com.vaadin.flow.component.html.Hr.class)).hasSize(6);
+        assertThat(find(drawer, com.vaadin.flow.component.html.Hr.class)).hasSize(5);
         assertThat(find(drawer, H4.class)).extracting(H4::getText).containsExactly("Summary", "Error", "Message", "Headers");
-        assertThat(find(drawer, H5.class)).extracting(H5::getText).containsExactly("Error", "Re-drive", "Producer");
+        assertThat(find(drawer, H5.class)).extracting(H5::getText).containsExactly("Error", "Producer");
         assertThat(find(drawer, Span.class)).extracting(Span::getText).containsSubsequence(
                 "Last action", "Archive · alice · " + app.time(TO), "Archived", "alice · " + app.time(TO),
                 "Archive note", "reviewed", "Last re-drive", "tester · " + app.time(TO), "Re-driven copy", "input · 0 · 4",
-                "Re-drives", "1", "Attempt", "1", "DLQ record", "dead:0:1", "Failure time", app.time(FROM),
-                "Original time", app.time(Instant.ofEpochMilli(8)), "Key", "key-1", "Reason", "bad",
+                "Re-drives", "1", "DLQ record", "dead:0:1", "Failure time", app.time(FROM),
+                "Original time", app.time(Instant.ofEpochMilli(12)), "Key", "key-1", "Reason", "bad",
                 "Source", "input · 3 · 17", "Group", "graxa-convert", "Deliveries", "1", "Destination", "orders", "Status", "Re-driven", "Archived");
         var tables = find(drawer, Div.class).stream().filter(d -> d.hasClassName("headers")).toList();
         assertThat(tables).extracting(d -> d.getElement().getAttribute("aria-label"))
-                .containsExactly("Error headers", "Re-drive headers", "Producer headers");
+                .containsExactly("Error headers", "Producer headers");
         for (var table : tables) {
             assertThat(table.getElement().getAttribute("role")).isEqualTo("table");
             assertThat(table.getChildren()).allSatisfy(line -> {
@@ -1325,7 +1291,7 @@ class MainLayoutTest {
         var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
         assertThat(drawer.getElement().getTextRecursively()).contains("No access to dead");
         assertThat(find(drawer, Span.class)).extracting(Span::getText)
-                .containsSubsequence("Attempt", "1", "DLQ record", row.id(), "Key", row.key(), "Reason", row.reason());
+                .containsSubsequence("Re-drives", "1", "DLQ record", row.id(), "Key", row.key(), "Reason", row.reason());
         assertThat(find(drawer, Button.class)).extracting(Button::getText).containsExactly("Close");
         app.refresh();
         assertThat(shownGrids()).isEmpty();
@@ -1593,7 +1559,7 @@ class MainLayoutTest {
     }
 
     @Test void prettyToggleRestoresTruncatedRawPreviewAndShowAllUsesSelectedFormat() {
-        var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", List.of("bad"),
+        var dlq = new DlqProperties.Dlq("dead", "err.", List.of("bad"),
                 DlqProperties.ValueFormat.XML, List.of("input"));
         String raw = "<root><child>text</child></root>";
         var record = new ConsumerRecord<byte[], byte[]>("dead", 0, 1, null, raw.getBytes(UTF_8));

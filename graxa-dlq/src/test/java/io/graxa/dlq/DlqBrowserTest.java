@@ -42,7 +42,7 @@ class DlqBrowserTest {
         assertThat(limited.page("dead", query, page.next()).messages()).hasSize(2);
     }
 
-    static final DlqProperties.Dlq DLQ = new DlqProperties.Dlq("dead", "err.", "retry.",
+    static final DlqProperties.Dlq DLQ = new DlqProperties.Dlq("dead", "err.",
             List.of("bad", "other"), DlqProperties.ValueFormat.TEXT, List.of("input", "blocked"));
     static final Instant FROM = Instant.ofEpochMilli(10);
     static final Instant TO = Instant.ofEpochMilli(40);

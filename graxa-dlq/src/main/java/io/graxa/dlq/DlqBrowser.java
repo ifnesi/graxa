@@ -102,13 +102,6 @@ class DlqBrowser {
     private final AuditService audit;
     private final AccessService access;
 
-    /** A DLQ record with the attempt of the audited re-drive that produced its source record, if any. */
-    private DlqMessage message(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) {
-        var plain = new DlqMessage(dlq, record);
-        Integer attempt = audit.redriveAttempt(plain.source(), plain.sourceHeader("partition"), plain.sourceHeader("offset"));
-        return attempt == null ? plain : new DlqMessage(dlq, record, attempt);
-    }
-
     DlqBrowser(DlqProperties config, ConsumerPool consumers, AuditService audit, AccessService access) {
         this.audit = audit;
         this.access = access;
@@ -248,7 +241,7 @@ class DlqBrowser {
                     .comparingLong((Queue<ConsumerRecord<byte[], byte[]>> q) -> q.element().timestamp())
                     .thenComparingInt(q -> q.element().partition()));
             var record = queue.remove();
-            var message = message(dlq, record);
+            var message = new DlqMessage(dlq, record);
             if (search.inRange(message.record().timestamp())) {
                 String source = message.source();
                 if (source != null && !source.isBlank()) sources.add(source);
@@ -316,7 +309,7 @@ class DlqBrowser {
                 for (var r : deadline.poll(consumer)) {
                     var offsets = pending.get(new TopicPartition(topic, r.partition()));
                     if (offsets.remove(r.offset()))
-                        found.put(new Location(r.partition(), r.offset()), message(dlq, r));
+                        found.put(new Location(r.partition(), r.offset()), new DlqMessage(dlq, r));
                 }
                 pending.keySet().forEach(p -> positions.put(p, consumer.position(p)));
             }

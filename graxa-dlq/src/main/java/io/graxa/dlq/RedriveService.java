@@ -6,6 +6,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
 import org.apache.kafka.common.errors.TransactionalIdAuthorizationException;
+import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -149,7 +150,7 @@ class RedriveService {
         if (action == ARCHIVE) return archived ? "Already archived" : null;
         if (action == UNARCHIVE) return archived ? null : "Not archived";
         if (archived) return MainLayout.ARCHIVED_BLOCK;
-        String reason = switch (check.status(message.dlq(), message.source(), previous != null && previous.redriven())) {
+        return switch (check.status(message.dlq(), message.source(), previous != null && previous.redriven())) {
             case READY -> null;
             case REDRIVEN -> again ? null : "Already re-driven by " + previous.redrivenBy() + " at " + previous.redrivenAt();
             case NO_SOURCE -> message.noSourceReason();
@@ -158,25 +159,25 @@ class RedriveService {
             case NO_WRITE_ACCESS -> "no write access to " + message.source() + " (changed since the page was loaded)";
             case CHECKING -> check.incompleteReason();
         };
-        if (reason != null) return reason;
-        try {
-            RedriveHeaders.nextCount(message);
-            return null;
-        } catch (NumberFormatException | ArithmeticException invalid) {
-            return "Invalid " + message.dlq().redriveHeaderPrefix() + "count header";
-        }
     }
 
     private List<AuditRecord> sendCopies(List<Selected> eligible, String user, Instant now)
             throws ExecutionException, InterruptedException {
-        var copies = eligible.stream().map(m -> RedriveHeaders.build(m.message(), user, now)).toList();
-        var sends = copies.stream().map(copy -> producer.send(copy.target())).toList();
+        var sends = eligible.stream().map(m -> producer.send(copy(m.message(), now))).toList();
         var rows = new ArrayList<AuditRecord>();
-        for (int i = 0; i < sends.size(); i++) {
-            var metadata = sends.get(i).get();
-            rows.add(eligible.get(i).previous().withRedrive(metadata, copies.get(i).count(), user, now));
-        }
+        for (int i = 0; i < sends.size(); i++)
+            rows.add(eligible.get(i).previous().withRedrive(sends.get(i).get(), user, now));
         return rows;
+    }
+
+    /** The DLQ record's key, value and headers, without the DLQ's source and error headers, back to its source topic. */
+    static ProducerRecord<byte[], byte[]> copy(DlqMessage message, Instant now) {
+        var headers = new RecordHeaders();
+        message.record().headers().forEach(h -> {
+            if (!message.errorHeader(h.key())) headers.add(h);
+        });
+        return new ProducerRecord<>(message.source(), null, now.toEpochMilli(),
+                message.record().key(), message.record().value(), headers);
     }
 
     private void initializeProducer() {
@@ -201,7 +202,7 @@ class RedriveService {
             try {
                 var now = clock.instant();
                 rows = action == REDRIVE ? sendCopies(eligible, user, now)
-                        : eligible.stream().map(s -> s.previous().withArchive(action == ARCHIVE, user, now, note, s.message().attempt())).toList();
+                        : eligible.stream().map(s -> s.previous().withArchive(action == ARCHIVE, user, now, note)).toList();
                 var audits = new ArrayList<Future<RecordMetadata>>();
                 for (var row : rows)
                     audits.add(producer.send(new ProducerRecord<>(config.audit().topic(), row.id().getBytes(UTF_8), row.json())));

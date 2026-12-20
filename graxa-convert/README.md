@@ -193,7 +193,7 @@ both. graxa's own details go in `__dlq.graxa.errors.*`:
 | `__dlq.errors.partition` | `0` | its partition |
 | `__dlq.errors.offset` | `1532` | its offset: the exact source record |
 | `__dlq.errors.group` | `graxa-convert` | consumer group that failed it: the `applicationId` |
-| `__dlq.errors.delivery.count` | `1` | deliveries of this record before dead-lettering: always 1, a conversion failure is final. A re-drive writes a new record, so it is 1 again; the rounds are counted in `__dlq.graxa.redrive.count` |
+| `__dlq.errors.delivery.count` | `1` | deliveries of this record before dead-lettering: always 1, a conversion failure is final. A re-drive writes a new record, so it is 1 again |
 | `__dlq.errors.message` | `ShipmentEvent.shipmentId: missing (element/attribute 'shipmentId')` | what's wrong, with the field path (up to 1,024 UTF-8 bytes) |
 | `__dlq.graxa.errors.target.topic` | `logistics.shipment-departures` | selected destination, omitted before selection |
 | `__dlq.graxa.errors.reason` | `FIELD_MISSING` | stable failure code ([all reasons](CONFIG.md#dlq-reasons)) |
@@ -233,9 +233,7 @@ for DLQ headers and framing). Set `GRAXA_PRODUCER_MAX_REQUEST_SIZE` in bytes to 
 
 Fix the cause first. [graxa-dlq](../graxa-dlq/README.md) lets you select committed DLQ
 records and re-send their unchanged key and value to the input topic. It removes the old
-error headers and sets `__dlq.graxa.redrive.*` headers to track lineage, including the first
-producer's timestamp. These headers survive another failure and also reach the Avro
-output on success. If the XML itself needs correcting, the producer must send a corrected
+error headers and adds none; History and the audit topic record each re-drive. If the XML itself needs correcting, the producer must send a corrected
 message. To enable re-drive, list the XML input topics in its `dlqs[].allowed-targets` and
 give its principal Write on them.
 

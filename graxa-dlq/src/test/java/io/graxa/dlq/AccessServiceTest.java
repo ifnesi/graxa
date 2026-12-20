@@ -27,7 +27,7 @@ class AccessServiceTest {
     private final Instant now = Instant.parse("2026-12-10T12:00:00Z");
     private final Admin admin = mock(Admin.class);
     private final Map<String, KafkaFuture<TopicDescription>> descriptions = new HashMap<>();
-    private final DlqProperties.Dlq dlq = new DlqProperties.Dlq("dead", "e.", "r.",
+    private final DlqProperties.Dlq dlq = new DlqProperties.Dlq("dead", "e.",
             List.of("bad"), DlqProperties.ValueFormat.TEXT, List.of("in", "missing", "denied", "readonly"));
     private final DlqProperties config = mock(DlqProperties.class);
     private final AuditService reader = mock(AuditService.class);

@@ -79,7 +79,7 @@
 <text x="1080" y="395" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">who did what</text>
 <polyline points="1130,322 1152,322 1152,628 12,628 12,286 30,286" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
 <rect x="408.6" y="615" width="342.8" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
-<text x="580" y="628" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">re-drive: same bytes + __dlq.graxa.redrive.* headers</text>
+<text x="580" y="628" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">re-drive: same bytes, error headers removed</text>
 <line x1="20" y1="648" x2="1150" y2="648" stroke="#e5e7eb" stroke-width="1"/>
 <rect x="20" y="662" width="18" height="14" rx="4" fill="#fdf2f8" stroke="#be185d" stroke-width="1.4"/>
 <text x="46" y="674" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">Confluent Platform service</text>

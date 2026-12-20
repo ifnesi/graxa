@@ -67,16 +67,13 @@ class MessageDrawer extends Div {
         add(new Hr(), new H4("Message"));
         content(message, app.config.ui());
         add(new Hr(), new H4("Headers"));
-        for (String group : List.of("Error", "Re-drive", "Producer")) {
+        for (String group : List.of("Error", "Producer")) {
             var table = new Div();
             table.addClassName("headers");
             table.getElement().setAttribute("role", "table");
             table.getElement().setAttribute("aria-label", group + " headers");
             for (Header header : message.record().headers()) {
-                String errors = message.dlq().errorHeaderPrefix();
-                String section = errors != null && header.key().startsWith(errors)
-                        || header.key().startsWith(message.dlq().sourceHeaderPrefix()) ? "Error"
-                        : header.key().startsWith(message.dlq().redriveHeaderPrefix()) ? "Re-drive" : "Producer";
+                String section = message.errorHeader(header.key()) ? "Error" : "Producer";
                 if (section.equals(group)) {
                     String text = DlqMessage.text(header.value());
                     var name = new Span(header.key());
@@ -109,18 +106,15 @@ class MessageDrawer extends Div {
         facts.add(new Span("Re-drives"), MainLayout.redrives(audit));
         if (message == null) {
             if (audit != null) {
-                fact("Attempt", audit.attempt());
                 fact("DLQ record", audit.id());
                 fact("Key", audit.key());
                 fact("Reason", audit.reason());
             }
             return;
         }
-        fact("Attempt", message.attemptText());
         fact("DLQ record", message.id());
         fact("Failure time", app.time(Instant.ofEpochMilli(message.record().timestamp())));
-        String original = message.redrive("original.timestamp");
-        if (original == null) original = message.error("original.timestamp");
+        String original = message.error("original.timestamp");
         if (original != null) {
             try { original = app.time(Instant.ofEpochMilli(Long.parseLong(original))); }
             catch (NumberFormatException ignored) { original = "Invalid timestamp"; }
