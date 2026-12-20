@@ -304,7 +304,7 @@ the same property. Avoid that ambiguity when designing scalar fields.
 ## DLQ reasons
 
 A message that fails goes to the DLQ unchanged, with its reason in
-`__dlq.graxa.errors.reason` and the field path in `__dlq.graxa.errors.exception.message`
+`__dlq.graxa.errors.reason` and the field path in `__dlq.errors.message`
 ([all DLQ headers](README.md#dead-letter-queue)). In the Gx DLQ Manager, open **Messages**,
 pick the **DLQ topic**, filter **Reason** by the code below and open a row to see the error,
 the original XML and its headers. `__dlq.graxa.errors.target.topic` shows the chosen

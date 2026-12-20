@@ -170,28 +170,21 @@ class ConversionTest {
     }
 
     @Test void boundsUtf8HeadersAndRemovesStaleTarget() throws Exception {
-        String large = "🙂".repeat(3000);
+        String large = "a" + "🙂".repeat(3000);   // the ASCII prefix makes both limits fall inside a 4-byte character
         var original = new RecordHeaders().add(DeadLetter.PREFIX + "target.topic", new byte[1])
                 .add(DeadLetter.SOURCE + "topic", "stale".getBytes(UTF_8)).add("producer", "kept".getBytes(UTF_8));
         var error = new ConversionException(SELECTOR_UNKNOWN, large);
-        var frame = new StackTraceElement(large, "method", "App.java", 1);
-        error.setStackTrace(java.util.Collections.nCopies(20, frame).toArray(StackTraceElement[]::new));
         var result = new DeadLetter.Result(null, null, large.getBytes(UTF_8), error);
-        var headers = DeadLetter.headers(original, result, large, "in", 0, 1, Long.MAX_VALUE, 0);
+        var headers = DeadLetter.headers(original, result, large, "in", 0, 1, Long.MAX_VALUE);
         assertArrayEquals(Long.toString(Long.MAX_VALUE).getBytes(UTF_8),
                 headers.lastHeader(DeadLetter.PREFIX + "original.timestamp").value());
         assertNull(headers.lastHeader(DeadLetter.PREFIX + "target.topic"));
         assertArrayEquals("in".getBytes(UTF_8), headers.lastHeader(DeadLetter.SOURCE + "topic").value());
         assertEquals(1, java.util.stream.StreamSupport.stream(headers.headers(DeadLetter.SOURCE + "topic").spliterator(), false).count());
         assertArrayEquals("kept".getBytes(UTF_8), headers.lastHeader("producer").value());
-        int bytes = 0;
-        for (var h : headers) {
-            if (h.key().equals("producer")) continue;   // producer headers are kept as they are, outside the budget
-            bytes += h.key().getBytes(UTF_8).length + h.value().length + 10;
-            UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(h.value()));
-        }
-        assertTrue(bytes <= 4096);
-        assertTrue(headers.lastHeader(DeadLetter.PREFIX + "exception.message").value().length <= 1024);
+        for (var h : headers) UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(h.value()));   // valid UTF-8
+        assertEquals(1 + 255 * 4, headers.lastHeader(DeadLetter.SOURCE + "message").value().length);   // 1,024-byte limit
+        assertEquals(1 + 127 * 4, headers.lastHeader(DeadLetter.SOURCE + "group").value().length);     // 512-byte limit
     }
 
     @Test void rejectsMapWithAttributesAndText() {

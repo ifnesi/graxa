@@ -157,13 +157,4 @@ class RobustnessAuditTest {
         assertNull(TopicSamples.sample(new byte[]{'<', 'a', '>', (byte) 0xff, '<', '/', 'a', '>'}));
         assertEquals("<a/>", TopicSamples.sample("<a/>".getBytes(UTF_8)));
     }
-
-    @Test void stackTraceHeaderShowsWhereTheOriginalErrorHappened() {
-        var wrapped = new ConversionException(ConversionException.Reason.VALUE_INVALID, "Conversion failed");
-        var origin = new IllegalStateException("boom");
-        wrapped.initCause(origin);
-        String trace = new String(DeadLetter.headers(new RecordHeaders(), new DeadLetter.Result(null, "out", new byte[0], wrapped),
-                "app", "in", 0, 0, 0, 0).lastHeader("__dlq.graxa.errors.exception.stacktrace").value(), UTF_8);
-        assertTrue(trace.startsWith(origin.getStackTrace()[0].toString()), trace);
-    }
 }

@@ -47,7 +47,7 @@ class XmlCorrectnessAuditTest {
         assertNotNull(result.error());
 
         var incoming = new RecordHeaders();
-        var outgoing = DeadLetter.headers(incoming, result, "audit", "samples", 0, 1, 1, 2);
+        var outgoing = DeadLetter.headers(incoming, result, "audit", "samples", 0, 1, 1);
         int inputBytes = estimatedSize(key, value, incoming.toArray());
         int dlqBytes = estimatedSize(key, result.xml().getBytes(UTF_8), outgoing.toArray());
         assertTrue(inputBytes <= max, () -> "Input estimate " + inputBytes + " exceeds " + max);

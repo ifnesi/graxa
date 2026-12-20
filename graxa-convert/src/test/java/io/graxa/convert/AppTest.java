@@ -108,7 +108,6 @@ class AppTest {
     private void send(String source, int offset, String xml) {
         var input = driver.createInputTopic(source, new StringSerializer(), new StringSerializer());
         var headers = new RecordHeaders().add("source", "original".getBytes(UTF_8));
-        headers.add("__dlq.graxa.redrive.count", "1".getBytes(UTF_8));
         input.pipeInput(new TestRecord<>("key-" + offset, xml, headers, INPUT_TIME));
     }
 
@@ -117,7 +116,6 @@ class AppTest {
         outputs.forEach((name, output) -> assertTrue(output.isEmpty(), name));
         assertEquals("key-" + offset, record.key());
         assertEquals("original", header(record.headers(), "source"));
-        assertEquals("1", header(record.headers(), "__dlq.graxa.redrive.count"));
         return record;
     }
 
@@ -139,7 +137,6 @@ class AppTest {
         assertEquals(xml, new String(record.value(), UTF_8));
         var h = record.headers();
         String prefix = DeadLetter.PREFIX;
-        assertEquals(WALL_CLOCK, Instant.parse(header(h, prefix + "timestamp")));
         assertEquals(WALL_CLOCK.toEpochMilli(), record.timestamp());
         assertEquals(Long.toString(INPUT_TIME.toEpochMilli()), header(h, prefix + "original.timestamp"));
         // Source location in the Queues for Kafka (share group DLQ) names
@@ -151,12 +148,13 @@ class AppTest {
         assertNull(h.lastHeader(prefix + "topic"));
         assertNull(h.lastHeader(prefix + "application.id"));
         assertEquals(reason, header(h, prefix + "reason"));
-        assertEquals(ConversionException.class.getName(), header(h, prefix + "exception.class.name"));
-        assertFalse(header(h, prefix + "exception.message").isBlank());
-        assertFalse(header(h, prefix + "exception.stacktrace").isBlank());
-        assertTrue(header(h, prefix + "exception.stacktrace").lines().count() <= 10);
-        if (target == null) assertNull(h.lastHeader(prefix + "target.topic"));
-        else assertEquals(target, header(h, prefix + "target.topic"));
+        assertFalse(header(h, "__dlq.errors.message").isBlank());
+        // graxa adds only these: no exception class, stack trace, failure time or second message
+        var graxa = new java.util.TreeSet<String>();
+        h.forEach(header -> { if (header.key().startsWith(prefix)) graxa.add(header.key().substring(prefix.length())); });
+        assertEquals(target == null ? java.util.Set.of("original.timestamp", "reason")
+                : java.util.Set.of("original.timestamp", "reason", "target.topic"), graxa);
+        if (target != null) assertEquals(target, header(h, prefix + "target.topic"));
     }
 
     @Test void rejectsInvalidCaseRenameBeforeProcessing() throws Exception {
@@ -189,7 +187,7 @@ class AppTest {
             var dead = outputs.get("dead").readRecord();
             assertArrayEquals(bytes, dead.value());
             assertEquals("XML_MALFORMED", header(dead.headers(), DeadLetter.PREFIX + "reason"));
-            assertTrue(header(dead.headers(), DeadLetter.PREFIX + "exception.message").contains("UTF-8"));
+            assertTrue(header(dead.headers(), DeadLetter.SOURCE + "message").contains("UTF-8"));
         }
         good("direct", 2, "\uFEFF<?xml version='1.0' encoding='utf-8'?>" + xml, "orders", "id", "2");
     }
@@ -254,7 +252,7 @@ class AppTest {
         var record = outcome("dead", 2);
         assertEquals(xml, new String(record.value(), UTF_8));
         assertEquals("UNKNOWN_FIELDS", header(record.headers(), DeadLetter.PREFIX + "reason"));
-        assertEquals("Unknown fields: @x", header(record.headers(), DeadLetter.PREFIX + "exception.message"));
+        assertEquals("Unknown fields: @x", header(record.headers(), DeadLetter.SOURCE + "message"));
         assertEquals("orders", header(record.headers(), DeadLetter.PREFIX + "target.topic"));
     }
 

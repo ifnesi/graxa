@@ -171,8 +171,8 @@ class OfflineToolsTest {
         var detail = dry(config, write("a.xml", xml));
         var input = ValidateRoutes.prepare(config, dir, err).get("xml");
         var result = input.processor().process(xml, XmlToAvro::parse, null);
-        var headers = DeadLetter.headers(new RecordHeaders(), result, "app", "xml", 0, 0, 0, 0);
-        var bytes = headers.lastHeader(DeadLetter.PREFIX + "exception.message").value();
+        var headers = DeadLetter.headers(new RecordHeaders(), result, "app", "xml", 0, 0, 0);
+        var bytes = headers.lastHeader(DeadLetter.SOURCE + "message").value();
         assertEquals("FIELD_MISSING", detail.get("reason").asText());
         assertTrue(bytes.length >= 1022 && bytes.length <= 1024);
         assertEquals(new String(bytes, UTF_8), detail.get("message").asText());

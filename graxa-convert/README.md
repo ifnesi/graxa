@@ -194,21 +194,16 @@ both. graxa's own details go in `__dlq.graxa.errors.*`:
 | `__dlq.errors.offset` | `1532` | its offset: the exact source record |
 | `__dlq.errors.group` | `graxa-convert` | consumer group that failed it: the `applicationId` |
 | `__dlq.errors.delivery.count` | `1` | deliveries of this record before dead-lettering: always 1, a conversion failure is final. A re-drive writes a new record, so it is 1 again; the rounds are counted in `__dlq.graxa.redrive.count` |
+| `__dlq.errors.message` | `ShipmentEvent.shipmentId: missing (element/attribute 'shipmentId')` | what's wrong, with the field path (up to 1,024 UTF-8 bytes) |
 | `__dlq.graxa.errors.target.topic` | `logistics.shipment-departures` | selected destination, omitted before selection |
 | `__dlq.graxa.errors.reason` | `FIELD_MISSING` | stable failure code ([all reasons](CONFIG.md#dlq-reasons)) |
-| `__dlq.graxa.errors.exception.class.name` | `io.graxa.convert.ConversionException` | error type |
-| `__dlq.graxa.errors.exception.message` | `ShipmentEvent.shipmentId: missing (element/attribute 'shipmentId')` | what's wrong, with the field path (up to 1,024 UTF-8 bytes) |
-| `__dlq.graxa.errors.exception.stacktrace` | `io.graxa.convert.Logical.convert(Logical.java:92)` … | where it failed, one frame per line (first 10 at most); for an unexpected error, the frames of the original error |
 | `__dlq.graxa.errors.original.timestamp` | `1797322364123` | input record timestamp (epoch milliseconds) |
-| `__dlq.graxa.errors.timestamp` | `2026-12-15T09:12:44.123Z` | when it failed (UTC) |
 
 The app replaces the reserved `__dlq.errors.*` and `__dlq.graxa.errors.*` headers whenever
 it writes a record to the DLQ again, but a replayed message that now converts **keeps** any
 old error headers in its Avro output: remove them when you re-send a fixed message
-(graxa-dlq does). The error headers share a 4,096-byte budget including names and room for
-length fields. Raw invalid values in messages show at most 100 characters followed by an
-ellipsis when shortened. The `__dlq.errors.group` header allows 512 bytes and the stack
-trace uses the remaining budget.
+(graxa-dlq does). Raw invalid values in messages show at most 100 characters followed by an
+ellipsis when shortened; the message header allows 1,024 bytes and `__dlq.errors.group` 512.
 
 The DLQ value is the original XML, so the topic has no schema: one DLQ for all routes,
 told apart by `__dlq.errors.topic`. The DLQ record timestamp is the processing wall-clock

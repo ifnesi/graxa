@@ -590,7 +590,7 @@ disjoint. Selection covers one page per action, subject to both `ui.page-size` a
 | Setting | Default | Headers | Needed |
 | --- | --- | --- | --- |
 | `source-header-prefix` | `__dlq.errors.` | `topic`, `partition`, `offset`: where the record came from and where a re-drive goes; `group` and `delivery.count` shown in the message details; `message`, the Reason when there is no `reason` header and the error text when there is no `exception.message` | `topic` |
-| `error-header-prefix` | none | `reason`, `exception.message`, `exception.stacktrace`, `target.topic`, `original.timestamp` (graxa-convert also writes `exception.class.name` and `timestamp`, which the app does not show) | no |
+| `error-header-prefix` | none | `reason`, `target.topic`, `original.timestamp` (graxa-convert); `exception.message`, `exception.stacktrace` (Kafka Connect) | no |
 | `redrive-header-prefix` | `__dlq.graxa.redrive.` | `count`, `from`, `by`, `at`, `original.timestamp`, written on re-drive | no |
 | `reasons` | empty | values of the **Reason** filter | no |
 
