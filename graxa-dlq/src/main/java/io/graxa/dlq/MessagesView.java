@@ -166,7 +166,7 @@ class MessagesView extends TopicView {
         if (redraw && (currentPage == null || index == null)) redraw = false;
         if (!check.permission(dlq.topic()).read()) {
             notices.add(MainLayout.banner("Cannot read " + dlq.topic() + ". Check the topic and Read ACL for "
-                    + app.config.kafka().label() + "."));
+                    + Statuses.APP + "."));
             return;
         }
         if (query == null) query = new DlqBrowser.Search(from(), to(), reason.getValue(), source.getValue(), key.getValue(), status.getValue());

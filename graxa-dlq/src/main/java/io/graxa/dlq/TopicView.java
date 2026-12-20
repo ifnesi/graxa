@@ -249,7 +249,7 @@ abstract class TopicView extends Div {
             if (!check.topics().containsKey(topic)) continue;
             var permission = check.permission(topic);
             if (permission.missing()) problems.add(topic + " doesn't exist.");
-            else if (!permission.write()) problems.add("No Write ACL for " + app.config.kafka().label() + " on " + topic + ".");
+            else if (!permission.write()) problems.add("No Write ACL for " + Statuses.APP + " on " + topic + ".");
         }
         String audit = app.config.audit().topic();
         if (check.topics().containsKey(audit) && !check.auditUsable(audit))

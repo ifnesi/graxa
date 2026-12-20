@@ -2,8 +2,6 @@
 # differs from the image's defaults (graxa-dlq/config/application.yaml). The `local` profile
 # replaces the login proxy with a fixed user.
 graxa-dlq:
-  kafka:
-    principal: ANONYMOUS                    # PLAINTEXT listener: no authenticated principal
   audit:
     topic: qfk.dlq-audit
   transactional-id: graxa-dlq-qfk

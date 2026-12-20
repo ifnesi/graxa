@@ -55,9 +55,10 @@ public final class Cli {
 
     /** Every command's options: listed in its usage and parsed from this text, like its own. */
     static final String COMMON = """
-              --config <file>            the DLQ Manager's application.yaml (DLQs, audit topic,
-                                         transactional ID), over the defaults
-              --command-config <file>    Kafka client properties; without it, GRAXA_KAFKA_* variables
+              --config <file>            the web app's application.yaml (DLQs, audit topic,
+                                         transactional ID), over the defaults; needed by --execute
+              --command-config <file>    Kafka client properties: bootstrap.servers and credentials,
+                                         as for Kafka's tools; without it, GRAXA_KAFKA_* variables
               --bootstrap-server <list>  overrides bootstrap.servers
               --dlq <topic>              the DLQ, when more than one is configured
               --json                     JSON Lines on stdout
@@ -111,17 +112,44 @@ public final class Cli {
         }
     }
 
+    /** Where the settings come from, and the launcher's own: in every usage. */
+    private static final String SETTINGS = """
+
+            Configuration (later ones win):
+              DLQ Manager  the defaults (graxa-dlq/config/application.yaml; /app/config/ in the image),
+                           then --config, then GRAXA_DLQ_* variables (GRAXA_DLQ_TRANSACTIONAL_ID ...)
+              Kafka        GRAXA_KAFKA_CONFIG_FILE (a properties file), then GRAXA_KAFKA_<NAME> variables
+                           (in NAME, _ is ., __ is _ and ___ is -: GRAXA_KAFKA_SASL_MECHANISM is
+                           sasl.mechanism); --command-config replaces both; --bootstrap-server wins over all
+              Secrets      never on the command line. Kafka config providers keep them out of the files
+                           and variables: config.providers=file and
+                           config.providers.file.class=org.apache.kafka.common.config.provider.FileConfigProvider,
+                           then a value such as ${file:/secrets/kafka.properties:password}
+
+            Launcher graxa-dlq.sh: needs JDK 21 outside the image. In the repository it first builds
+            graxa-dlq.jar (quick when up to date); GRAXA_SKIP_BUILD set to any nonempty value (even 0)
+            skips that. JAVA_OPTS: extra JVM options.
+            """;
+
+    private static final String EXIT_CODES = """
+
+            Exit codes: 0 done; 1 a record failed or its outcome is unknown; 2 usage, configuration
+            or permission error (a record skipped for a permission too); 3 Kafka unreachable or
+            another failure.
+            """;
+
+    /** Everything: the commands, the options of every command, then each command's own. */
     static String usage() {
         var text = new StringBuilder("Gx DLQ Manager " + version() + ", command line\n\n").append("""
                 Usage: graxa-dlq.sh <command> [options]
+                       graxa-dlq.sh --help | -h
 
                 Commands:
                 """);
         COMMANDS.forEach(c -> text.append(String.format("  %-10s %s%n", c.name(), c.summary())));
-        return text.append("""
-
-                Run graxa-dlq.sh <command> --help for its options.
-                """).toString();
+        text.append("\nOptions of every command:\n").append(COMMON);
+        COMMANDS.forEach(c -> text.append("\nOptions of ").append(c.name()).append(":\n").append(c.options()));
+        return text.append(SETTINGS).append(EXIT_CODES).toString();
     }
 
     /** The jar's version (META-INF/build-info.properties, as the web UI shows it), else "dev". */
@@ -139,11 +167,7 @@ public final class Cli {
 
     static String usage(Command command) {
         return "Usage: graxa-dlq.sh " + command.name() + " [options]\n\n" + command.summary() + "\n\n"
-                + command.options() + COMMON + """
-
-                Exit codes: 0 done; 1 a record failed or its outcome is unknown; 2 usage, configuration
-                or permission error; 3 Kafka unreachable or another failure.
-                """;
+                + command.options() + COMMON + SETTINGS + EXIT_CODES;
     }
 
     /** The time window of a listing: {@code --last}, or {@code --from} / {@code --to}, else {@code ui.default-range} up to now. */

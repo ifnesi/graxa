@@ -18,8 +18,6 @@ management:                    # health probes on their own port, reachable by t
   endpoint.health.probes.enabled: true
   endpoint.health.group.readiness.include: readinessState,audit
 graxa-dlq:
-  kafka:
-    principal: graxa-dlq                    # optional: the app's Kafka principal, shown in ACL hints
   audit:
     topic: graxa.dlq-audit
     retention: 14d                          # in-memory eviction age

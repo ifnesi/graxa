@@ -26,12 +26,15 @@ final class Statuses {
         return String.join(", ", labels.stream().map(Status::label).toList());
     }
 
-    private final DlqProperties config;
+    /** Who needs the ACLs the hints ask for: the web app's principal. The CLI names its caller. */
+    static final String APP = "the app's Kafka principal";
+
+    private final String principal;
     private final Function<Instant, String> time;
 
-    /** {@code time} formats the instants in the details. */
-    Statuses(DlqProperties config, Function<Instant, String> time) {
-        this.config = config;
+    /** {@code principal} is named in ACL hints; {@code time} formats the instants in the details. */
+    Statuses(String principal, Function<Instant, String> time) {
+        this.principal = principal;
         this.time = time;
     }
 
@@ -58,7 +61,7 @@ final class Statuses {
                     "Not in the allow-list: ask an admin to add " + source + " to the graxa-dlq config", false);
             case TOPIC_MISSING -> new Status("Topic missing", "warn", "Topic " + source + " doesn't exist", false);
             case NO_WRITE_ACCESS -> new Status("No write access", "error", "No write access to " + source
-                    + ": ask an admin for a Write ACL for " + config.kafka().label(), false);
+                    + ": ask an admin for a Write ACL for " + principal, false);
             case INVALID_SOURCE -> new Status("Invalid source", "error", check.originalUnreadable(message), false);
             case NO_READ_ACCESS -> new Status("No read access", "error", check.originalUnreadable(message), false);
             case ORIGINAL_EXPIRED -> new Status("Original expired", "warn", check.originalUnreadable(message), false);

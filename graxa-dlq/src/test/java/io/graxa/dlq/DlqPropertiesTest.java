@@ -6,11 +6,13 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.PropertiesPropertySource;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.stream.Stream;
 
@@ -37,23 +39,26 @@ class DlqPropertiesTest {
         runner(example()).run(c -> {
             assertThat(c).hasNotFailed();
             var config = c.getBean(DlqProperties.class);
-            assertThat(config.kafka().label()).isEqualTo("graxa-dlq");
             assertThat(config.identity().localUser()).isNull();
             // Safe by default: nothing can be re-driven until an operator lists the targets.
             assertThat(config.dlqs()).allSatisfy(d -> assertThat(d.allowedTargets()).isEmpty());
         });
     }
 
-    @Test void kafkaSectionIsOptional() {
+    @Test void theRemovedKafkaPrincipalStopsTheStartFromYamlOrTheEnvironment() {
         var values = example();
-        values.stringPropertyNames().stream()
-                .filter(k -> k.startsWith("graxa-dlq.kafka."))
-                .forEach(values::remove);
-        runner(values).run(c -> {
-            assertThat(c).hasNotFailed();
-            var config = c.getBean(DlqProperties.class);
-            assertThat(config.kafka().label()).isEqualTo("the app's Kafka principal");
-        });
+        values.setProperty("graxa-dlq.kafka.principal", "graxa-dlq");
+        runner(values).run(c -> assertThat(c).getFailure().rootCause()
+                .hasMessageContaining("graxa-dlq.kafka.principal was removed in v0.3.0"));
+        runner(example()).withInitializer(c -> c.getEnvironment().getPropertySources().addFirst(
+                        new SystemEnvironmentPropertySource("env", Map.of("GRAXA_DLQ_KAFKA_PRINCIPAL", "graxa-dlq"))))
+                .run(c -> assertThat(c).getFailure().rootCause()
+                        .hasMessageContaining("graxa-dlq.kafka.principal was removed in v0.3.0"));
+        // The Kafka client's own variables are not the app's settings: they still start it.
+        runner(example()).withInitializer(c -> c.getEnvironment().getPropertySources().addFirst(
+                        new SystemEnvironmentPropertySource("env", Map.of("GRAXA_KAFKA_BOOTSTRAP_SERVERS", "kafka:9092",
+                                "GRAXA_KAFKA_SECURITY_PROTOCOL", "SASL_SSL", "GRAXA_KAFKA_SASL_MECHANISM", "PLAIN"))))
+                .run(c -> assertThat(c).hasNotFailed());
     }
 
     @Test void localConfigurationBinds() {
@@ -166,6 +171,5 @@ class DlqPropertiesTest {
             values.setProperty("graxa-dlq." + setting, setting.endsWith("limit") ? "0B" : "0s");
             rejects(values, setting);
         }
-        assertThat(new DlqProperties.Kafka(" ").label()).isEqualTo("the app's Kafka principal");
     }
 }

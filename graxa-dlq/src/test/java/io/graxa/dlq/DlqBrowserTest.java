@@ -64,7 +64,6 @@ class DlqBrowserTest {
         when(config.ui()).thenReturn(ui);
         when(config.dlqs()).thenReturn(List.of(DLQ));
         when(config.audit()).thenReturn(new DlqProperties.Audit("audit", null, null));
-        when(config.kafka()).thenReturn(new DlqProperties.Kafka(null));
         when(config.dlq(anyString())).thenCallRealMethod();
         when(config.identity()).thenReturn(new DlqProperties.Identity(List.of("X-Forwarded-User"), null, null));
         return config;

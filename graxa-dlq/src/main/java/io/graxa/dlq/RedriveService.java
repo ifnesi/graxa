@@ -74,13 +74,19 @@ class RedriveService {
 
     RedriveService(DlqProperties config, AuditService audit, AccessService access, DlqBrowser browser,
                    Clock clock, Supplier<Producer<byte[], byte[]>> producers) {
+        this(config, audit, access, browser, clock, producers, new Statuses(Statuses.APP, String::valueOf));
+    }
+
+    /** {@code statuses} words the skip reasons: the CLI's name its caller, not the app. */
+    RedriveService(DlqProperties config, AuditService audit, AccessService access, DlqBrowser browser,
+                   Clock clock, Supplier<Producer<byte[], byte[]>> producers, Statuses statuses) {
         this.config = config;
         this.audit = audit;
         this.access = access;
         this.browser = browser;
         this.clock = clock;
         this.producers = producers;   // the producer is created by the first action that writes
-        statuses = new Statuses(config, String::valueOf);
+        this.statuses = statuses;
     }
 
     Map<Location, Result> redrive(String topic, List<Location> selected, boolean again, String user) {

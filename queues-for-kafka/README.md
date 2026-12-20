@@ -53,25 +53,38 @@ its data inside its container.
 
 ## From the command line
 
-The same story with `graxa-dlq.sh`, the DLQ Manager's command line, which is on `PATH` in its
-container. It uses the app's code and configuration, so the page and History see what it does.
+The same story with `graxa-dlq.sh`, the DLQ Manager's command line, run on your machine. It uses
+the app's code and configuration, so the page and History see what it does.
 
-![Gx DLQ Manager command line demo: graxa-dlq.sh --help lists five commands; Chef-1 rejects one order and releases another until the delivery limit, so the broker dead-letters both; messages lists both DLQ records with the broker's reason and the web UI's status, then filters them by reason; redrive is a dry run; archive marks one record with a note, as alice; redrive --execute re-drives the other and skips the archived one; Chef-1 gets the order again with delivery 1; history shows the archive and the re-drive, who did them and where Kafka wrote the copy](../docs/qfk-cli-demo.gif)
+![Gx DLQ Manager command line demo: graxa-dlq.sh --help lists every command and option, the configuration sources and the exit codes; client.properties says where Kafka is (and would hold the credentials) and application.yaml configures the DLQ; Chef-1 rejects one order and releases another until the delivery limit, so the broker dead-letters both; messages lists both DLQ records with the broker's reason and the web UI's status, then filters them by reason; redrive is a dry run; archive marks one record with a note, as alice; redrive --execute re-drives the other and skips the archived one; Chef-1 gets the order again with delivery 1; history shows the archive and the re-drive, who did them and where Kafka wrote the copy](../docs/qfk-cli-demo.gif)
+
+It needs JDK 21. The launcher is [`graxa-dlq/scripts/graxa-dlq.sh`](../graxa-dlq/scripts/graxa-dlq.sh);
+in the repository it builds the jar first (a few minutes the first time). It takes two files:
+
+- `--command-config client.properties`: the Kafka client settings, as for Kafka's own tools, here only
+  `bootstrap.servers=localhost:9192` (a secured cluster adds its credentials there);
+- `--config application.yaml`: the app's settings, the same file the `qfk-dlq-manager` service
+  uses (the DLQ, the audit topic, the transactional ID). `--execute` needs it.
 
 After steps 1 to 3 above, in a fourth terminal in this folder:
 
 ```bash
-docker compose exec qfk-dlq-manager bash   # or prefix each command with: docker compose exec qfk-dlq-manager
-export C=/config/application.yaml
-graxa-dlq.sh messages --config $C --last 15m          # both records, with their partition:offset
-graxa-dlq.sh redrive --config $C --offsets 0:0,0:1    # a dry run: what would happen
-graxa-dlq.sh archive --config $C --offsets 0:1 --note "kitchen closed" --user alice --execute
-graxa-dlq.sh redrive --config $C --offsets 0:0,0:1 --user alice --execute
-graxa-dlq.sh history --config $C
+export PATH="$PWD/../graxa-dlq/scripts:$PATH"
+graxa-dlq.sh --help     # every command and option, the configuration sources, the exit codes
+graxa-dlq.sh messages --command-config client.properties --config application.yaml --last 15m
+graxa-dlq.sh redrive  --command-config client.properties --config application.yaml --offsets 0:0,0:1
+graxa-dlq.sh archive  --command-config client.properties --config application.yaml --offsets 0:1 \
+  --note "kitchen closed" --user alice --execute
+graxa-dlq.sh redrive  --command-config client.properties --config application.yaml --offsets 0:0,0:1 \
+  --user alice --execute
+graxa-dlq.sh history  --command-config client.properties --config application.yaml
 ```
 
-The container's user has no name, so `--execute` needs `--user`. Every command has `--help`;
-see [graxa-dlq README · Command line](../graxa-dlq/README.md#command-line).
+`messages` shows each record's `partition:offset`; use yours in `--offsets`. `redrive` without
+`--execute` is a dry run. Without `--user`, the audit records `cli:<your OS user>`. For scripts,
+add `--json` to any command: JSON Lines on stdout, one object per record, and the exit code says
+how it went. See
+[graxa-dlq README · Command line](../graxa-dlq/README.md#command-line).
 
 ## Notes
 

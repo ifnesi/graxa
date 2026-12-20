@@ -13,8 +13,6 @@ management:
   endpoint.health.probes.enabled: true
   endpoint.health.group.readiness.include: readinessState,audit
 graxa-dlq:
-  kafka:
-    principal: ANONYMOUS                    # PLAINTEXT listener: no authenticated principal
   audit:
     topic: graxa.dlq-audit
     retention: 14d

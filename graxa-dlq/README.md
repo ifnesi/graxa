@@ -191,8 +191,7 @@ topic uses the same `graxa-dlq.transactional-id`**. A writer initializes its pro
 first action, and again after a failure or a fencing) before it reads the audit; that fences
 the other writers' producers and aborts their open transaction, so a writer working from a
 stale audit can't commit. An action fenced before it committed retries once with a new
-producer; fenced again, it fails with "Another graxa-dlq writer is active; retry". `graxa-dlq.kafka.principal` (optional) only names the app's
-principal in the ACL hints the page shows, for example "No Write ACL for graxa-dlq on …".
+producer; fenced again, it fails with "Another graxa-dlq writer is active; retry".
 
 ### Kafka permissions
 
@@ -561,11 +560,12 @@ means no access. Availability is an estimate until the next refresh.
 History, re-drive, archive and unarchive. It runs the app's own code from the same jar (no web
 server, no login proxy), and Kafka's authentication and ACLs are its only access control.
 
-![Gx DLQ Manager command line demo: graxa-dlq.sh --help lists five commands; in the Queues for Kafka demo a chef rejects one order and releases another until the delivery limit, so the broker dead-letters both; messages lists both DLQ records with the broker's reason and the web UI's status, then filters them by reason; redrive is a dry run; archive marks one record with a note, as alice; redrive --execute re-drives the other and skips the archived one; the chef gets the order again; history shows the archive and the re-drive, who did them and where Kafka wrote the copy](../docs/qfk-cli-demo.gif)
+![Gx DLQ Manager command line demo: graxa-dlq.sh --help lists every command and option, the configuration sources and the exit codes; client.properties says where Kafka is and application.yaml configures the DLQ; in the Queues for Kafka demo a chef rejects one order and releases another until the delivery limit, so the broker dead-letters both; messages lists both DLQ records with the broker's reason and the web UI's status, then filters them by reason; redrive is a dry run; archive marks one record with a note, as alice; redrive --execute re-drives the other and skips the archived one; the chef gets the order again; history shows the archive and the re-drive, who did them and where Kafka wrote the copy](../docs/qfk-cli-demo.gif)
 
 ```bash
 graxa-dlq.sh <command> [options]    # scripts/graxa-dlq.sh here; on PATH in the image
-graxa-dlq.sh <command> --help       # the command's options
+graxa-dlq.sh --help                 # every command and option, the configuration sources, the exit codes
+graxa-dlq.sh <command> --help       # one command's options
 ```
 
 | Command | What it does |
@@ -584,11 +584,15 @@ graxa-dlq.sh <command> --help       # the command's options
 - **Output:** a table on stdout, or `--json` for JSON Lines. `messages --json` gives each record's
   key, value and headers (UTF-8 text, else `base64:`), its status, the audit entry and, for a
   share group DLQ, the original. Notes, warnings and the summary go to stderr.
-- **Kafka:** `--command-config <file>` (client properties, as for `GRAXA_KAFKA_CONFIG_FILE`),
-  else the `GRAXA_KAFKA_*` variables; `--bootstrap-server` overrides `bootstrap.servers`.
-- **Settings:** `--config <file>`, the web app's `application.yaml`, over the defaults;
-  `--dlq <topic>` when it configures several DLQs. Environment variables override both, as for
-  the app.
+- **Kafka:** `--command-config <file>`, client properties as for Kafka's tools
+  (`bootstrap.servers`, credentials; [config providers](../docs/connecting.md) work, so secrets
+  can stay in another file). Without it, `GRAXA_KAFKA_CONFIG_FILE` and the `GRAXA_KAFKA_*` variables, as for the app.
+  `--bootstrap-server` overrides `bootstrap.servers`. Never put credentials on the command line.
+- **Settings:** `--config <file>`, the web app's `application.yaml`, over the defaults
+  (`config/application.yaml`); `--dlq <topic>` when it configures several DLQs. `GRAXA_DLQ_*`
+  variables override both, as for the app.
+- **Launcher:** outside the image it needs JDK 21, and in the repository it builds the jar first
+  (`GRAXA_SKIP_BUILD` set to any nonempty value, even `0`, skips that). `JAVA_OPTS` passes JVM options.
 - **Writing needs the app's settings.** `--execute` requires `--config`, so the command line
   writes the app's audit topic with its `transactional-id`. Each writer fences the other before
   it reads the audit ([The app towards Kafka](#the-app-towards-kafka)), so neither overwrites the
@@ -609,7 +613,7 @@ skipped or failed for a missing permission, in a dry run too; **3** Kafka unreac
 failure.
 
 ```bash
-export GRAXA_KAFKA_CONFIG_FILE=client.properties   # or --command-config client.properties
+export GRAXA_KAFKA_CONFIG_FILE=client.properties   # instead of --command-config client.properties each time
 graxa-dlq.sh messages --config app.yaml --status pending --last 1h
 graxa-dlq.sh redrive  --config app.yaml --offsets 0:12,0:15                       # dry run
 graxa-dlq.sh redrive  --config app.yaml --offsets 0:12,0:15 --execute --user alice

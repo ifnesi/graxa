@@ -62,7 +62,6 @@ class StaticAnalysisTest {
 
     private static DlqProperties config(DlqProperties.Identity identity, List<DlqProperties.Dlq> queues) {
         return new DlqProperties(
-                new DlqProperties.Kafka("test-user"),
                 new DlqProperties.Audit("audit", Duration.ofDays(7), Duration.ofMinutes(1)),
                 "audit-test", identity,
                 new DlqProperties.Ui(1, 20, 200, 250, 100, ZoneOffset.UTC, Duration.ofHours(1),

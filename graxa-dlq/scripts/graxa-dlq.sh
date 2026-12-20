@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Gx DLQ Manager command line: graxa-dlq.sh <command> [options]; graxa-dlq.sh --help lists them.
-# In the repository it builds graxa-dlq.jar once (GRAXA_SKIP_BUILD=1 skips the build); in the image
+# In the repository it builds graxa-dlq.jar first (GRAXA_SKIP_BUILD, any nonempty value, skips it); in the image
 # (/app/bin/graxa-dlq.sh, on PATH) it runs the shipped jar. Kafka: --command-config <file>, or
 # GRAXA_KAFKA_* variables. Requires JDK 21 outside the image. Keep credentials off the command line.
 set +x

@@ -200,9 +200,10 @@ no login: it uses a fixed user, `local-tester`.
     -f charts/graxa/examples/oidc-ingress.yaml --set-file convert.routes=my-routes.yaml
   ```
 
-- **Command line**: `graxa-dlq.sh` lists, re-drives and archives DLQ messages from a shell or a
-  CI job, with the Gx DLQ Manager's own code and your Kafka credentials. It ships in the
-  `graxa-dlq` image, on `PATH`. See [graxa-dlq README · Command line](graxa-dlq/README.md#command-line).
+- **Command line**: `graxa-dlq.sh` lists DLQ messages and History, re-drives, archives and
+  unarchives from a shell or a CI job, with the Gx DLQ Manager's own code and your Kafka
+  credentials. It is `graxa-dlq/scripts/graxa-dlq.sh` here (JDK 21), and on `PATH` in the
+  `graxa-dlq` image. See [graxa-dlq README · Command line](graxa-dlq/README.md#command-line).
 - **Kustomize**: a plain base for graxa-convert in [`deploy/k8s/graxa-convert`](deploy/k8s/graxa-convert).
 - **Docker Compose**: [`docker-compose.yml`](docker-compose.yml) (local test against Confluent Platform).
 - **Images**: `ghcr.io/ifnesi/graxa-convert` and `ghcr.io/ifnesi/graxa-dlq` (linux/amd64 and arm64),

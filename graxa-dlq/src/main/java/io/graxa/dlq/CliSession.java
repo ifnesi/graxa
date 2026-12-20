@@ -70,7 +70,7 @@ final class CliSession implements AutoCloseable {
         dlq = dlq(config, options.value("dlq"));
         client = kafka(env, path(options.value("command-config")), options.value("bootstrap-server"));
         clock = Clock.systemUTC();
-        statuses = new Statuses(config, this::time);
+        statuses = new Statuses(CALLER, this::time);
         try {
             audit = new AuditService(config.audit(), clock, KafkaClients.consumer(client));
             opened.push(audit::stop);
@@ -105,7 +105,7 @@ final class CliSession implements AutoCloseable {
         this.history = history;
         this.redrive = redrive;
         this.clock = clock;
-        statuses = new Statuses(config, this::time);
+        statuses = new Statuses(CALLER, this::time);
         client = null;
     }
 
@@ -143,7 +143,7 @@ final class CliSession implements AutoCloseable {
     RedriveService redrive() {
         if (redrive == null) {
             redrive = new RedriveService(config, audit, access, browser, clock,
-                    () -> KafkaClients.producer(client, config));
+                    () -> KafkaClients.producer(client, config), statuses);
             opened.push(redrive::close);
         }
         return redrive;
@@ -184,8 +184,7 @@ final class CliSession implements AutoCloseable {
     /**
      * The web app's configuration, in its order: environment variables (GRAXA_DLQ_TRANSACTIONAL_ID ...),
      * then {@code override}, then {@code defaults}; a list replaces a lower one, a later YAML document
-     * an earlier one; placeholders resolved, validated like the app's. ACL hints name the caller, not
-     * the app's principal.
+     * an earlier one; placeholders resolved, validated like the app's.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     static DlqProperties config(Map<String, String> env, Path defaults, Path override) {
@@ -201,11 +200,11 @@ final class CliSession implements AutoCloseable {
         }
         var binder = new Binder(ConfigurationPropertySources.from(sources), new PropertySourcesPlaceholdersResolver(sources));
         try (var factory = Validation.buildDefaultValidatorFactory()) {
+            DlqProperties.rejectRemoved(binder);
             var bound = binder.bind("graxa-dlq", Bindable.of(DlqProperties.class),
                             new ValidationBindHandler(new SpringValidatorAdapter(factory.getValidator())))
                     .orElseThrow(() -> new Cli.UsageException("No graxa-dlq settings in " + defaults));
-            return new DlqProperties(new DlqProperties.Kafka(CALLER), bound.audit(), bound.transactionalId(),
-                    bound.identity(), bound.ui(), bound.branding(), bound.access(), bound.dlqs());
+            return bound;
         } catch (RuntimeException invalid) {
             if (invalid instanceof Cli.UsageException) throw invalid;
             throw new Cli.UsageException("Invalid configuration: " + rootMessage(invalid), invalid);

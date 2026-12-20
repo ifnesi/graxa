@@ -100,6 +100,16 @@ class RedriveServiceTest {
                 .doesNotContain("private note", "key-1");
     }
 
+    @Test void theCommandLineNamesItsCallerInPermissionSkips() {
+        var cli = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC),
+                () -> { throw new AssertionError("a preview opened a producer"); },
+                new Statuses(CliSession.CALLER, String::valueOf));
+        records.put(second, message(0, 2, 20, "blocked"));
+        assertThat(cli.preview(AuditRecord.Action.REDRIVE, "dead", both, false, null).get(second)).isEqualTo(
+                new RedriveService.Result(SKIPPED, NO_WRITE.replace("the app's Kafka principal", "your Kafka principal"),
+                        Kind.PERMISSION));
+    }
+
     @Test void previewOpensNoProducerAndNeedsOnlyRead() {
         var preview = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC),
                 () -> { throw new AssertionError("a preview opened a producer"); });

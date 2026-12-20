@@ -73,7 +73,6 @@ class MainLayoutTest {
         when(build.getVersion()).thenReturn("2.3.4");
         CurrentInstance.set(VaadinResponse.class, response);
         when(config.branding()).thenReturn(new DlqProperties.Branding("Queue monitor", "dev"));
-        when(config.kafka()).thenReturn(new DlqProperties.Kafka("reader"));
         when(config.ui().defaultRange()).thenReturn(Duration.ofDays(1));
         when(config.ui().displayZone()).thenReturn(ZoneOffset.UTC);
         when(config.ui().messageDisplayLimit()).thenReturn(DataSize.ofBytes(100));

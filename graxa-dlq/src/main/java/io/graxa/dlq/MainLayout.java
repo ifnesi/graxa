@@ -67,7 +67,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         this.history = history;
         this.redrive = redrive;
         this.clock = clock;
-        statuses = new Statuses(config, this::time);
+        statuses = new Statuses(Statuses.APP, this::time);
         user = identity.user();
         String saved = Preferences.read(Preferences.TIME_ZONE);
         zoneChosen = saved != null && Preferences.ZONES.contains(saved);

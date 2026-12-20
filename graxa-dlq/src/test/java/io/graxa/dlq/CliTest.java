@@ -30,9 +30,21 @@ class CliTest {
     }
 
     @Test void helpGoesToStdoutAndMistakesExitTwoOnStderr() {
+        assertThat(run("-h")).isEqualTo(Cli.OK);
+        out.reset();
         assertThat(run("--help")).isEqualTo(Cli.OK);
         assertThat(out.toString(UTF_8)).startsWith("Gx DLQ Manager " + Cli.version() + ", command line\n\nUsage: graxa-dlq.sh <command>");
         assertThat(Cli.version()).matches("v\\d+\\.\\d+\\.\\d+.*");
+        // The top-level help lists every command and every option, its own and the common ones.
+        assertThat(out.toString(UTF_8)).contains("Options of every command:", "--command-config <file>", "--bootstrap-server <list>",
+                "Options of unarchive:", "Configuration (later ones win):", "GRAXA_DLQ_*", "GRAXA_KAFKA_<NAME>",
+                "___ is -", "config.providers.file.class=org.apache.kafka.common.config.provider.FileConfigProvider",
+                "GRAXA_SKIP_BUILD set to any nonempty value (even 0)", "JAVA_OPTS", "graxa-dlq.sh --help | -h", "Exit codes:");
+        for (var command : Cli.COMMANDS)
+            command.options().lines().forEach(line -> assertThat(out.toString(UTF_8)).contains(line));
+        out.reset();
+        assertThat(run("redrive", "--help")).isEqualTo(Cli.OK);   // a command's help: its options, the common ones, the settings
+        assertThat(out.toString(UTF_8)).contains("--again", "--command-config <file>", "Configuration (later ones win):", "Exit codes:");
         assertThat(run()).isEqualTo(Cli.USAGE);
         assertThat(run("nope")).isEqualTo(Cli.USAGE);
         assertThat(err.toString(UTF_8)).contains("Unknown command: nope");
@@ -67,13 +79,24 @@ class CliTest {
                 .isInstanceOf(Cli.UsageException.class).hasMessageStartingWith("Invalid Kafka client configuration");
     }
 
+    @Test void theRemovedKafkaPrincipalIsAUsageErrorAndKafkaVariablesAreNot() throws Exception {
+        var leftover = file("old.yaml", "graxa-dlq:\n  kafka:\n    principal: graxa-dlq\n");
+        assertThatThrownBy(() -> CliSession.config(Map.of(), DEFAULTS, leftover)).isInstanceOf(Cli.UsageException.class)
+                .hasMessageContaining("graxa-dlq.kafka.principal was removed in v0.3.0");
+        assertThatThrownBy(() -> CliSession.config(Map.of("GRAXA_DLQ_KAFKA_PRINCIPAL", "x"), DEFAULTS, null))
+                .isInstanceOf(Cli.UsageException.class).hasMessageContaining("removed in v0.3.0");
+        assertThat(CliSession.config(Map.of("GRAXA_KAFKA_SASL_MECHANISM", "PLAIN", "GRAXA_KAFKA_SECURITY_PROTOCOL", "SASL_SSL"),
+                DEFAULTS, null).dlqs()).isNotEmpty();
+        assertThat(run("messages", "--config", leftover.toString(), "--bootstrap-server", "localhost:1")).isEqualTo(Cli.USAGE);
+        assertThat(err.toString(UTF_8)).contains("graxa-dlq.kafka.principal was removed in v0.3.0");
+    }
+
     @Test void theQueuesForKafkaConfigOverTheDefaultsReplacesTheirLists() {
         var config = CliSession.config(Map.of(), DEFAULTS, Path.of("../queues-for-kafka/application.yaml"));
         assertThat(config.transactionalId()).isEqualTo("graxa-dlq-qfk");
         assertThat(config.audit().topic()).isEqualTo("qfk.dlq-audit");
         assertThat(config.dlqs()).extracting(DlqProperties.Dlq::topic).containsExactly("dlq.qfk.orders");
         assertThat(config.ui().pageSize()).as("from the defaults").isEqualTo(100);
-        assertThat(config.kafka().label()).as("hints name the caller").isEqualTo(CliSession.CALLER);
         assertThat(CliSession.dlq(config, null).topic()).isEqualTo("dlq.qfk.orders");
         assertThatThrownBy(() -> CliSession.dlq(config, "other")).isInstanceOf(Cli.UsageException.class)
                 .hasMessageContaining("configured: dlq.qfk.orders");

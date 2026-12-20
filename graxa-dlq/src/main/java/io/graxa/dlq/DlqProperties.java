@@ -4,6 +4,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.hibernate.validator.constraints.UniqueElements;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
@@ -18,14 +20,25 @@ import java.util.List;
 @ConfigurationProperties("graxa-dlq")
 @Validated
 public record DlqProperties(
-        @Valid Kafka kafka, @Valid @NotNull Audit audit, @NotBlank String transactionalId,
+        @Valid @NotNull Audit audit, @NotBlank String transactionalId,
         @Valid @NotNull(message = "identity.user-headers is required") Identity identity, @Valid @NotNull Ui ui, @Valid @NotNull Branding branding,
         @Valid @NotNull(message = "access.refresh-interval is required") Access access, @NotEmpty List<@Valid @NotNull Dlq> dlqs) {
 
     @ConstructorBinding
     public DlqProperties {
         dlqs = snapshot(dlqs);
-        if (kafka == null) kafka = new Kafka(null);
+    }
+
+    /**
+     * graxa-dlq.kafka.principal was removed in v0.3.0: it only named the app in ACL hints, and read
+     * like its Kafka credentials. A leftover one, in YAML or as GRAXA_DLQ_KAFKA_PRINCIPAL, stops the
+     * start instead of being ignored.
+     */
+    static void rejectRemoved(Binder binder) {
+        if (binder.bind("graxa-dlq.kafka.principal", String.class).isBound()
+                || binder.bind("graxa-dlq.kafka", Bindable.mapOf(String.class, Object.class)).isBound())
+            throw new IllegalStateException("graxa-dlq.kafka.principal was removed in v0.3.0: delete it (it was only"
+                    + " a label in ACL hints; Kafka connection and credentials come from GRAXA_KAFKA_*)");
     }
 
     /** The configured DLQ on {@code topic}. */
@@ -37,17 +50,6 @@ public record DlqProperties(
     // Leave missing values and null elements for Bean Validation to diagnose.
     private static <T> List<T> snapshot(List<T> values) {
         return values == null ? null : Collections.unmodifiableList(new ArrayList<>(values));
-    }
-
-    /**
-     * Connection settings come from GRAXA_KAFKA_* environment variables or GRAXA_KAFKA_CONFIG_FILE
-     * (io.graxa.common.ClientConfig), never from this file. {@code principal} only labels the
-     * app's Kafka identity in ACL hints shown to operators.
-     */
-    public record Kafka(String principal) {
-        public String label() {
-            return principal == null || principal.isBlank() ? "the app's Kafka principal" : principal;
-        }
     }
 
     public record Audit(@NotBlank @Pattern(regexp = "[^_].*") String topic,
