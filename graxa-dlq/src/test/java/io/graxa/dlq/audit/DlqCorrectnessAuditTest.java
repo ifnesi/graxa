@@ -32,7 +32,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class DlqCorrectnessAuditTest {
-    private final DlqProperties config = config(10, 10, 10);
+    private final DlqProperties config = config(10, 10);
     private final Instant now = Instant.parse("2026-12-17T12:00:00Z");
     private final Clock clock = Clock.fixed(now, ZoneOffset.UTC);
     private final Location location = new Location(0, 1);

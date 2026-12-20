@@ -167,12 +167,7 @@ class AuditService {
         index(row);
     }
 
-    /** Changes on every reload: work based on the audit before the change may have missed entries. */
-    private volatile long generation;
-    long generation() { return generation; }
-
     private synchronized void resetSnapshot() {
-        generation++;
         entries.keySet().removeIf(id -> !pending.containsKey(id));
         copies.values().removeIf(row -> !pending.containsKey(row.id()));
     }

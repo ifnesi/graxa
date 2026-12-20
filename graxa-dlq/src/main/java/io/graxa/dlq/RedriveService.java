@@ -59,27 +59,20 @@ class RedriveService {
     }
 
     Map<Location, Result> redrive(String topic, List<Location> selected, boolean again, String user) {
-        return execute(REDRIVE, topic, selected, again, false, user, null);
+        return execute(REDRIVE, topic, selected, again, user, null);
     }
 
     Map<Location, Result> archive(String topic, List<Location> selected, boolean archive, String user, String note) {
         if (note != null && note.length() > config.ui().archiveNoteLimit())
             throw new IllegalArgumentException("Archive note exceeds " + config.ui().archiveNoteLimit() + " characters");
-        return execute(archive ? ARCHIVE : UNARCHIVE, topic, selected, false, false, user, note);
-    }
-
-    /** Auto-archive: archives only records with no audit entry, checked again here, after catching up. */
-    static final String ACTED_ON = "Someone acted on it since the sweep looked";
-
-    Map<Location, Result> archiveUntouched(String topic, List<Location> selected, String user, String note) {
-        return execute(ARCHIVE, topic, selected, false, true, user, note);
+        return execute(archive ? ARCHIVE : UNARCHIVE, topic, selected, false, user, note);
     }
 
     private synchronized Map<Location, Result> execute(Action action, String topic, List<Location> selected,
-                                                        boolean again, boolean untouchedOnly, String user, String note) {
+                                                        boolean again, String user, String note) {
         if (user == null || user.isBlank()) throw new IllegalArgumentException("Missing user");
-        if (selected.size() > config.ui().maxRedrive() || selected.size() > config.ui().pageSize())
-            throw new IllegalArgumentException("Selection exceeds the configured action or page limit");
+        if (selected.size() > config.ui().pageSize())
+            throw new IllegalArgumentException("Selection exceeds the page size");
         if (selected.isEmpty() || new HashSet<>(selected).size() != selected.size())
             throw new IllegalArgumentException("Select distinct DLQ records");
         if (config.dlqs().stream().noneMatch(d -> d.topic().equals(topic)))
@@ -113,8 +106,7 @@ class RedriveService {
                 }
                 var message = records.get(location);
                 var previous = audit.find(topic, location.partition(), location.offset());
-                String reason = untouchedOnly && previous != null ? ACTED_ON
-                        : skipReason(action, check, topic, location, message, previous, again);
+                String reason = skipReason(action, check, topic, location, message, previous, again);
                 if (reason == null) eligible.add(new Selected(message, previous == null ? AuditRecord.initial(message) : previous));
                 else results.put(location, new Result(Outcome.SKIPPED, reason));
             }

@@ -31,7 +31,7 @@ import static org.mockito.Mockito.*;
 
 class RedriveServiceTest {
     private final Instant now = Instant.parse("2026-12-16T12:00:00Z");
-    private final DlqProperties config = config(6, 20, 5);
+    private final DlqProperties config = config(6, 20);
     private final AuditService audit = mock(AuditService.class);
     private final AccessService access = mock(AccessService.class);
     private final DlqBrowser browser = mock(DlqBrowser.class);
@@ -136,7 +136,7 @@ class RedriveServiceTest {
     @Test void archiveLimitsStaleActionsAndTransactionFailure() {
         assertThatThrownBy(() -> service.archive("dead", both, true, "a", "x".repeat(501)))
                 .isInstanceOf(IllegalArgumentException.class);
-        when(config.ui().maxRedrive()).thenReturn(1);
+        when(config.ui().pageSize()).thenReturn(1);
         assertThatThrownBy(() -> service.archive("dead", both, true, "a", null))
                 .isInstanceOf(IllegalArgumentException.class);
         var one = List.of(first);
@@ -432,9 +432,7 @@ class RedriveServiceTest {
         assertThat(attempted).isEmpty();
     }
 
-    @Test void enforcesAllowListAndBothSizeLimitsBeforeReading() {
-        var selected = java.util.stream.IntStream.range(0, 6).mapToObj(i -> new Location(0, i)).toList();
-        assertThatThrownBy(() -> service.redrive("dead", selected, false, "bob")).isInstanceOf(IllegalArgumentException.class);
+    @Test void enforcesAllowListAndPageSizeBeforeReading() {
         when(config.ui().pageSize()).thenReturn(1);
         assertThatThrownBy(() -> service.redrive("dead", both, false, "bob")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service.redrive("input", List.of(first), false, "bob")).isInstanceOf(IllegalArgumentException.class);
@@ -451,9 +449,8 @@ class RedriveServiceTest {
         assertThat(attempted).isEmpty();
     }
 
-    @Test void rearchiveAtPageAndActionLimitKeepsFirstNoteAndOnlyWritesNewRow() {
+    @Test void rearchiveAtPageSizeKeepsFirstNoteAndOnlyWritesNewRow() {
         when(config.ui().pageSize()).thenReturn(2);
-        when(config.ui().maxRedrive()).thenReturn(2);
         var original = AuditRecord.initial(records.get(first)).withArchive(true, "alice", now, "first note");
         when(audit.find("dead", 0, 1)).thenReturn(original);
         var result = service.archive("dead", both, true, "bob", "second note");

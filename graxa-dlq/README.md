@@ -28,7 +28,6 @@ How a failed message reaches the DLQ and comes back:
 | Re-drives | How many times this exact DLQ record was re-driven |
 | Attempt | How many times the message has failed across re-drives ([details](#attempt-deliveries-and-re-drives)) |
 | Deliveries | `__dlq.errors.delivery.count`: deliveries of the one failed record before it was dead-lettered |
-| Auto-archive | A background sweep that archives untouched messages from a given Attempt on ([details](#auto-archive)) |
 | Audit topic | `graxa.dlq-audit`: every re-drive and archive, with who and when. The app keeps no other state. |
 
 ## Where to look
@@ -332,8 +331,7 @@ grouped headers as text.
 
 Confirmation and result dialogs identify each message by key, DLQ topic, partition and
 offset. **Select all on page** includes greyed-out blocked rows. Archive, Unarchive and
-Re-drive are also available in the message drawer, and all use the same page and action
-limits.
+Re-drive are also available in the message drawer, and all use the same page-size limit.
 
 - **Archive** counts all selected rows. Confirm with an optional plain-text note of up to
   500 characters; a live counter and field error flag oversized notes and prevent
@@ -457,7 +455,7 @@ at zero. **Attempt** counts failure generations. It starts at one and is the hig
   `partition`, `offset`), plus one.
 
 The second keeps the count right when whatever dead-letters the copy again drops the
-re-drive headers, so auto-archive still ends a re-drive loop. It lasts as long as the
+re-drive headers. It lasts as long as the
 audit keeps the entry (`audit.retention`); after that the header alone counts. Re-driving
 the same offset again increments only Re-drives and sends the same outgoing count header.
 
@@ -467,39 +465,6 @@ the record is available. A missing count with no audited re-drive means **1**. A
 History and its audit-only details show **-** for a missing legacy Attempt.
 A prior legacy re-drive shows **1** with a tooltip explaining that the exact
 count is unknown. Archive-only entries show **0**. There is no migration.
-
-### Auto-archive
-
-A message that keeps failing after re-drives would otherwise loop: re-drive, fail, back in the
-DLQ with a higher **Attempt**. Each DLQ entry has `auto-archive-attempts` (default **5**,
-`0` turns it off). In the background, every `auto-archive.interval` (default **1 minute**),
-the app reads new records of the DLQ and archives every one whose Attempt is at least
-that number **and that nobody has acted on yet**.
-
-It is a sweep, not a check on arrival or on re-drive: a message that reaches the limit stays
-**Pending** until the next pass, up to one interval. An operator who re-drives it before then
-is acting on it, so the sweep leaves it alone and its next failure arrives with a higher
-Attempt. That is deliberate: the limit stops unattended loops and leaves a person free to try
-again. Shorten the interval to close the gap; each pass reads only the records that arrived
-since the previous one. Because archived messages cannot be re-driven,
-the loop stops there and a person decides.
-
-- It is a normal archive: an `ARCHIVE` audit entry by **`graxa-dlq (auto-archive)`** with the
-  note `Auto-archived: attempt reached 5`, shown in History and in the **Archived** tooltip.
-  It needs no extra ACLs: Read on the DLQ, Read and Write on the audit topic.
-- People stay in control. A record with any audit entry (re-driven, archived or unarchived by
-  someone) is never auto-archived: the archive itself checks again, so a person who acts while a
-  pass is running wins. The sweep also waits until the audit is fully loaded. So **Unarchive**
-  followed by **Re-drive** always works for a deliberate retry. The re-driven copy that fails again arrives as a new DLQ record with a higher
-  Attempt, and is archived again.
-- Records with an unreadable count header are left alone.
-- Each pass reads at most `ui.scan-limit` records per DLQ and continues on the next pass. The
-  position is kept in memory: after a restart the app reads the DLQ again from its earliest
-  retained offset, skipping everything already in the audit. If an archive fails, the position
-  is kept and the next pass retries; the log says `Auto-archive dlq=… paused`.
-- When the audit entry of an unarchived record expires (`audit.retention`) while the record is
-  still in the DLQ, the record counts as untouched again. The sweep only moves forward, so it
-  is auto-archived again only if the app restarts and the sweep reads it once more.
 
 ## Fixing a failed graxa-convert message
 
@@ -582,8 +547,7 @@ connection settings never go in this file ([The app towards Kafka](#the-app-towa
 Each DLQ has its own header prefixes, reasons, display format and allowed input
 topics ([Which headers the app reads](#which-headers-the-app-reads)). Keep the allow-list equal to the `from` topics of the converter's `routes.yaml`.
 An empty list permits no re-drives. The audit topic, DLQs and allowed targets must be
-disjoint. Selection covers one page per action, subject to both `ui.page-size` and
-`ui.max-redrive`.
+disjoint. Selection covers one page per action (`ui.page-size`).
 
 ### Which headers the app reads
 
@@ -615,16 +579,13 @@ delivery count.
 | Setting | Value | Effect |
 | --- | --- | --- |
 | `ui.default-range` | 24 h | Initial search window |
-| `ui.page-size` | 100 | Maximum rows on one page |
+| `ui.page-size` | 100 | Maximum rows on one page, and so per action |
 | `ui.archive-note-limit` | 500 | Maximum characters in a plain-text archive note. |
-| `ui.max-redrive` | 500 | Server limit per action. In practice a selection is one page (`ui.page-size`, default 100). |
 | `ui.search-debounce-ms` | 1000 | Delay after the last keystroke in text filters. Enter searches immediately. |
 | `ui.scan-limit` | 20,000 | Records one Messages count examines before offering **Count more** (pages read only what the count assigned them) |
 | `ui.message-display-limit` | 256 KB | Initial value preview |
 | `ui.pretty-print-limit` | 1 MB | Larger values stay raw |
 | `ui.consumer-pool-size` | 3 | Concurrent browsing and exact reads |
-| `dlqs[].auto-archive-attempts` | 5 | [Auto-archive](#auto-archive) untouched messages from this Attempt on; `0` turns it off. |
-| `auto-archive.interval` | 1 min | How often the auto-archive sweep runs, for all DLQs; a message can wait up to this long. |
 | `ui.auto-refresh-options` | 5 s, 10 s, 30 s, 1 min, 5 min | **Auto-refresh** choices besides Off, each at least 1 s. Remove the short ones to limit load on big queues; `[]` hides the selector. |
 
 ## Building the image

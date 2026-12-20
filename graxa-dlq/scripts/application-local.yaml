@@ -27,7 +27,6 @@ graxa-dlq:
   ui:
     consumer-pool-size: 3
     page-size: 100
-    max-redrive: 500
     archive-note-limit: 500
     search-debounce-ms: 1000
     scan-limit: 20000
@@ -51,7 +50,6 @@ graxa-dlq:
                 SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                 UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED, OUTPUT_TOO_LARGE]
       value-format: auto
-      auto-archive-attempts: 5
       allowed-targets: [logistics.shipment-events.xml, payments.credit-transfers.xml]
     # Kafka Connect's DLQ (the http-logistics sink in docker-compose.yml): Connect's own headers, no reason
     # codes (the reason starts the exception message, shown in the message details).

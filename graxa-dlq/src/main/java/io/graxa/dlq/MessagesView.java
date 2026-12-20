@@ -112,7 +112,7 @@ class MessagesView extends TopicView {
         var eligible = chosen.stream().filter(m -> states.get(m).selectable()).toList();
         long defaults = eligible.stream().filter(m -> !audits.containsKey(m) || !audits.get(m).redriven()).count();
         long archived = chosen.stream().filter(m -> archived(audits.get(m))).count();
-        int limit = app.config.ui().maxRedrive();
+        int limit = app.config.ui().pageSize();
         selectionNote.setText(count > limit ? "Maximum " + limit + " per action" : "");
         drive.setText(defaults == 0 && !eligible.isEmpty() ? "Re-drive again (" + eligible.size() + ")"
                 : "Re-drive (" + defaults + ")");

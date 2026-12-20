@@ -198,12 +198,8 @@ dlq:
                     SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                     UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED, OUTPUT_TOO_LARGE]
           value-format: auto
-          auto-archive-attempts: 5
           allowed-targets: [payments.credit-transfers.xml]
 ```
-
-Auto-archive runs as a sweep every `auto-archive.interval` (default `1m`, set under
-`graxa-dlq:` in `dlq.config`): a message that reaches its attempt limit can wait up to that long.
 
 The DLQ Manager always runs one replica: its transactional producer fences a second one.
 

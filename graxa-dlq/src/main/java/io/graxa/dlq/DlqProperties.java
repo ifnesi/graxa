@@ -20,33 +20,12 @@ import java.util.List;
 public record DlqProperties(
         @Valid Kafka kafka, @Valid @NotNull Audit audit, @NotBlank String transactionalId,
         @Valid @NotNull(message = "identity.user-headers is required") Identity identity, @Valid @NotNull Ui ui, @Valid @NotNull Branding branding,
-        @Valid @NotNull(message = "access.refresh-interval is required") Access access, @NotEmpty List<@Valid @NotNull Dlq> dlqs,
-        @Valid AutoArchive autoArchive) {
+        @Valid @NotNull(message = "access.refresh-interval is required") Access access, @NotEmpty List<@Valid @NotNull Dlq> dlqs) {
 
     @ConstructorBinding
     public DlqProperties {
         dlqs = snapshot(dlqs);
         if (kafka == null) kafka = new Kafka(null);
-        if (autoArchive == null) autoArchive = new AutoArchive(null);
-    }
-
-    public DlqProperties(Kafka kafka, Audit audit, String transactionalId, Identity identity, Ui ui, Branding branding,
-                         Access access, List<Dlq> dlqs) {
-        this(kafka, audit, transactionalId, identity, ui, branding, access, dlqs, null);
-    }
-
-    /**
-     * How often the background sweep archives messages that reached {@code dlqs[].auto-archive-attempts}.
-     * Read by {@link AutoArchiver}'s schedule as {@value #INTERVAL_PROPERTY}.
-     */
-    public record AutoArchive(Duration interval) {
-        static final String INTERVAL_PROPERTY = "${graxa-dlq.auto-archive.interval:1m}";
-        static final Duration DEFAULT_INTERVAL = Duration.ofMinutes(1);
-
-        public AutoArchive { if (interval == null) interval = DEFAULT_INTERVAL; }
-
-        @AssertTrue(message = "auto-archive.interval must be positive")
-        public boolean isIntervalPositive() { return positive(interval); }
     }
 
     // Leave missing values and null elements for Bean Validation to diagnose.
@@ -96,7 +75,7 @@ public record DlqProperties(
         }
     }
 
-    public record Ui(@NotNull @Positive Integer consumerPoolSize, @NotNull @Positive Integer pageSize, @NotNull @Positive Integer maxRedrive,
+    public record Ui(@NotNull @Positive Integer consumerPoolSize, @NotNull @Positive Integer pageSize,
                      @NotNull @Positive Integer archiveNoteLimit, @NotNull @Positive Integer searchDebounceMs,
                      @NotNull @Positive Integer scanLimit, @NotNull ZoneId displayZone,
                      @NotNull Duration defaultRange, @NotNull DataSize messageDisplayLimit,
@@ -147,9 +126,7 @@ public record DlqProperties(
     public record Dlq(@NotBlank String topic, @Pattern(regexp = ".*\\S.*") String errorHeaderPrefix,
                       @Pattern(regexp = ".*\\S.*") String redriveHeaderPrefix, @NotNull List<@NotBlank String> reasons,
                       ValueFormat valueFormat, @NotNull @UniqueElements List<@NotBlank String> allowedTargets,
-                      @PositiveOrZero Integer autoArchiveAttempts, @NotBlank String sourceHeaderPrefix) {
-        /** Archive untouched messages automatically from this attempt on; 0 turns it off. */
-        static final int DEFAULT_AUTO_ARCHIVE_ATTEMPTS = 5;
+                      @NotBlank String sourceHeaderPrefix) {
         /**
          * Source topic, partition, offset, group and delivery count: the header names of Kafka's
          * share group (Queues for Kafka) dead-letter queues, which graxa-convert also writes.
@@ -162,23 +139,15 @@ public record DlqProperties(
         public Dlq {
             reasons = reasons == null ? List.of() : snapshot(reasons);
             allowedTargets = snapshot(allowedTargets);
-            if (autoArchiveAttempts == null) autoArchiveAttempts = DEFAULT_AUTO_ARCHIVE_ATTEMPTS;
             if (sourceHeaderPrefix == null) sourceHeaderPrefix = DEFAULT_SOURCE_HEADER_PREFIX;
             if (valueFormat == null) valueFormat = ValueFormat.AUTO;
             if (redriveHeaderPrefix == null) redriveHeaderPrefix = DEFAULT_REDRIVE_HEADER_PREFIX;
         }
 
         public Dlq(String topic, String errorHeaderPrefix, String redriveHeaderPrefix, List<String> reasons,
-                   ValueFormat valueFormat, List<String> allowedTargets, Integer autoArchiveAttempts) {
-            this(topic, errorHeaderPrefix, redriveHeaderPrefix, reasons, valueFormat, allowedTargets, autoArchiveAttempts, null);
-        }
-
-        public Dlq(String topic, String errorHeaderPrefix, String redriveHeaderPrefix, List<String> reasons,
                    ValueFormat valueFormat, List<String> allowedTargets) {
-            this(topic, errorHeaderPrefix, redriveHeaderPrefix, reasons, valueFormat, allowedTargets, null, null);
+            this(topic, errorHeaderPrefix, redriveHeaderPrefix, reasons, valueFormat, allowedTargets, null);
         }
-
-        boolean autoArchives() { return autoArchiveAttempts > 0; }
     }
 
     @AssertTrue(message = "dlqs.topic must be unique and disjoint from audit.topic and dlqs.allowed-targets; " +

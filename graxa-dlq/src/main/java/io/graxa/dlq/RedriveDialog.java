@@ -45,7 +45,7 @@ class RedriveDialog extends ActionDialog {
             skipped.values().forEach(reason -> counts.merge(reason, 1, Integer::sum));
             String reasons = counts.entrySet().stream().map(s -> s.getValue() + " " + s.getKey())
                     .collect(Collectors.joining(", "));
-            int limit = app.config.ui().maxRedrive();
+            int limit = app.config.ui().pageSize();
             summary.setText(eligible.size() + " of " + selected.size() + " will be re-driven"
                     + (skipped.isEmpty() ? "" : " · " + skipped.size() + " skipped: " + reasons)
                     + (eligible.size() > limit ? " · Maximum " + limit : ""));

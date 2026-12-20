@@ -54,7 +54,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class MainLayoutTest {
-    private final DlqProperties config = config(5, 10, 5);
+    private final DlqProperties config = config(5, 10);
     private final AccessService access = mock(AccessService.class);
     private final DlqBrowser browser = mock(DlqBrowser.class);
     private final AuditService audit = mock(AuditService.class);
@@ -821,7 +821,7 @@ class MainLayoutTest {
     @Test @SuppressWarnings("unchecked")
     void sourcesComeFromHeadersEvenWhenRedriveIsOff() {
         var dlq = new DlqProperties.Dlq("dead", "err.", "retry.", List.of("bad"),
-                DlqProperties.ValueFormat.TEXT, List.of(), null, "custom.");   // source headers under another prefix
+                DlqProperties.ValueFormat.TEXT, List.of(), "custom.");   // source headers under another prefix
         when(config.dlqs()).thenReturn(List.of(dlq));
         good.record().headers().add("custom.topic", "observed".getBytes(UTF_8));
         var observed = new DlqMessage(dlq, good.record());
@@ -911,7 +911,7 @@ class MainLayoutTest {
 
         // Kafka Connect: both prefixes are __connect.errors.; no reason, its own message and stack trace.
         var connect = new DlqProperties.Dlq("dead", "__connect.errors.", "retry.", List.of(),
-                DlqProperties.ValueFormat.TEXT, List.of("input"), null, "__connect.errors.");
+                DlqProperties.ValueFormat.TEXT, List.of("input"), "__connect.errors.");
         var failed = dead(connect, new org.apache.kafka.common.header.internals.RecordHeaders()
                 .add("__connect.errors.topic", "input".getBytes(UTF_8))
                 .add("__connect.errors.exception.message", "boom".getBytes(UTF_8))
@@ -1407,7 +1407,7 @@ class MainLayoutTest {
     }
 
     @Test void confirmationEnforcesTheExactLimitAndExplainsSkippedRecords() {
-        when(config.ui().maxRedrive()).thenReturn(1);
+        when(config.ui().pageSize()).thenReturn(1);
         when(audit.find("dead", 0, 1)).thenReturn(row);
         var selected = List.of(good, denied, message(0, 3, 30, "input"));
         var dialog = new RedriveDialog(app, selected, redrive, "tester");
@@ -1570,7 +1570,7 @@ class MainLayoutTest {
             }
         };
         when(audit.find("dead", 0, 2)).thenReturn(AuditRecord.initial(denied).withArchive(true, "a", TO, "note"));
-        when(config.ui().maxRedrive()).thenReturn(2);
+        when(config.ui().pageSize()).thenReturn(2);
         layout.refresh();
         button(layout, "Select all on page").click();
         button(layout, "Re-drive (1)").click();
@@ -1581,7 +1581,7 @@ class MainLayoutTest {
         assertThat(layout.restore).containsExactly(denied);
         button(layout, "Clear").click();
         assertThat(button(layout, "Archive (0)").isEnabled()).isFalse();
-        when(config.ui().maxRedrive()).thenReturn(1);
+        when(config.ui().pageSize()).thenReturn(1);
         button(layout, "Select all on page").click();
         assertThat(button(layout, "Archive (2)").isEnabled()).isFalse();
         assertThat(button(layout, "Unarchive (1)").isEnabled()).isTrue();

@@ -11,7 +11,7 @@ class ArchiveDialog extends ActionDialog {
         add(new Paragraph(confirm.getText() + " " + selected.size() + (selected.size() == 1 ? " selected message?" : " selected messages?")));
         selected.forEach(m -> add(new Paragraph(identify(m))));
         var note = new TextArea("Archive note (optional)");
-        boolean validSelection = !selected.isEmpty() && selected.size() <= app.config.ui().maxRedrive();
+        boolean validSelection = !selected.isEmpty() && selected.size() <= app.config.ui().pageSize();
         confirm.setEnabled(validSelection);
         if (archive) {
             add(new Paragraph("Already archived messages keep their existing note."));

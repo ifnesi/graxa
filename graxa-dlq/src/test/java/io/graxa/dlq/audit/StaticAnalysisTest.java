@@ -65,7 +65,7 @@ class StaticAnalysisTest {
                 new DlqProperties.Kafka("test-user"),
                 new DlqProperties.Audit("audit", Duration.ofDays(7), Duration.ofMinutes(1)),
                 "audit-test", identity,
-                new DlqProperties.Ui(1, 20, 5, 200, 250, 100, ZoneOffset.UTC, Duration.ofHours(1),
+                new DlqProperties.Ui(1, 20, 200, 250, 100, ZoneOffset.UTC, Duration.ofHours(1),
                         DataSize.ofKilobytes(32), DataSize.ofKilobytes(8), List.of()),
                 new DlqProperties.Branding("Test", "test"),
                 new DlqProperties.Access(Duration.ofMinutes(1)), queues);

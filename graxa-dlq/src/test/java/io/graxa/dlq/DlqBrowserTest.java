@@ -24,7 +24,7 @@ class DlqBrowserTest {
                 .withArchive(true, "alice", TO, null));
         when(audit.find("dead", 1, 1)).thenReturn(new AuditRecord("dead", 1, 1, "key", "other",
                 "input", 0, 7, 1, "bob", TO).withArchive(true, "alice", TO, "done"));
-        var reader = new DlqBrowser(config(10, 10, 5), new ConsumerPool(1, this::consumer), audit, access);
+        var reader = new DlqBrowser(config(10, 10), new ConsumerPool(1, this::consumer), audit, access);
         Map.of(DlqBrowser.StatusFilter.ALL, List.of(10L, 20L, 30L, 40L),
                 DlqBrowser.StatusFilter.PENDING, List.of(10L),
                 DlqBrowser.StatusFilter.BLOCKED, List.of(20L),
@@ -34,7 +34,7 @@ class DlqBrowserTest {
             assertThat(reader.page("dead", search, Map.of()).messages())
                     .extracting(m -> m.record().timestamp()).containsExactlyElementsOf(times);
         });
-        var limited = new DlqBrowser(config(10, 2, 5), new ConsumerPool(1, this::consumer), audit, access);
+        var limited = new DlqBrowser(config(10, 2), new ConsumerPool(1, this::consumer), audit, access);
         var query = new DlqBrowser.Search(FROM, TO, null, null, null, DlqBrowser.StatusFilter.ARCHIVED);
         var page = limited.page("dead", query, Map.of());
         assertThat(page.messages()).isEmpty();
@@ -49,17 +49,16 @@ class DlqBrowserTest {
     private final DlqBrowser.Search all = new DlqBrowser.Search(FROM, TO, null, null, null);
     private final TopicPartition a = new TopicPartition(DLQ.topic(), 0);
     private final TopicPartition b = new TopicPartition(DLQ.topic(), 1);
-    private final DlqProperties config = config(2, 10, 2);
+    private final DlqProperties config = config(2, 10);
     private final AuditService audit = mock(AuditService.class);
     private final AccessService access = mock(AccessService.class);
     private final DlqBrowser browser = new DlqBrowser(config, new ConsumerPool(3, this::consumer), audit, access);
 
-    static DlqProperties config(int size, int scan, int max) {
+    static DlqProperties config(int size, int scan) {
         var config = mock(DlqProperties.class);
         var ui = mock(DlqProperties.Ui.class);
         when(ui.pageSize()).thenReturn(size);
         when(ui.scanLimit()).thenReturn(scan);
-        when(ui.maxRedrive()).thenReturn(max);
         when(ui.searchDebounceMs()).thenReturn(1000);
         when(ui.archiveNoteLimit()).thenReturn(500);
         when(config.ui()).thenReturn(ui);
@@ -106,27 +105,6 @@ class DlqBrowserTest {
         return c;
     }
 
-    @Test void scanFromReadsForwardInBatchesAndResumes() {
-        var all = browser.scanFrom("dead", Map.of(), 100);
-        assertThat(all.messages()).extracting(m -> m.record().partition() + ":" + m.record().offset())
-                .containsExactlyInAnyOrder("0:1", "0:3", "0:4", "1:0", "1:1");
-        assertThat(all.next()).isEqualTo(Map.of(0, 5L, 1, 2L));
-        assertThat(all.complete()).isTrue();
-
-        var first = browser.scanFrom("dead", Map.of(), 2);
-        assertThat(first.messages()).hasSize(2);
-        assertThat(first.complete()).isFalse();
-        var rest = browser.scanFrom("dead", first.next(), 100);
-        assertThat(rest.complete()).isTrue();
-        assertThat(java.util.stream.Stream.concat(first.messages().stream(), rest.messages().stream())
-                .map(m -> m.record().partition() + ":" + m.record().offset()))
-                .containsExactlyInAnyOrder("0:1", "0:3", "0:4", "1:0", "1:1");
-
-        var nothingNew = browser.scanFrom("dead", Map.of(0, 5L, 1, 2L), 100);
-        assertThat(nothingNew.messages()).isEmpty();
-        assertThat(nothingNew.complete()).isTrue();
-    }
-
     @Test void sourceChoicesIncludeFilteredOutRecordsInTheScan() {
         var search = new DlqBrowser.Search(FROM, TO, null, "other", null);
         var page = browser.page("dead", search, Map.of());
@@ -164,7 +142,7 @@ class DlqBrowserTest {
     }
 
     @Test void indexStopsAtTheScanLimitAndContinuesWithTheSamePages() {
-        var limited = new DlqBrowser(config(2, 2, 2), new ConsumerPool(2, this::consumer), audit, access);
+        var limited = new DlqBrowser(config(2, 2), new ConsumerPool(2, this::consumer), audit, access);
         var partial = limited.index("dead", all, null);
         assertThat(partial.complete()).isFalse();
         assertThat(partial.total()).isEqualTo(2);
@@ -205,7 +183,7 @@ class DlqBrowserTest {
     }
 
     @Test void sparseMatchesOfOnePageStayReachableAcrossCountMore() {
-        var reader = new DlqBrowser(config(2, 2, 2), new ConsumerPool(1, this::sparse), audit, access);
+        var reader = new DlqBrowser(config(2, 2), new ConsumerPool(1, this::sparse), audit, access);
         var query = new DlqBrowser.Search(FROM, TO, null, "input", null);
         var index = reader.index("dead", query, null);
         assertThat(index.complete()).isFalse();
@@ -217,7 +195,7 @@ class DlqBrowserTest {
     }
 
     @Test void aPageStopsWhereTheCountStopped() {
-        var reader = new DlqBrowser(config(2, 3, 2), new ConsumerPool(1, this::sparse), audit, access);
+        var reader = new DlqBrowser(config(2, 3), new ConsumerPool(1, this::sparse), audit, access);
         var query = new DlqBrowser.Search(FROM, TO, null, "input", null);
         var index = reader.index("dead", query, null);
         assertThat(index.complete()).isFalse();
@@ -261,7 +239,7 @@ class DlqBrowserTest {
     }
 
     @Test void recordsAppendedToAFinishedPartitionStayOutOfCountedPages() {
-        var reader = new DlqBrowser(config(2, 2, 2), new ConsumerPool(1, this::growing), audit, access);
+        var reader = new DlqBrowser(config(2, 2), new ConsumerPool(1, this::growing), audit, access);
         var index = reader.index("dead", all, null);
         assertThat(index.complete()).isFalse();
         assertThat(index.resume()).isEqualTo(Map.of(1, 1L));
@@ -285,7 +263,7 @@ class DlqBrowserTest {
             c.addRecord(message(0, 1, 50, "input").record());
             c.addRecord(message(0, 2, 30, "input").record());
         });
-        var reader = new DlqBrowser(config(1, 2, 1), new ConsumerPool(1, () -> c), audit, access);
+        var reader = new DlqBrowser(config(1, 2), new ConsumerPool(1, () -> c), audit, access);
         var page = reader.page("dead", all, Map.of(0, 0L));
         assertThat(page.next()).containsExactlyEntriesOf(Map.of(0, 2L));
         c.schedulePollTask(() -> c.addRecord(message(0, 2, 30, "input").record()));
@@ -294,7 +272,7 @@ class DlqBrowserTest {
     }
 
     @Test void filteredScanContinuesEvenAfterEmptyPage() {
-        var limited = new DlqBrowser(config(2, 2, 2), new ConsumerPool(2, this::consumer), audit, access);
+        var limited = new DlqBrowser(config(2, 2), new ConsumerPool(2, this::consumer), audit, access);
         var query = new DlqBrowser.Search(FROM, TO, "other", "input", "y-1");
         var page = limited.page("dead", query, Map.of());
         assertThat(page.messages()).isEmpty();
@@ -435,7 +413,7 @@ class DlqBrowserTest {
             for (int i = 0; i < timestamps.length; i++)
                 c.addRecord(message(0, 4 + i, timestamps[i], "input").record());
         });
-        var reader = new DlqBrowser(config(10, 10, 5), new ConsumerPool(1, () -> c), audit, access);
+        var reader = new DlqBrowser(config(10, 10), new ConsumerPool(1, () -> c), audit, access);
         var page = reader.page("dead", all, Map.of());
         assertThat(seeks).isEqualTo(Map.of(a, 4L, b, 6L));
         assertThat(page.messages()).extracting(m -> m.record().offset()).containsExactly(4L, 7L);
@@ -446,7 +424,7 @@ class DlqBrowserTest {
         var c = new MockConsumer<byte[], byte[]>("earliest");
         c.updatePartitions("dead", List.of(new PartitionInfo("dead", 0, null, null, null)));
         c.updateEndOffsets(Map.of(a, 3L));
-        var reader = new DlqBrowser(config(1, 1, 1), new ConsumerPool(1, () -> c), audit, access);
+        var reader = new DlqBrowser(config(1, 1), new ConsumerPool(1, () -> c), audit, access);
         for (int start = 0; start < 3; start++) {
             int first = start;
             c.schedulePollTask(() -> {

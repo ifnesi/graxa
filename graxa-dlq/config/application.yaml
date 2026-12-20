@@ -32,7 +32,6 @@ graxa-dlq:
   ui:
     consumer-pool-size: 3                   # shared by all sessions for browsing and exact reads
     page-size: 100
-    max-redrive: 500
     archive-note-limit: 500
     search-debounce-ms: 1000
     scan-limit: 20000                       # records scanned per search page
@@ -46,14 +45,12 @@ graxa-dlq:
     cluster-label: local                    # shown in the top bar
   access:
     refresh-interval: 1m                    # background re-check of permissions and offset floors (one batch for the whole app)
-  auto-archive:
-    interval: 1m                            # background sweep for dlqs[].auto-archive-attempts; a message can wait up to this long
   dlqs:                                     # the ONLY topics the app can read
     - topic: graxa.dlq
       # Where each record came from: topic, partition, offset (required), group, delivery.count.
       # The names of Kafka's share group (Queues for Kafka) DLQs; graxa-convert writes them too.
       source-header-prefix: "__dlq.errors."
-      # Optional details: reason, exception.message/stacktrace, target.topic, original.timestamp.
+      # Optional details: reason, target.topic, original.timestamp (Kafka Connect: exception.message/stacktrace).
       # Leave it out (and reasons) for a DLQ whose records only carry the source headers.
       error-header-prefix: "__dlq.graxa.errors."
       redrive-header-prefix: "__dlq.graxa.redrive."  # count/from/by/at/original.timestamp
@@ -63,7 +60,6 @@ graxa-dlq:
                 SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                 UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED, OUTPUT_TOO_LARGE]
       value-format: auto                    # Pretty view: auto (XML or JSON, whichever the value is) | xml | json | text
-      auto-archive-attempts: 5                # archive untouched messages from this attempt on (stops re-drive loops); 0 = off
       # The ONLY topics it can re-drive to: graxa-convert's inputs, e.g.
       # [logistics.shipment-events.xml, payments.credit-transfers.xml]. The app's Kafka
       # principal also needs Write on each one.
