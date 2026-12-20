@@ -18,22 +18,28 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
 
 import static io.graxa.dlq.DlqMessage.Location;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
- * Pins the KIP-1191 share group DLQ contract to the broker we ship against, then re-drives a
- * header-only DLQ record from its source topic with the DLQ Manager's own services. Needs
+ * Pins the KIP-1191 share group DLQ contract to the broker we ship against, then acts on a header-only
+ * DLQ record with the web app's services and the command line in turn, sharing one transactional ID:
+ * each sees the other's writes, and the CLI re-drives the record from its source topic. Needs
  * docker-compose's broker (GRAXA_TEST_BOOTSTRAP_SERVERS, default localhost:9092) and finalizes
  * share.version=2 there: run with -PbrokerTest=true.
  */
@@ -63,8 +69,7 @@ class ShareGroupBrokerTest {
                         "__dlq.errors.offset=" + original.offset(), "__dlq.errors.group=" + group,
                         "__dlq.errors.delivery.count=1", "__dlq.errors.message=Offset rejected by client.");
 
-                assertThat(redrive(admin, new Location(dead.partition(), dead.offset())))
-                        .isEqualTo(new RedriveService.Result(RedriveService.Outcome.OK, null, null));
+                actInTurns(admin, new Location(dead.partition(), dead.offset()), original.offset());
                 var copy = readOne(source, original.offset() + 1);
                 assertThat(copy.offset()).isGreaterThan(original.offset());
                 assertThat(copy.key()).isEqualTo(original.key());
@@ -164,29 +169,137 @@ class ShareGroupBrokerTest {
         }
     }
 
-    private RedriveService.Result redrive(Admin admin, Location location) throws Exception {
-        var config = mock(DlqProperties.class);
-        var ui = mock(DlqProperties.Ui.class);
-        when(ui.pageSize()).thenReturn(10);
-        when(config.ui()).thenReturn(ui);
-        when(config.dlqs()).thenReturn(List.of(new DlqProperties.Dlq(dlqTopic, null, List.of(),
-                DlqProperties.ValueFormat.TEXT, List.of(source), null, true)));
-        when(config.audit()).thenReturn(new DlqProperties.Audit(auditTopic, Duration.ofDays(1), Duration.ofHours(1)));
-        when(config.transactionalId()).thenReturn("graxa-dlq-test-" + run);
-        when(config.kafka()).thenReturn(new DlqProperties.Kafka(null));
-        when(config.dlq(dlqTopic)).thenCallRealMethod();
-        var clock = Clock.systemUTC();
-        var audit = new AuditService(config.audit(), clock, consumer());
-        var access = new AccessService(admin, config, clock, audit);
-        var pool = new ConsumerPool(1, this::consumer);
-        var browser = new DlqBrowser(config, pool, audit, access);
-        var service = new RedriveService(config, audit, access, browser, clock, () -> KafkaClients.producer(client, config));
+    /**
+     * In turns: the web app archives the record, so the CLI skips it; the web app unarchives it, so the
+     * CLI re-drives it; the web app archives it again. Then at once: the web app archives while the CLI
+     * re-drives. Either order wins, a writer fenced twice may fail, and one fenced while committing may
+     * not know: but no write is lost. The web app's memory, the audit topic the CLI reads afresh and
+     * the copies committed to the source topic all agree, and with every outcome that is known.
+     */
+    private void actInTurns(Admin admin, Location location, long originalOffset) throws Exception {
+        var yaml = Files.createTempFile("graxa-dlq-test-", ".yaml");
         try {
-            return service.redrive(dlqTopic, List.of(location), false, "tester").get(location);
+            Files.writeString(yaml, """
+                    graxa-dlq:
+                      audit:
+                        topic: %s
+                      transactional-id: graxa-dlq-test-%s
+                      dlqs:
+                        - topic: %s
+                          value-format: TEXT
+                          allowed-targets: [%s]
+                          share-group: true
+                    """.formatted(auditTopic, run, dlqTopic, source));
+            var config = CliSession.config(Map.of(), Path.of("config/application.yaml"), yaml);
+            var clock = Clock.systemUTC();
+            var audit = new AuditService(config.audit(), clock, consumer());
+            var access = new AccessService(admin, config, clock, audit);
+            var pool = new ConsumerPool(1, this::consumer);
+            var web = new RedriveService(config, audit, access, new DlqBrowser(config, pool, audit, access), clock,
+                    () -> KafkaClients.producer(client, config));
+            String offsets = location.partition() + ":" + location.offset();
+            var ok = new RedriveService.Result(RedriveService.Outcome.OK, null, null);
+            boolean archived;
+            int redrives;
+            try {
+                assertThat(web.archive(dlqTopic, List.of(location), true, "web", "hold")).containsEntry(location, ok);
+                assertThat(cli(yaml, "redrive", "--offsets", offsets, "--again", "--execute")).contains("skipped", Statuses.ARCHIVED_BLOCK);
+                assertThat(web.archive(dlqTopic, List.of(location), false, "web", null)).containsEntry(location, ok);
+                assertThat(cli(yaml, "redrive", "--offsets", offsets, "--execute")).contains("re-driven");
+                assertThat(web.archive(dlqTopic, List.of(location), true, "web", "done")).containsEntry(location, ok);
+                var held = audit.find(dlqTopic, location.partition(), location.offset());
+                assertThat(held.archived()).isTrue();
+                assertThat(held.redrives()).isEqualTo(1);
+
+                assertThat(web.archive(dlqTopic, List.of(location), false, "web", null)).containsEntry(location, ok);
+                var start = new CountDownLatch(1);
+                RedriveService.Result byWeb;
+                JsonNode byCli;
+                try (var both = Executors.newFixedThreadPool(2)) {
+                    var archiving = both.submit(() -> {
+                        start.await();
+                        return web.archive(dlqTopic, List.of(location), true, "web", "race").get(location);
+                    });
+                    var redriving = both.submit(() -> {
+                        start.await();
+                        return run(yaml, "redrive", "--offsets", offsets, "--again", "--execute", "--json");
+                    });
+                    start.countDown();
+                    byWeb = archiving.get();
+                    var cliRun = redriving.get();
+                    byCli = AuditRecord.JSON.readTree(cliRun.out());
+                    assertThat(cliRun.code()).as(cliRun.err())
+                            .isEqualTo(Set.of("FAILED", "UNKNOWN").contains(byCli.get("outcome").asString()) ? Cli.FAILED : Cli.OK);
+                }
+                String fenced = "Another graxa-dlq writer is active; retry";
+                String webOutcome = byWeb.outcome().name(), cliOutcome = byCli.get("outcome").asString();
+                assertThat(webOutcome).isIn("OK", "FAILED", "UNKNOWN");
+                assertThat(cliOutcome).isIn("OK", "SKIPPED", "FAILED", "UNKNOWN");
+                if (webOutcome.equals("FAILED")) assertThat(byWeb.reason()).isEqualTo(fenced);
+                if (cliOutcome.equals("FAILED")) assertThat(byCli.get("reason").asString()).isEqualTo(fenced);
+                if (cliOutcome.equals("SKIPPED")) {   // the archive came first
+                    assertThat(byCli.get("reason").asString()).isEqualTo(Statuses.ARCHIVED_BLOCK);
+                    assertThat(webOutcome).isNotEqualTo("FAILED");
+                }
+
+                // What happened, from the web app's memory; the known outcomes must agree with it.
+                audit.catchUp();
+                held = audit.find(dlqTopic, location.partition(), location.offset());
+                archived = held.archived();
+                redrives = held.redrives();
+                if (!webOutcome.equals("UNKNOWN")) assertThat(archived).as("web %s", webOutcome).isEqualTo(webOutcome.equals("OK"));
+                if (cliOutcome.equals("SKIPPED")) assertThat(archived).as("CLI skipped it as archived").isTrue();
+                if (!cliOutcome.equals("UNKNOWN")) assertThat(redrives).as("CLI %s", cliOutcome).isEqualTo(cliOutcome.equals("OK") ? 2 : 1);
+                assertThat(redrives).isBetween(1, 2);
+                assertThat(committedAfter(source, originalOffset + 1)).as("copies in the source topic").isEqualTo(redrives);
+            } finally {
+                web.close();
+                pool.close();
+                audit.stop();
+            }
+            var history = AuditRecord.JSON.readTree(cli(yaml, "history", "--json"));
+            assertThat(history.hasNonNull("archivedAt")).as("audit topic").isEqualTo(archived);
+            assertThat(history.get("redrives").asInt()).as("audit topic").isEqualTo(redrives);
+            var message = AuditRecord.JSON.readTree(cli(yaml, "messages", "--json"));
+            assertThat(message.get("status").toString().contains("\"Archived\"")).isEqualTo(archived);
+            assertThat(message.get("original").get("value").asString()).isEqualTo("Order #0001");
         } finally {
-            service.close();
-            pool.close();
-            audit.stop();
+            Files.delete(yaml);
+        }
+    }
+
+    private record Run(int code, String out, String err) {}
+
+    /** One command on this test's broker. */
+    private Run run(Path yaml, String... args) {
+        var out = new ByteArrayOutputStream();
+        var err = new ByteArrayOutputStream();
+        var all = new ArrayList<>(List.of(args));
+        all.addAll(List.of("--config", yaml.toString(), "--bootstrap-server", client.get("bootstrap.servers").toString()));
+        int code = Cli.run(all.toArray(String[]::new), Map.of(), new PrintStream(out, true, UTF_8), new PrintStream(err, true, UTF_8));
+        return new Run(code, out.toString(UTF_8), err.toString(UTF_8));
+    }
+
+    /** One command that must exit 0: its stdout. */
+    private String cli(Path yaml, String... args) {
+        var result = run(yaml, args);
+        assertThat(result.code()).as("%s: %s", List.of(args), result.err()).isEqualTo(Cli.OK);
+        return result.out();
+    }
+
+    /** How many records a read_committed reader sees in {@code topic} from offset {@code from}. */
+    private int committedAfter(String topic, long from) {
+        try (var consumer = consumer()) {
+            var partition = new TopicPartition(topic, 0);
+            consumer.assign(List.of(partition));
+            consumer.seek(partition, from);
+            long end = consumer.endOffsets(List.of(partition)).get(partition);
+            int count = 0;
+            var deadline = Instant.now().plus(WAIT);
+            while (consumer.position(partition) < end && Instant.now().isBefore(deadline))
+                count += consumer.poll(Duration.ofMillis(500)).count();
+            assertThat(consumer.position(partition)).as("read %s to its end", topic).isEqualTo(end);
+            return count;
         }
     }
 

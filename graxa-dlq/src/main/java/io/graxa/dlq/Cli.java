@@ -42,7 +42,8 @@ public final class Cli {
         UsageException(String message, Throwable cause) { super(message, cause); }
     }
 
-    static final List<Command> COMMANDS = List.of(MessagesCommand.COMMAND, HistoryCommand.COMMAND);
+    static final List<Command> COMMANDS = List.of(MessagesCommand.COMMAND, HistoryCommand.COMMAND,
+            ActionCommand.REDRIVE, ActionCommand.ARCHIVE);
 
     /** The time window options of a listing: see {@link Window}. */
     static final String WINDOW = """
