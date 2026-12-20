@@ -1158,7 +1158,7 @@ class MainLayoutTest {
             assertThat(fields.getFirst().getValue()).isEqualTo(LocalDateTime.ofInstant(now.minus(Duration.ofHours(1)), app.zone));
             assertThat(fields.getLast().getValue()).isEqualTo(LocalDateTime.ofInstant(now, app.zone));
             assertThat(select("range").getValue()).as("shared by both tabs").isEqualTo(Duration.ofHours(1));
-            if (i <= 2) verify(browser).page(eq("dead"), argThat(q -> now.equals(q.to())
+            if (i <= 2) verify(browser).page(eq("dead"), argThat(q -> now.equals(q.to()) && q.untilNow()
                     && now.minus(Duration.ofHours(1)).equals(q.from())), startsAt(Map.of()));
             else verify(history).page(eq("dead"), eq(now.minus(Duration.ofHours(1))), eq(now), any(), any(), any(), eq(0));
         }
@@ -1186,6 +1186,8 @@ class MainLayoutTest {
     }
 
     @Test void clientEditedEndStaysFixedAcrossSearchesAndTabChanges() {
+        // Until To is edited, the search follows the current time, so timestamp-tolerance never bounds it.
+        verify(browser, atLeastOnce()).index(eq("dead"), argThat(DlqBrowser.Search::untilNow), isNull());
         var to = find(app, DateTimePicker.class).getLast();
         var old = to.getValue();
         var fixed = old.minusMinutes(10);
@@ -1193,6 +1195,8 @@ class MainLayoutTest {
         ComponentUtil.fireEvent(to, new ComponentValueChangeEvent<>(to, to, old, true));
         refresh().click();
         assertThat(to.getValue()).isEqualTo(fixed);
+        verify(browser, atLeastOnce()).index(eq("dead"), argThat(q -> !q.untilNow() && q.to().equals(fixed.atZone(app.zone).toInstant())),
+                isNull());
         find(app, Tabs.class).getFirst().setSelectedIndex(1);
         refresh().click();
         assertThat(find(app, DateTimePicker.class).getLast().getValue()).isEqualTo(fixed);
@@ -1409,6 +1413,16 @@ class MainLayoutTest {
         assertThat(find(app, Pager.class)).isEmpty();
         verify(browser, never()).page(any(), any(), any(DlqBrowser.Bounds.class));
         assertThat(messages.idle()).isTrue();
+        assertThat(find(app, Span.class)).extracting(Span::getText).noneMatch(t -> t.startsWith("Read each partition"));
+
+        // A count that timestamp-tolerance cut short says so.
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(new DlqBrowser.Index(List.of(Map.of()), 0, Map.of(),
+                null, Set.of(), Map.of(0, 5L), Map.of(0, 5L), FROM));
+        app.refresh();
+        assertThat(find(app, Span.class)).extracting(Span::getText).contains(
+                DlqBrowser.cutNote(FROM, app::time));
+        when(browser.index(eq("dead"), any(), isNull())).thenReturn(partial);
+        app.refresh();
 
         // A failed continuation keeps the count and the button; trying again continues.
         when(browser.index(eq("dead"), any(), eq(partial)))

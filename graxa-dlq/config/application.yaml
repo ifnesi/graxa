@@ -57,6 +57,11 @@ graxa-dlq:
                 SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                 UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED, OUTPUT_TOO_LARGE]
       value-format: auto                    # Pretty view: auto (XML or JSON, whichever the value is) | xml | json | text
+      # Optional, off by default: a search stops each partition at its first record stamped after
+      # To plus this, instead of reading to the end. Safe when the writer stamps records about when
+      # it writes them (graxa-convert, a share group); never for Kafka Connect's DLQ, which keeps the
+      # original record's time. README: "Searching a busy DLQ".
+      # timestamp-tolerance: 5m
       # The ONLY topics it can re-drive to: graxa-convert's inputs, e.g.
       # [logistics.shipment-events.xml, payments.credit-transfers.xml]. The app's Kafka
       # principal also needs Write on each one.

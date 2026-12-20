@@ -7,7 +7,10 @@ import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.record.TimestampType;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.*;
 
 import static io.graxa.dlq.DlqMessage.Location;
@@ -213,6 +216,169 @@ class DlqBrowserTest {
         c.updateBeginningOffsets(Map.of(a, 1L, b, 0L));
         c.updateEndOffsets(Map.of(a, 5L, b, 2L));
         return c;
+    }
+
+    // timestamp-tolerance: partition 0 stamped 10, 44, 38, 40, 45, 46, 30, 50 (offsets 0-7). The range
+    // ends at 40; with 5 the scan stops before offset 5, the first record stamped after 45.
+    private static final long[] LATE = {10, 44, 38, 40, 45, 46, 30, 50};
+    private int cutoffLookups;
+
+    private final List<Long> stamped = new ArrayList<>();
+    private long now;
+    private Long lookupAt;   // set: the cutoff lookup answers this offset
+
+    private DlqBrowser tolerant(Duration tolerance, long now, int scan, long... timestamps) {
+        var dlq = new DlqProperties.Dlq(DLQ.topic(), DLQ.errorHeaderPrefix(), DLQ.reasons(), DLQ.valueFormat(),
+                DLQ.allowedTargets(), null, false, tolerance);
+        var settings = config(10, scan);
+        when(settings.dlqs()).thenReturn(List.of(dlq));
+        stamped.clear();
+        for (long t : timestamps) stamped.add(t);
+        this.now = now;
+        var clock = new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return Instant.ofEpochMilli(DlqBrowserTest.this.now); }
+        };
+        return new DlqBrowser(settings, new ConsumerPool(1, this::timed), audit, access, clock);
+    }
+
+    /**
+     * One partition stamped as {@link #stamped}, which a test may append to; offsetsForTimes as Kafka's:
+     * the first offset stamped at or after the time, else none.
+     */
+    private MockConsumer<byte[], byte[]> timed() {
+        var c = new MockConsumer<byte[], byte[]>("earliest") {
+            @Override public void assign(Collection<TopicPartition> partitions) {
+                super.assign(partitions);
+                for (int i = 0; i < stamped.size(); i++) addRecord(message(0, i, stamped.get(i), "input").record());
+                updateEndOffsets(Map.of(a, (long) stamped.size()));
+            }
+
+            @Override public Map<TopicPartition, OffsetAndTimestamp> offsetsForTimes(Map<TopicPartition, Long> times) {
+                long time = times.get(a);
+                if (time != FROM.toEpochMilli()) cutoffLookups++;
+                var found = new HashMap<TopicPartition, OffsetAndTimestamp>();
+                if (time != FROM.toEpochMilli() && lookupAt != null) found.put(a, new OffsetAndTimestamp(lookupAt, time));
+                for (int i = 0; i < stamped.size() && !found.containsKey(a); i++)
+                    if (stamped.get(i) >= time) found.put(a, new OffsetAndTimestamp(i, stamped.get(i)));
+                if (!found.containsKey(a)) found.put(a, null);
+                return found;
+            }
+        };
+        c.updatePartitions("dead", List.of(new PartitionInfo("dead", 0, null, null, null)));
+        c.updateBeginningOffsets(Map.of(a, 0L));
+        return c;
+    }
+
+    private static List<Long> times(DlqBrowser reader, DlqBrowser.Index index) {
+        var times = new ArrayList<Long>();
+        for (int p = 0; p < index.starts().size() && index.total() > 0; p++)
+            reader.page("dead", ALL_TIME, index.bounds(p)).messages().forEach(m -> times.add(m.record().timestamp()));
+        return times;
+    }
+
+    private static final DlqBrowser.Search ALL_TIME = new DlqBrowser.Search(FROM, TO, null, null, null);
+
+    @Test void withoutAToleranceTheScanReadsToTheEnd() {
+        var reader = tolerant(null, 1000, 100, LATE);
+        var index = reader.index("dead", ALL_TIME, null);
+        assertThat(index.total()).isEqualTo(4);   // 10, 38, 40 and the late 30
+        assertThat(index.cutoff()).isNull();
+        assertThat(index.cutAfter()).isNull();
+        assertThat(cutoffLookups).isZero();
+    }
+
+    @Test void aToleranceStopsEachPartitionAtItsFirstRecordStampedAfterTheEndPlusTheTolerance() {
+        var reader = tolerant(Duration.ofMillis(5), 1000, 100, LATE);
+        var index = reader.index("dead", ALL_TIME, null);
+        // 38 (late, within 5) and 40 (= to) count; 45 (= to + 5) is read but out of range; 30, after 46, is missed.
+        assertThat(index.complete()).isTrue();
+        assertThat(index.total()).isEqualTo(3);
+        assertThat(index.cutoff()).isEqualTo(Map.of(0, 5L));
+        assertThat(index.ends()).isEqualTo(Map.of(0, 5L));
+        assertThat(index.cutAfter()).isEqualTo(Instant.ofEpochMilli(45));
+        assertThat(times(reader, index)).containsExactly(10L, 38L, 40L);
+        assertThat(reader.page("dead", ALL_TIME, Map.of()).messages()).extracting(m -> m.record().timestamp())
+                .as("an uncounted page stops there too").containsExactly(10L, 38L, 40L);
+
+        var zero = tolerant(Duration.ZERO, 1000, 100, LATE).index("dead", ALL_TIME, null);
+        assertThat(zero.cutoff()).as("0 is a bound, not unset").isEqualTo(Map.of(0, 1L));
+        assertThat(zero.total()).isEqualTo(1);
+        assertThat(zero.cutAfter()).isEqualTo(TO);
+    }
+
+    @Test void theBoundIsReportedOnlyWhenItCutsAndIsSkippedWhileTheEndIsStillToCome() {
+        var none = tolerant(Duration.ofMillis(5), 1000, 100, 10, 20, 40).index("dead", ALL_TIME, null);
+        assertThat(none.cutoff()).as("clamped to the end").isEqualTo(Map.of(0, 3L));
+        assertThat(none.cutAfter()).isNull();
+        assertThat(none.total()).isEqualTo(3);
+
+        cutoffLookups = 0;
+        var future = tolerant(Duration.ofMillis(5), 44, 100, LATE).index("dead", ALL_TIME, null);
+        assertThat(future.cutoff()).as("to + tolerance is still to come").isNull();
+        assertThat(future.total()).isEqualTo(4);
+        assertThat(cutoffLookups).isZero();
+
+        var huge = tolerant(Duration.ofSeconds(Long.MAX_VALUE), 1000, 100, LATE).index("dead", ALL_TIME, null);
+        assertThat(huge.cutoff()).as("past the longest timestamp: no bound").isNull();
+        assertThat(huge.total()).isEqualTo(4);
+
+        var early = new DlqBrowser.Search(Instant.ofEpochMilli(-100), Instant.ofEpochMilli(-50), null, null, null);
+        var negative = tolerant(Duration.ofMillis(5), 1000, 100, LATE).index("dead", early, null);
+        assertThat(negative.cutoff()).as("a lookup before 0 starts at 0").isEqualTo(Map.of(0, 0L));
+        assertThat(negative.total()).isZero();
+    }
+
+    @Test void aWindowUpToNowIsNeverBoundedEvenWithZeroTolerance() {
+        // The caller took "now" as To a moment before the browser read its clock.
+        var upToNow = new DlqBrowser.Search(FROM, TO, null, null, null, DlqBrowser.StatusFilter.ALL, true);
+        var index = tolerant(Duration.ZERO, TO.toEpochMilli() + 1, 100, LATE).index("dead", upToNow, null);
+        assertThat(index.cutoff()).isNull();
+        assertThat(index.total()).isEqualTo(4);
+        assertThat(cutoffLookups).isZero();
+    }
+
+    @Test void aLookupPastTheCapturedEndIsClampedToIt() {
+        lookupAt = 7L;   // records appended between the end offsets and the lookup
+        var index = tolerant(Duration.ofMillis(5), 1000, 100, 10, 20, 40).index("dead", ALL_TIME, null);
+        assertThat(index.cutoff()).isEqualTo(Map.of(0, 3L));
+        assertThat(index.ends()).isEqualTo(Map.of(0, 3L));
+        assertThat(index.cutAfter()).as("the bound did not cut").isNull();
+        assertThat(index.total()).isEqualTo(3);
+    }
+
+    @Test void countMoreKeepsTheFirstCountsBoundWhenAnInRangeRecordIsAppended() {
+        // No record stamped after 45 yet: the bound is the captured end, offset 3.
+        var reader = tolerant(Duration.ofMillis(5), 1000, 2, 10, 20, 40);
+        var index = reader.index("dead", ALL_TIME, null);
+        assertThat(index.complete()).isFalse();
+        assertThat(index.cutoff()).isEqualTo(Map.of(0, 3L));
+        int lookups = cutoffLookups;
+        // A record stamped inside the window is appended: a bound computed again would take it.
+        stamped.add(39L);
+        while (!index.complete()) {
+            index = reader.index("dead", ALL_TIME, index);
+            assertThat(index.ends()).allSatisfy((p, end) -> assertThat(end).isLessThanOrEqualTo(3L));
+        }
+        assertThat(cutoffLookups).as("a resumed count reuses the bound").isEqualTo(lookups);
+        assertThat(index.cutoff()).isEqualTo(Map.of(0, 3L));
+        assertThat(index.total()).isEqualTo(3);
+        assertThat(times(reader, index)).containsExactly(10L, 20L, 40L);
+    }
+
+    @Test void aCountStartedBeforeTheEndPlusTheToleranceStaysUnboundedAfterIt() {
+        var reader = tolerant(Duration.ofMillis(5), 44, 2, LATE);   // 40 + 5 is still to come
+        var index = reader.index("dead", ALL_TIME, null);
+        assertThat(index.complete()).isFalse();
+        assertThat(index.cutoff()).isNull();
+        now = 1000;   // the window is now in the past
+        stamped.add(39L);
+        while (!index.complete()) index = reader.index("dead", ALL_TIME, index);
+        assertThat(cutoffLookups).isZero();
+        assertThat(index.cutoff()).isNull();
+        assertThat(index.cutAfter()).isNull();
+        assertThat(index.total()).as("10, 38, 40, the late 30 and the appended 39").isEqualTo(5);
     }
 
     @Test void sourceChoicesIncludeFilteredOutRecordsInTheScan() {

@@ -171,7 +171,8 @@ public final class Cli {
     }
 
     /** The time window of a listing: {@code --last}, or {@code --from} / {@code --to}, else {@code ui.default-range} up to now. */
-    record Window(Instant from, Instant to) {
+    /** untilNow: the window ends at the current time (--last, or no --to). */
+    record Window(Instant from, Instant to, boolean untilNow) {
         private static final Pattern LAST = Pattern.compile("(\\d+)([mhd])");
 
         /** Both ends as Kafka timestamps (epoch milliseconds), or a usage error. */
@@ -199,7 +200,7 @@ public final class Cli {
                         case "h" -> Duration.ofHours(n);
                         default -> Duration.ofDays(n);
                     };
-                    return new Window(now.minus(length), now);
+                    return new Window(now.minus(length), now, true);
                 } catch (NumberFormatException | ArithmeticException | DateTimeException tooLong) {
                     throw new UsageException("--last: too long");
                 }
@@ -212,7 +213,7 @@ public final class Cli {
                 throw new UsageException("The time window is out of range");
             }
             if (start.isAfter(end)) throw new UsageException("--from is after --to");
-            return new Window(start, end);
+            return new Window(start, end, to == null);
         }
 
         /** An ISO-8601 instant (2026-12-20T10:00:00Z), else a local date-time in {@code zone} (2026-12-20T10:00). */

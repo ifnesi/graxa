@@ -197,6 +197,7 @@ dlq:
                     SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                     UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED, OUTPUT_TOO_LARGE]
           value-format: auto
+          timestamp-tolerance: 5m   # optional: graxa-dlq README, "Searching a busy DLQ"
           allowed-targets: [payments.credit-transfers.xml]
 ```
 

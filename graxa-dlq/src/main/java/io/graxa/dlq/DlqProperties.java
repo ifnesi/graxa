@@ -132,11 +132,14 @@ public record DlqProperties(
      * reasons describe optional extra details, such as graxa-convert's {@code __dlq.graxa.errors.*}.
      * shareGroup: the broker wrote it for a share group, so the original is read from the source
      * topic (the broker drops its headers, and copies key and value only if configured to).
+     * timestampTolerance: how much older than the records before it a record may be stamped. Set, a
+     * search stops each partition at its first record stamped after the range's end plus this, instead
+     * of reading to the end (unset: exact, read to the end).
      */
     public record Dlq(@NotBlank String topic, @Pattern(regexp = ".*\\S.*") String errorHeaderPrefix,
                       @NotNull List<@NotBlank String> reasons,
                       ValueFormat valueFormat, @NotNull @UniqueElements List<@NotBlank String> allowedTargets,
-                      @NotBlank String sourceHeaderPrefix, boolean shareGroup) {
+                      @NotBlank String sourceHeaderPrefix, boolean shareGroup, Duration timestampTolerance) {
         /**
          * Source topic, partition, offset, group and delivery count: the header names of Kafka's
          * share group (Queues for Kafka) dead-letter queues, which graxa-convert also writes.
@@ -155,6 +158,14 @@ public record DlqProperties(
                    ValueFormat valueFormat, List<String> allowedTargets) {
             this(topic, errorHeaderPrefix, reasons, valueFormat, allowedTargets, null, false);
         }
+
+        public Dlq(String topic, String errorHeaderPrefix, List<String> reasons, ValueFormat valueFormat,
+                   List<String> allowedTargets, String sourceHeaderPrefix, boolean shareGroup) {
+            this(topic, errorHeaderPrefix, reasons, valueFormat, allowedTargets, sourceHeaderPrefix, shareGroup, null);
+        }
+
+        @AssertTrue(message = "dlqs.timestamp-tolerance must not be negative")
+        public boolean isTimestampToleranceValid() { return timestampTolerance == null || !timestampTolerance.isNegative(); }
     }
 
     @AssertTrue(message = "dlqs.topic must be unique and disjoint from audit.topic and dlqs.allowed-targets; " +

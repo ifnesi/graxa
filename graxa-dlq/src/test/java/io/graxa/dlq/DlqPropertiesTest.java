@@ -76,9 +76,10 @@ class DlqPropertiesTest {
     private static Stream<String> fields(Class<?> type, String prefix) {
         return Arrays.stream(type.getRecordComponents()).flatMap(field -> {
             String key = prefix + field.getName().replaceAll("([A-Z])", "-$1").toLowerCase(java.util.Locale.ROOT);
-            // Optional settings: a fixed local user, the sign-out link, the ACL hint label,
-            // the source header prefix (default __dlq.errors.), the optional detail headers and reasons, and share-group.
-            if (List.of("localUser", "logoutUrl", "kafka", "sourceHeaderPrefix", "errorHeaderPrefix", "reasons", "valueFormat", "shareGroup").contains(field.getName())) return Stream.empty();
+            // Optional settings: a fixed local user, the sign-out link, the source header prefix (default
+            // __dlq.errors.), the optional detail headers and reasons, share-group and timestamp-tolerance.
+            if (List.of("localUser", "logoutUrl", "sourceHeaderPrefix", "errorHeaderPrefix", "reasons", "valueFormat",
+                    "shareGroup", "timestampTolerance").contains(field.getName())) return Stream.empty();
             if (field.getType().isRecord()) return fields(field.getType(), key + ".");
             if (field.getName().equals("dlqs")) return fields(DlqProperties.Dlq.class, key + "[0].");
             return Stream.of(key);
@@ -162,6 +163,23 @@ class DlqPropertiesTest {
         values.setProperty("graxa-dlq.dlqs[1].topic", "other");
         values.setProperty(targets, "other");
         rejects(values, "allowed-targets");
+    }
+
+    @Test void timestampToleranceIsOptionalZeroIsABoundAndNegativeIsRejected() {
+        runner(example()).run(c -> assertThat(c.getBean(DlqProperties.class).dlqs())
+                .allSatisfy(d -> assertThat(d.timestampTolerance()).isNull()));
+        for (var value : List.of("0", "5m")) {
+            var values = example();
+            values.setProperty("graxa-dlq.dlqs[0].timestamp-tolerance", value);
+            runner(values).run(c -> assertThat(c.getBean(DlqProperties.class).dlqs().getFirst().timestampTolerance())
+                    .isEqualTo(value.equals("0") ? java.time.Duration.ZERO : java.time.Duration.ofMinutes(5)));
+        }
+        var negative = example();
+        negative.setProperty("graxa-dlq.dlqs[0].timestamp-tolerance", "-1s");
+        rejects(negative, "timestamp-tolerance");
+        var invalid = example();
+        invalid.setProperty("graxa-dlq.dlqs[0].timestamp-tolerance", "soon");
+        rejects(invalid, "'soon' is not a valid duration");
     }
 
     @Test void rejectsNonPositiveLimits() {

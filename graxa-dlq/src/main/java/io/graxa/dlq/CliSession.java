@@ -79,7 +79,7 @@ final class CliSession implements AutoCloseable {
             access = new AccessService(admin, config, clock, audit);
             var consumers = new ConsumerPool(config.ui().consumerPoolSize(), () -> KafkaClients.consumer(client));
             opened.push(consumers::close);
-            browser = new DlqBrowser(config, consumers, audit, access);
+            browser = new DlqBrowser(config, consumers, audit, access, clock);
             history = new HistoryService(audit, access, config);
             checkProducer(client, config);
         } catch (RuntimeException failure) {

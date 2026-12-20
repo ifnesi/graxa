@@ -81,8 +81,14 @@ class CliCommandsTest {
         assertThat(lines.get(2)).startsWith("0:2").contains("No write access", "two\\nlines\\u0007");
         assertThat(err.toString(UTF_8)).isEmpty();
         verify(browser).index("dead", new DlqBrowser.Search(Instant.EPOCH, Instant.ofEpochSecond(60), "bad", "input", "key",
-                DlqBrowser.StatusFilter.BLOCKED), null);
+                DlqBrowser.StatusFilter.BLOCKED, false), null);
         verifyNoInteractions(redrive);
+        // A window up to now is never bounded by timestamp-tolerance: --last, or no --to.
+        for (var upToNow : List.of(new String[]{"--last", "15m"}, new String[]{"--from", "1970-01-01T00:00"})) {
+            clearInvocations(browser);
+            assertThat(messages(DLQ, upToNow)).isEqualTo(Cli.OK);
+            verify(browser).index(eq("dead"), argThat(DlqBrowser.Search::untilNow), isNull());
+        }
     }
 
     @Test void messagesJsonKeepsBytesHeadersAndTheAuditEntry() {
@@ -149,6 +155,13 @@ class CliCommandsTest {
         assertThat(err.toString(UTF_8)).isEqualTo("Counted up to 1970-01-01 00:00:00.030 (ui.scan-limit, 1000 records):"
                 + " narrow the window to see the rest.\n");
         verify(browser, never()).page(any(), any(), any(DlqBrowser.Bounds.class));
+        err.reset();
+        when(browser.index(eq("dead"), any(DlqBrowser.Search.class), isNull())).thenReturn(new DlqBrowser.Index(
+                List.of(Map.of()), 0, Map.of(), null, Set.of(), Map.of(0, 5L), Map.of(0, 5L), Instant.ofEpochMilli(45)));
+        assertThat(messages(DLQ)).isEqualTo(Cli.OK);
+        assertThat(err.toString(UTF_8)).isEqualTo("Read each partition up to its first record stamped after"
+                + " 1970-01-01 00:00:00.045 (the end of the range plus timestamp-tolerance): a record written after"
+                + " that one is not counted, even if stamped earlier.\n");
         for (var wrong : List.of(new String[]{"--max", "0"}, new String[]{"--status", "lost"},
                 new String[]{"--last", "1w"}, new String[]{"--last", "1h", "--from", "2026-12-20T10:00"},
                 new String[]{"--from", "2026-12-20T13:00", "--to", "2026-12-20T12:30"}, new String[]{"--from", "noon"},

@@ -209,6 +209,8 @@ abstract class TopicView extends Div {
     final boolean current(long request) { return revision == request; }
     Instant from() { return from.getValue().atZone(app.zone).toInstant(); }
     Instant to() { return to.getValue().atZone(app.zone).toInstant(); }
+    /** To follows the current time: a rolling range, or a To nobody has edited. */
+    boolean untilNow() { return rolling != null || !toEdited; }
 
     /**
      * Before each load except a time-zone redraw: forget what applied to the shown page only

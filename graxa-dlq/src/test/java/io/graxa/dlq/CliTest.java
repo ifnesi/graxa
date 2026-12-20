@@ -91,7 +91,13 @@ class CliTest {
         assertThat(err.toString(UTF_8)).contains("graxa-dlq.kafka.principal was removed in v0.3.0");
     }
 
-    @Test void theQueuesForKafkaConfigOverTheDefaultsReplacesTheirLists() {
+    @Test void aNegativeTimestampToleranceIsAConfigurationError() throws Exception {
+        var negative = file("negative.yaml", "graxa-dlq:\n  dlqs:\n    - topic: graxa.dlq\n      timestamp-tolerance: -5m\n");
+        assertThatThrownBy(() -> CliSession.config(Map.of(), DEFAULTS, negative)).isInstanceOf(Cli.UsageException.class)
+                .hasMessageContaining("timestamp-tolerance must not be negative");
+    }
+
+        @Test void theQueuesForKafkaConfigOverTheDefaultsReplacesTheirLists() {
         var config = CliSession.config(Map.of(), DEFAULTS, Path.of("../queues-for-kafka/application.yaml"));
         assertThat(config.transactionalId()).isEqualTo("graxa-dlq-qfk");
         assertThat(config.audit().topic()).isEqualTo("qfk.dlq-audit");

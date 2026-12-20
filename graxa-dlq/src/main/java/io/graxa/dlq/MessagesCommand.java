@@ -30,7 +30,7 @@ final class MessagesCommand {
         boolean json = options.flag("json");
         var check = session.load(dlq.topic(), err);
         var search = new DlqBrowser.Search(window.from(), window.to(), options.value("reason"),
-                options.value("source-topic"), key, status);
+                options.value("source-topic"), key, status, window.untilNow());
 
         // The web UI's count, then its pages in time order, until --max records.
         var index = session.browser.index(dlq.topic(), search, null);
@@ -61,6 +61,7 @@ final class MessagesCommand {
         if (!index.complete())
             err.println("Counted up to " + session.time(index.scannedUpTo()) + " (ui.scan-limit, "
                     + session.config.ui().scanLimit() + " records): narrow the window to see the rest.");
+        if (index.cutAfter() != null) err.println(DlqBrowser.cutNote(index.cutAfter(), session::time));
         return Cli.OK;
     }
 

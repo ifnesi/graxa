@@ -5,8 +5,11 @@ import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.TimeoutException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.*;
 
@@ -45,7 +48,13 @@ class DlqBrowser {
         }
     }
 
-    record Search(Instant from, Instant to, String reason, String source, String keyContains, StatusFilter status) {
+    /** untilNow: {@code to} is the current time (an untouched To, --last, no --to), so no tolerance bounds the scan. */
+    record Search(Instant from, Instant to, String reason, String source, String keyContains, StatusFilter status,
+                  boolean untilNow) {
+        Search(Instant from, Instant to, String reason, String source, String keyContains, StatusFilter status) {
+            this(from, to, reason, source, keyContains, status, false);
+        }
+
         Search(Instant from, Instant to, String reason, String source, String keyContains) {
             this(from, to, reason, source, keyContains, StatusFilter.ALL);
         }
@@ -75,9 +84,17 @@ class DlqBrowser {
      * The pages of a search: where each one starts (just before its first match), how many records
      * match, and where counting stopped. An empty {@code resume} means the count reached the end of
      * the range; otherwise {@code scannedUpTo} is the last record time it examined.
+     * {@code cutoff}: with a DLQ's {@code timestamp-tolerance}, the offset each partition is read to,
+     * fixed by the first count so that "Count more" never reads past it (null: no bound).
+     * {@code cutAfter}: when that bound stopped a partition before its end, the time it is based on.
      */
     record Index(List<Map<Integer, Long>> starts, int total, Map<Integer, Long> resume, Instant scannedUpTo,
-                 Set<String> sources, Map<Integer, Long> ends) {
+                 Set<String> sources, Map<Integer, Long> ends, Map<Integer, Long> cutoff, Instant cutAfter) {
+        Index(List<Map<Integer, Long>> starts, int total, Map<Integer, Long> resume, Instant scannedUpTo,
+              Set<String> sources, Map<Integer, Long> ends) {
+            this(starts, total, resume, scannedUpTo, sources, ends, null, null);
+        }
+
         boolean complete() { return resume.isEmpty(); }
 
         /**
@@ -102,12 +119,19 @@ class DlqBrowser {
 
     private final AuditService audit;
     private final AccessService access;
+    private final Clock clock;
 
     DlqBrowser(DlqProperties config, ConsumerPool consumers, AuditService audit, AccessService access) {
+        this(config, consumers, audit, access, Clock.systemUTC());
+    }
+
+    @Autowired DlqBrowser(DlqProperties config, ConsumerPool consumers, AuditService audit, AccessService access,
+                          Clock clock) {
         this.audit = audit;
         this.access = access;
         this.config = config;
         this.consumers = consumers;
+        this.clock = clock;
     }
 
     Page page(String topic, Search search, Map<Integer, Long> cursor) {
@@ -115,6 +139,7 @@ class DlqBrowser {
         if (search.from().isAfter(search.to())) throw new IllegalArgumentException("Invalid time range");
         return consumers.use(consumer -> {
             var ends = seek(consumer, topic, search, cursor);
+            bound(ends, cutoff(consumer, dlq, search, ends));
             var messages = new ArrayList<DlqMessage>();
             var walk = walk(dlq, search, consumer, ends, config.ui().scanLimit(), (message, before) -> {
                 messages.add(message);
@@ -134,8 +159,7 @@ class DlqBrowser {
         if (search.from().isAfter(search.to())) throw new IllegalArgumentException("Invalid time range");
         return consumers.use(consumer -> {
             var ends = seek(consumer, topic, search, bounds.start());
-            if (bounds.end() != null)
-                ends.replaceAll((p, end) -> Math.min(end, bounds.end().getOrDefault(p.partition(), end)));
+            bound(ends, bounds.end());
             var messages = new ArrayList<DlqMessage>();
             var walk = walk(dlq, search, consumer, ends, Integer.MAX_VALUE, (message, before) -> {
                 messages.add(message);
@@ -165,6 +189,12 @@ class DlqBrowser {
         }
         return consumers.use(consumer -> {
             var ends = seek(consumer, topic, search, previous == null ? Map.of() : previous.resume());
+            // The bound is fixed by the first count: a later one would move with the clock and the end offsets.
+            var cutoff = previous != null ? previous.cutoff() : cutoff(consumer, dlq, search, ends);
+            var cutAfter = previous != null ? previous.cutAfter() : cutoff != null && ends.entrySet().stream()
+                    .anyMatch(e -> cutoff.getOrDefault(e.getKey().partition(), e.getValue()) < e.getValue())
+                    ? cutAfter(dlq, search) : null;
+            bound(ends, cutoff);
             var walk = walk(dlq, search, consumer, ends, config.ui().scanLimit(), (message, before) -> {
                 if (total[0]++ % size == 0) starts.add(before.get());
                 return false;
@@ -177,7 +207,8 @@ class DlqBrowser {
                     counted.merge(p.partition(), end, Math::max);
             });
             if (starts.isEmpty()) starts.add(Map.of());
-            return new Index(List.copyOf(starts), total[0], walk.next(), walk.limit(), Set.copyOf(sources), Map.copyOf(counted));
+            return new Index(List.copyOf(starts), total[0], walk.next(), walk.limit(), Set.copyOf(sources), Map.copyOf(counted),
+                    cutoff, cutAfter);
         });
     }
 
@@ -198,6 +229,50 @@ class DlqBrowser {
         }
         starts.forEach(consumer::seek);
         return ends;
+    }
+
+    /**
+     * With the DLQ's {@code timestamp-tolerance}, the offset each partition is read to: its first
+     * record stamped after {@code to} + tolerance, else its end. Null, read to the end as without a
+     * tolerance: no tolerance, a window up to now, a time past the longest {@code Instant}, or one
+     * still to come.
+     */
+    private Map<Integer, Long> cutoff(Consumer<byte[], byte[]> consumer, DlqProperties.Dlq dlq, Search search,
+                                      Map<TopicPartition, Long> ends) {
+        var after = cutAfter(dlq, search);
+        if (after == null || search.untilNow() || after.toEpochMilli() >= clock.millis()) return null;
+        long first = Math.max(0, after.toEpochMilli() + 1);   // inRange includes to: the first record stamped after it
+        var times = new HashMap<TopicPartition, Long>();
+        ends.keySet().forEach(p -> times.put(p, first));
+        var found = consumer.offsetsForTimes(times);
+        var cutoff = new HashMap<Integer, Long>();
+        ends.forEach((p, end) -> {
+            var at = found.get(p);
+            cutoff.put(p.partition(), at == null ? end : Math.min(end, at.offset()));
+        });
+        return Map.copyOf(cutoff);
+    }
+
+    /** Said under a count that {@code timestamp-tolerance} cut short: what it read, and what it may have missed. */
+    static String cutNote(Instant cutAfter, java.util.function.Function<Instant, String> time) {
+        return "Read each partition up to its first record stamped after " + time.apply(cutAfter)
+                + " (the end of the range plus timestamp-tolerance): a record written after that one is not counted,"
+                + " even if stamped earlier.";
+    }
+
+    /** {@code to} + the DLQ's tolerance, or null: no tolerance, or past the longest timestamp. */
+    private static Instant cutAfter(DlqProperties.Dlq dlq, Search search) {
+        if (dlq.timestampTolerance() == null) return null;
+        try {
+            return Instant.ofEpochMilli(Math.addExact(search.to().toEpochMilli(), dlq.timestampTolerance().toMillis()));
+        } catch (ArithmeticException | DateTimeException tooFar) {
+            return null;
+        }
+    }
+
+    /** Lowers each partition's end to {@code cutoff}'s, if any. */
+    private static void bound(Map<TopicPartition, Long> ends, Map<Integer, Long> cutoff) {
+        if (cutoff != null) ends.replaceAll((p, end) -> Math.min(end, cutoff.getOrDefault(p.partition(), end)));
     }
 
     /** Called for each matching record, with the cursor just before it; returns true to stop. */

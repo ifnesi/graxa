@@ -277,6 +277,9 @@ app Write on it (and Read, for a share group DLQ). Until then the page shows **N
   second after you stop typing, or immediately on Enter.
 - Each new search moves **To** to the current time until you edit it. Your chosen end time
   then stays fixed across searches and tab changes.
+- A search starts exactly at **From**, but reads each partition to its end, because Kafka
+  timestamps need not rise with offsets. For a past window on a busy DLQ, set the DLQ's
+  `timestamp-tolerance` ([Searching a busy DLQ](#searching-a-busy-dlq)).
 - The round arrow (**Refresh**) at the end of the filter bar repeats the search without
   changing a filter and stays on the page you are reading (or the last page, if that one no
   longer exists). Changing a filter or the range starts again at page 1.
@@ -396,7 +399,8 @@ of the range. Each page scans up to the partition end offsets captured
 at the start of that request. The server compares the next timestamp from each
 partition and preserves offset order within a partition. It checks the time
 range on each record, so a late timestamp cannot hide later offsets with earlier
-timestamps. A later page can contain newer messages. The count notes, for each
+timestamps, unless the DLQ sets `timestamp-tolerance` ([Searching a busy
+DLQ](#searching-a-busy-dlq)). A later page can contain newer messages. The count notes, for each
 page, every partition's offset just before the page's first match, and a page
 reads from there to the next page's start (or, on the last page, to where
 counting stopped). So a page opens at its own records, even when they lie past
@@ -655,6 +659,30 @@ Kafka Connect's DLQ, set both prefixes to `__connect.errors.`, as the `connect.d
 [scripts/application-local.yaml](scripts/application-local.yaml) does, and enable
 `errors.deadletterqueue.context.headers.enable` on the connector, as
 [http-logistics.json](../examples/connect/connectors/http-logistics.json) does.
+
+### Searching a busy DLQ
+
+A search starts each partition at its first record stamped at or after **From**. It can't stop
+at **To** the same way: a producer stamps a record when it creates it, so a record written later
+can carry an earlier time. By default a search therefore reads each partition to its end, and
+for a window in the past those later records fill `ui.scan-limit` ("Counted up to ...") although
+none of them can match.
+
+`timestamp-tolerance` on a DLQ (for example `5m`) bounds that: each partition is read up to its
+first record stamped after **To** plus the tolerance. The bound is fixed when the count starts,
+so **Count more** never reads past it. When it stops a partition before its end, the page (under
+the count) and `graxa-dlq.sh messages` (on stderr) say so.
+
+- **The limit:** a record in the window written after a record stamped past **To** plus the
+  tolerance is not counted. A record written late but stamped less than the tolerance before
+  the records around it is counted. A window that follows the current time (a **Last ...**
+  range, an untouched **To**, `--last`, or no `--to`) is never bounded.
+- **Set it only where the writer stamps records about when it writes them:** graxa-convert
+  stamps the failure time, and a share group's broker the time it dead-letters the record.
+- **Never for Kafka Connect's DLQ:** Connect keeps the original record's timestamp, so a
+  backlog or a replay dead-letters records stamped any time before.
+- Unset (the default) reads to the end, exactly. `0` is a bound: no record may be older than
+  the one before it. A negative value stops the start.
 
 ### Limits in the supplied configuration
 

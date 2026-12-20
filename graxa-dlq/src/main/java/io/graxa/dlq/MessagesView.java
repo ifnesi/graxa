@@ -169,7 +169,8 @@ class MessagesView extends TopicView {
                     + Statuses.APP + "."));
             return;
         }
-        if (query == null) query = new DlqBrowser.Search(from(), to(), reason.getValue(), source.getValue(), key.getValue(), status.getValue());
+        if (query == null) query = new DlqBrowser.Search(from(), to(), reason.getValue(), source.getValue(), key.getValue(), status.getValue(),
+                untilNow());
         // A new search or a refresh after an action counts again; moving between pages does not.
         DlqBrowser.Page page = null;
         boolean failed = false;
@@ -228,6 +229,11 @@ class MessagesView extends TopicView {
                 countMore = true;
                 load();
             }));
+        }
+        if (index.cutAfter() != null) {
+            var cut = new Span(DlqBrowser.cutNote(index.cutAfter(), app::time));
+            cut.addClassName("page-note");
+            footer.add(cut);
         }
         if (index.starts().size() > 1) footer.add(new Pager(pageIndex, index.starts().size(), this::go));
     }

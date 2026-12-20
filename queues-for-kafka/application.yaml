@@ -16,4 +16,5 @@ graxa-dlq:
       share-group: true
       reasons: ["Offset rejected by client.", "Offset delivery count exceeded the threshold."]
       value-format: text
+      timestamp-tolerance: 5m               # the broker stamps each record as it writes it
       allowed-targets: [qfk.orders]
