@@ -1,0 +1,201 @@
+package io.graxa.dlq;
+
+import org.apache.kafka.clients.admin.*;
+import org.apache.kafka.clients.consumer.AcknowledgeType;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.KafkaShareConsumer;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.KafkaFuture;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.config.ConfigResource;
+import org.apache.kafka.common.errors.GroupIdNotFoundException;
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
+import org.apache.kafka.common.header.Header;
+import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.ExecutionException;
+
+import static io.graxa.dlq.DlqMessage.Location;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * Pins the KIP-1191 share group DLQ contract to the broker we ship against, then re-drives a
+ * header-only DLQ record from its source topic with the DLQ Manager's own services. Needs
+ * docker-compose's broker (GRAXA_TEST_BOOTSTRAP_SERVERS, default localhost:9092) and finalizes
+ * share.version=2 there: run with -PbrokerTest=true.
+ */
+@Tag("broker")
+class ShareGroupBrokerTest {
+    private static final Duration WAIT = Duration.ofSeconds(60);
+    private final Map<String, Object> client = Map.of("bootstrap.servers",
+            System.getenv().getOrDefault("GRAXA_TEST_BOOTSTRAP_SERVERS", "localhost:9092"));
+    private final String run = UUID.randomUUID().toString().substring(0, 8);
+    private final String source = "qfk-test-" + run;
+    private final String dlqTopic = "dlq.qfk-test-" + run;   // the broker's default DLQ prefix is dlq.
+    private final String auditTopic = "qfk-test-audit-" + run;
+    private final String group = "qfk-test-" + run;
+
+    @Test void rejectedRecordIsDeadLetteredAndReDrivenFromTheSource() throws Exception {
+        try (var admin = Admin.create(client)) {
+            Throwable failure = null;
+            try {
+                setUp(admin);
+                var original = produce();
+                reject();
+                var dead = readOne(dlqTopic, 0);
+                assertThat(dead.key()).isNull();   // copy.record.enable is off: a header-only record
+                assertThat(dead.value()).isNull();
+                assertThat(text(dead.headers())).containsExactlyInAnyOrder(
+                        "__dlq.errors.topic=" + source, "__dlq.errors.partition=0",
+                        "__dlq.errors.offset=" + original.offset(), "__dlq.errors.group=" + group,
+                        "__dlq.errors.delivery.count=1", "__dlq.errors.message=Offset rejected by client.");
+
+                assertThat(redrive(admin, new Location(dead.partition(), dead.offset())))
+                        .isEqualTo(new RedriveService.Result(RedriveService.Outcome.OK, null));
+                var copy = readOne(source, original.offset() + 1);
+                assertThat(copy.offset()).isGreaterThan(original.offset());
+                assertThat(copy.key()).isEqualTo(original.key());
+                assertThat(copy.value()).isEqualTo(original.value());
+                assertThat(text(copy.headers())).containsExactly("trace=t-1");
+            } catch (Throwable t) {
+                failure = t;
+                throw t;
+            } finally {
+                cleanUp(admin, failure);
+            }
+        }
+    }
+
+    private void setUp(Admin admin) throws Exception {
+        admin.updateFeatures(Map.of("share.version", new FeatureUpdate((short) 2, FeatureUpdate.UpgradeType.UPGRADE)),
+                new UpdateFeaturesOptions()).all().get();
+        admin.createTopics(List.of(new NewTopic(source, 1, (short) 1),
+                new NewTopic(dlqTopic, 1, (short) 1).configs(Map.of("errors.deadletterqueue.group.enable", "true")),
+                new NewTopic(auditTopic, 1, (short) 1).configs(Map.of("cleanup.policy", "compact,delete")))).all().get();
+        admin.incrementalAlterConfigs(Map.of(new ConfigResource(ConfigResource.Type.GROUP, group), List.of(
+                new AlterConfigOp(new ConfigEntry("errors.deadletterqueue.topic.name", dlqTopic), AlterConfigOp.OpType.SET),
+                new AlterConfigOp(new ConfigEntry("share.auto.offset.reset", "earliest"), AlterConfigOp.OpType.SET))))
+                .all().get();
+    }
+
+    /**
+     * Removes the group's configs, the group and the topics, each attempted on its own. A cleanup error
+     * fails the test, but never hides the test's own failure: it is added to that as suppressed.
+     */
+    private void cleanUp(Admin admin, Throwable failure) throws Exception {
+        var errors = new ArrayList<Exception>();
+        step(errors, admin.incrementalAlterConfigs(Map.of(new ConfigResource(ConfigResource.Type.GROUP, group), List.of(
+                new AlterConfigOp(new ConfigEntry("errors.deadletterqueue.topic.name", ""), AlterConfigOp.OpType.DELETE),
+                new AlterConfigOp(new ConfigEntry("share.auto.offset.reset", ""), AlterConfigOp.OpType.DELETE))))
+                .all());
+        step(errors, admin.deleteShareGroups(List.of(group)).all());
+        step(errors, admin.deleteTopics(List.of(source, dlqTopic, auditTopic)).all());
+        if (errors.isEmpty()) return;
+        if (failure != null) errors.forEach(failure::addSuppressed);
+        else {
+            errors.subList(1, errors.size()).forEach(errors.getFirst()::addSuppressed);
+            throw errors.getFirst();
+        }
+    }
+
+    /** Waits for one cleanup step; what a run that failed early never created is not an error. */
+    private static void step(List<Exception> errors, KafkaFuture<Void> future) throws InterruptedException {
+        try {
+            future.get();
+        } catch (ExecutionException e) {
+            if (!(e.getCause() instanceof GroupIdNotFoundException || e.getCause() instanceof UnknownTopicOrPartitionException))
+                errors.add(e);
+        }
+    }
+
+    private ConsumerRecord<byte[], byte[]> produce() throws Exception {
+        byte[] key = "order-1".getBytes(UTF_8);
+        byte[] value = "Order #0001".getBytes(UTF_8);
+        try (var producer = new KafkaProducer<>(client, new ByteArraySerializer(), new ByteArraySerializer())) {
+            var headers = new RecordHeaders().add("trace", "t-1".getBytes(UTF_8));
+            var sent = producer.send(new ProducerRecord<>(source, null, key, value, headers)).get();
+            return new ConsumerRecord<>(source, 0, sent.offset(), key, value);
+        }
+    }
+
+    private void reject() {
+        var settings = new HashMap<>(client);
+        settings.put("group.id", group);
+        settings.put("share.acknowledgement.mode", "explicit");
+        try (var chef = new KafkaShareConsumer<>(settings, new ByteArrayDeserializer(), new ByteArrayDeserializer())) {
+            chef.subscribe(List.of(source));
+            var deadline = Instant.now().plus(WAIT);
+            while (Instant.now().isBefore(deadline)) {
+                var records = chef.poll(Duration.ofSeconds(1));
+                if (records.isEmpty()) continue;
+                records.forEach(r -> chef.acknowledge(r, AcknowledgeType.REJECT));
+                chef.commitSync().forEach((partition, error) ->
+                        assertThat(error).as("REJECT of " + partition).isEmpty());
+                return;
+            }
+            throw new AssertionError("The share consumer got no record");
+        }
+    }
+
+    private ConsumerRecord<byte[], byte[]> readOne(String topic, long from) {
+        try (var consumer = consumer()) {
+            var partition = new TopicPartition(topic, 0);
+            consumer.assign(List.of(partition));
+            consumer.seek(partition, from);
+            var deadline = Instant.now().plus(WAIT);
+            while (Instant.now().isBefore(deadline)) {
+                var records = consumer.poll(Duration.ofSeconds(1));
+                if (!records.isEmpty()) return records.iterator().next();
+            }
+            throw new AssertionError("No record in " + topic + " from offset " + from);
+        }
+    }
+
+    private RedriveService.Result redrive(Admin admin, Location location) throws Exception {
+        var config = mock(DlqProperties.class);
+        var ui = mock(DlqProperties.Ui.class);
+        when(ui.pageSize()).thenReturn(10);
+        when(config.ui()).thenReturn(ui);
+        when(config.dlqs()).thenReturn(List.of(new DlqProperties.Dlq(dlqTopic, null, List.of(),
+                DlqProperties.ValueFormat.TEXT, List.of(source), null, true)));
+        when(config.audit()).thenReturn(new DlqProperties.Audit(auditTopic, Duration.ofDays(1), Duration.ofHours(1)));
+        when(config.transactionalId()).thenReturn("graxa-dlq-test-" + run);
+        var clock = Clock.systemUTC();
+        var audit = new AuditService(config.audit(), clock, consumer());
+        var access = new AccessService(admin, config, clock, audit);
+        var pool = new ConsumerPool(1, this::consumer);
+        var browser = new DlqBrowser(config, pool, audit, access);
+        var service = new RedriveService(config, audit, access, browser, clock, () -> new KafkaProducer<>(
+                KafkaClients.producerSettings(client, config), new ByteArraySerializer(), new ByteArraySerializer()));
+        try {
+            return service.redrive(dlqTopic, List.of(location), false, "tester").get(location);
+        } finally {
+            service.close();
+            pool.close();
+            audit.stop();
+        }
+    }
+
+    private KafkaConsumer<byte[], byte[]> consumer() {
+        return new KafkaConsumer<>(KafkaClients.consumerSettings(client), new ByteArrayDeserializer(), new ByteArrayDeserializer());
+    }
+
+    private static List<String> text(Iterable<Header> headers) {
+        var all = new ArrayList<String>();
+        headers.forEach(h -> all.add(h.key() + "=" + new String(h.value(), UTF_8)));
+        return all;
+    }
+}

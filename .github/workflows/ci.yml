@@ -19,14 +19,14 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Start Kafka and Schema Registry (graxa-smt registryTest uses them)
+      - name: Start Kafka and Schema Registry (graxa-smt registryTest and graxa-dlq brokerTest use them)
         run: |
           docker compose up -d broker schema-registry   # waits for image pulls; the timeout covers readiness
           if ! timeout 180 sh -c 'until curl -fs http://localhost:8081/subjects >/dev/null; do sleep 2; done'; then
             docker compose logs broker schema-registry
             exit 1
           fi
-      - run: ./gradlew --no-daemon check
+      - run: ./gradlew --no-daemon check -PbrokerTest=true
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

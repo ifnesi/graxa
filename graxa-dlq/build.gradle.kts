@@ -20,7 +20,22 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-tasks.test { useJUnitPlatform() }
+// Offline: everything except the test against a real broker (it finalizes the broker's share.version=2).
+tasks.test { useJUnitPlatform { excludeTags("broker") } }
+
+// Needs docker-compose's broker (GRAXA_TEST_BOOTSTRAP_SERVERS, default localhost:9092). Runs in check
+// only with -PbrokerTest=true (CI), so a local check never changes a developer's broker.
+val brokerTest = tasks.register<Test>("brokerTest") {
+    description = "Runs the share group DLQ test against the docker-compose broker."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("broker") }
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+    shouldRunAfter(tasks.test)
+}
+if (providers.gradleProperty("brokerTest").orNull == "true") tasks.check { dependsOn(brokerTest) }
 
 springBoot { buildInfo() }
 
