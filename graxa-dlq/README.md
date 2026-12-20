@@ -304,8 +304,6 @@ alive.
   limit of its own, so every counted record can be opened.
 - **History** filters the audit records the app already holds in memory, so its total is
   always exact and has no scan limit.
-- **Destination** shows the output the converter selected (the `target.topic` error header).
-  Re-drive sends the original bytes back to the source topic instead.
 - Hover over **Re-driven** to see who re-drove the record and when, and over **Archived** for
   the user, time and note.
 - With no configured targets, one banner explains why re-drive is off. You can still browse,
@@ -591,7 +589,7 @@ disjoint. Selection covers one page per action, subject to both `ui.page-size` a
 
 | Setting | Default | Headers | Needed |
 | --- | --- | --- | --- |
-| `source-header-prefix` | `__dlq.errors.` | `topic`, `partition`, `offset`: where the record came from and where a re-drive goes; `group` and `delivery.count` shown in the message details | `topic` |
+| `source-header-prefix` | `__dlq.errors.` | `topic`, `partition`, `offset`: where the record came from and where a re-drive goes; `group` and `delivery.count` shown in the message details; `message`, the Reason when there is no `reason` header and the error text when there is no `exception.message` | `topic` |
 | `error-header-prefix` | none | `reason`, `exception.message`, `exception.stacktrace`, `target.topic`, `original.timestamp` (graxa-convert also writes `exception.class.name` and `timestamp`, which the app does not show) | no |
 | `redrive-header-prefix` | `__dlq.graxa.redrive.` | `count`, `from`, `by`, `at`, `original.timestamp`, written on re-drive | no |
 | `reasons` | empty | values of the **Reason** filter | no |
@@ -607,10 +605,10 @@ graxa-dlq:
       allowed-targets: [orders]
 ```
 
-Without `error-header-prefix` the **Reason** and **Destination** columns, the Reason filter
-and the Error section of the message details are hidden; browsing, filters by source and
-time, re-drive, archive and the audit trail work as usual. The message details show the
-share group and its delivery count.
+The **Reason** column shows the broker's `__dlq.errors.message` (`Offset rejected by client.` or
+`Offset delivery count exceeded the threshold.`). List those two in `reasons` to filter on them;
+with no `reasons` the Reason filter is hidden. The message details show the share group and its
+delivery count.
 
 ### Limits in the supplied configuration
 

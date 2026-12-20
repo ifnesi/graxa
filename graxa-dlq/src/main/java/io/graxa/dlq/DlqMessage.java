@@ -31,7 +31,16 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record, 
         return "No " + dlq.sourceHeaderPrefix() + "topic header, so the topic it came from (where a re-drive goes) is unknown";
     }
     String sourceHeader(String name) { return header(dlq.sourceHeaderPrefix() + name); }
-    String reason() { return error("reason"); }
+    /** graxa's reason code, else the share group broker's text ({@code __dlq.errors.message}). */
+    String reason() {
+        String code = error("reason");
+        return code != null ? code : sourceHeader("message");
+    }
+    /** The error text: {@code exception.message} under the error prefix (Connect), else {@code __dlq.errors.message}. */
+    String errorMessage() {
+        String text = error("exception.message");
+        return text != null ? text : sourceHeader("message");
+    }
     /** An optional detail header (reason, exception, destination...), or null when the DLQ has none. */
     String error(String name) { return dlq.errorHeaderPrefix() == null ? null : header(dlq.errorHeaderPrefix() + name); }
     String redrive(String name) { return header(dlq.redriveHeaderPrefix() + name); }

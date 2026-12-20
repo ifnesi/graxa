@@ -29,6 +29,7 @@ import org.mockito.ArgumentCaptor;
 import com.vaadin.flow.component.html.Anchor;
 import com.vaadin.flow.component.html.Image;
 import com.vaadin.flow.component.html.Div;
+import com.vaadin.flow.component.details.Details;
 import com.vaadin.flow.component.html.H4;
 import com.vaadin.flow.component.html.H5;
 import com.vaadin.flow.component.html.Pre;
@@ -852,21 +853,22 @@ class MainLayoutTest {
         var headers = new org.apache.kafka.common.header.internals.RecordHeaders()
                 .add("__dlq.errors.topic", "input".getBytes(UTF_8)).add("__dlq.errors.partition", "2".getBytes(UTF_8))
                 .add("__dlq.errors.offset", "9".getBytes(UTF_8)).add("__dlq.errors.group", "workers".getBytes(UTF_8))
-                .add("__dlq.errors.delivery.count", "5".getBytes(UTF_8)).add("app", "kept".getBytes(UTF_8));
+                .add("__dlq.errors.delivery.count", "5".getBytes(UTF_8))
+                .add("__dlq.errors.message", "Offset rejected by client.".getBytes(UTF_8)).add("app", "kept".getBytes(UTF_8));
         var key = "key-q".getBytes(UTF_8);
         var value = "payload".getBytes(UTF_8);
         var message = new DlqMessage(dlq, new ConsumerRecord<>("dead", 0, 1, FROM.toEpochMilli(),
                 org.apache.kafka.common.record.TimestampType.CREATE_TIME, key.length, value.length, key, value,
                 headers, java.util.Optional.empty()));
         assertThat(dlq.reasons()).isEmpty();
-        assertThat(message.reason()).isNull();
+        assertThat(message.reason()).isEqualTo("Offset rejected by client.");
         when(config.dlqs()).thenReturn(List.of(dlq));
         when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(
                 new DlqBrowser.Page(List.of(message), Map.of(), null));
         reload();
         Grid<DlqMessage> grid = activeGrid();
-        assertThat(grid.getColumnByKey("reason").isVisible()).isFalse();
-        assertThat(grid.getColumnByKey("target").isVisible()).isFalse();
+        assertThat(grid.getColumnByKey("reason").isVisible()).isTrue();
+        assertThat(grid.getColumnByKey("target")).isNull();
         assertThat(grid.getColumnByKey("source").isVisible()).isTrue();
         assertThat(find(app, ComboBox.class)).filteredOn(c -> "Reason".equals(c.getLabel()))
                 .hasSize(1).allSatisfy(c -> assertThat(c.isVisible()).isFalse());
@@ -879,6 +881,57 @@ class MainLayoutTest {
         assertThat(target.topic()).isEqualTo("input");
         assertThat(target.headers()).extracting(Header::key).containsExactly("app", "retry.count",
                 "retry.from", "retry.by", "retry.at", "retry.original.timestamp");
+    }
+
+    private static DlqMessage dead(DlqProperties.Dlq dlq, org.apache.kafka.common.header.Headers headers) {
+        var value = "payload".getBytes(UTF_8);
+        return new DlqMessage(dlq, new ConsumerRecord<>("dead", 0, 1, FROM.toEpochMilli(),
+                org.apache.kafka.common.record.TimestampType.CREATE_TIME, -1, value.length, null, value,
+                headers, java.util.Optional.empty()));
+    }
+
+    @Test void errorTextComesFromTheKipMessageOrConnectsOwnHeader() {
+        // graxa-convert: a reason code, and the error text in the KIP's __dlq.errors.message; no stack trace.
+        var graxa = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.", "retry.", List.of("FIELD_MISSING"),
+                DlqProperties.ValueFormat.TEXT, List.of("input"));
+        var converted = dead(graxa, new org.apache.kafka.common.header.internals.RecordHeaders()
+                .add("__dlq.errors.topic", "input".getBytes(UTF_8))
+                .add("__dlq.errors.message", "Order.id: missing".getBytes(UTF_8))
+                .add("__dlq.graxa.errors.reason", "FIELD_MISSING".getBytes(UTF_8)));
+        assertThat(converted.reason()).isEqualTo("FIELD_MISSING");
+        assertThat(converted.errorMessage()).isEqualTo("Order.id: missing");
+        var drawer = new MessageDrawer(app, converted, null, "dead", AVAILABLE);
+        // The Error section: its heading, then its text (not a header value from the tables).
+        var children = drawer.getChildren().toList();
+        int error = children.indexOf(children.stream()
+                .filter(c -> c instanceof H4 h && h.getText().equals("Error")).findFirst().orElseThrow());
+        assertThat(children.get(error + 1)).isInstanceOfSatisfying(Pre.class,
+                pre -> assertThat(pre.getText()).isEqualTo("Order.id: missing"));
+        assertThat(find(drawer, Details.class)).isEmpty();
+
+        // Kafka Connect: both prefixes are __connect.errors.; no reason, its own message and stack trace.
+        var connect = new DlqProperties.Dlq("dead", "__connect.errors.", "retry.", List.of(),
+                DlqProperties.ValueFormat.TEXT, List.of("input"), null, "__connect.errors.");
+        var failed = dead(connect, new org.apache.kafka.common.header.internals.RecordHeaders()
+                .add("__connect.errors.topic", "input".getBytes(UTF_8))
+                .add("__connect.errors.exception.message", "boom".getBytes(UTF_8))
+                .add("__connect.errors.exception.stacktrace", "at Task.put".getBytes(UTF_8)));
+        assertThat(failed.reason()).isNull();
+        assertThat(failed.errorMessage()).isEqualTo("boom");
+        assertThat(find(new MessageDrawer(app, failed, null, "dead", AVAILABLE), Details.class))
+                .extracting(Details::getSummaryText).containsExactly("Stack trace");
+    }
+
+    @Test void longReasonIsShortInTheGridButFilteredOnTheFullText() {
+        String full = "Offset delivery count exceeded the threshold. " + "é".repeat(40);
+        var dlq = new DlqProperties.Dlq("dead", null, "retry.", List.of(full), DlqProperties.ValueFormat.TEXT, List.of("input"));
+        var message = dead(dlq, new org.apache.kafka.common.header.internals.RecordHeaders()
+                .add("__dlq.errors.topic", "input".getBytes(UTF_8)).add("__dlq.errors.message", full.getBytes(UTF_8)));
+        String shown = MessagesView.shortText(message.reason());
+        assertThat(shown).hasSize(MessagesView.REASON_WIDTH).endsWith("…").startsWith(full.substring(0, 59));
+        assertThat(MessagesView.shortText("short")).isEqualTo("short");
+        assertThat(new DlqBrowser.Search(FROM, TO, full, null, null).matches(message)).isTrue();
+        assertThat(new DlqBrowser.Search(FROM, TO, shown, null, null).matches(message)).isFalse();
     }
 
     @Test @SuppressWarnings("unchecked")

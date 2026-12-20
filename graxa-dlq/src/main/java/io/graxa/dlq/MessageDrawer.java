@@ -56,11 +56,14 @@ class MessageDrawer extends Div {
         var buttons = new Div(drive, change);
         buttons.addClassName("drawer-buttons");
         add(buttons);
-        String error = message.error("exception.message");
+        String error = message.errorMessage();
+        if (error != null && error.equals(message.reason())) error = null;   // already shown as the Reason
         String trace = message.error("exception.stacktrace");
-        // A share group (Queues for Kafka) DLQ record says only where it came from: no error section.
-        if (error != null || trace != null)
-            add(new Hr(), new H4("Error"), new Pre(value(error)), new Details("Stack trace", new Pre(value(trace))));
+        if (error != null || trace != null) {
+            add(new Hr(), new H4("Error"));
+            if (error != null) add(new Pre(error));
+            if (trace != null) add(new Details("Stack trace", new Pre(trace)));
+        }
         add(new Hr(), new H4("Message"));
         content(message, app.config.ui());
         add(new Hr(), new H4("Headers"));
