@@ -6,6 +6,8 @@ order. A rejected order, or one released until it reaches the delivery limit, go
 group's dead-letter queue (KIP-1191). The [Gx DLQ Manager](../graxa-dlq/README.md) shows why each
 order failed and re-drives it to the kitchen.
 
+![Queues for Kafka demo: a waiter sends three orders to qfk.orders; Chef-1, in the share group qfk-chefs, accepts one, rejects one and releases the third until the delivery limit of 3, so the broker writes two records to dlq.qfk.orders; the Gx DLQ Manager shows both with the broker's reason, opens one with the original read from qfk.orders, its group and deliveries, and re-drives both; Chef-1 gets them again as new records with delivery 1 and accepts them, and History shows each re-drive](../docs/qfk-demo.gif)
+
 | Service | What it is |
 | --- | --- |
 | `qfk-broker` | Confluent Platform 8.4 (Kafka 4.4), one node. From the host: `localhost:9192` |

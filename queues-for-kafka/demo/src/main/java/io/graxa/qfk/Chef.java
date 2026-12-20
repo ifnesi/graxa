@@ -44,28 +44,28 @@ public final class Chef {
             consumer.subscribe(List.of(Kitchen.ORDERS));
             System.out.printf("%s takes orders from %s (share group %s).%n%n", name, Kitchen.ORDERS, Kitchen.CHEFS);
             while (true) {
-                var records = consumer.poll(Duration.ofSeconds(1));
-                if (records.isEmpty()) continue;
-                // max.poll.records=1: one order per poll.
-                var order = records.iterator().next();
-                System.out.printf("%s got %s (partition %d, offset %d, delivery %d)%n", name, order.value(),
-                        order.partition(), order.offset(), order.deliveryCount().orElse((short) 0));
-                var answer = ask(input);
-                if (answer == null) return;
-                consumer.acknowledge(order, answer);
-                // A slow answer can outlive the record lock: the order then went back to the queue.
-                var errors = consumer.commitSync().values().stream().flatMap(Optional::stream).toList();
-                if (!errors.isEmpty()) {
-                    System.out.printf("Not saved: %s. If the lock expired, the order is back in the queue.%n%n",
-                            errors.getFirst().getMessage());
-                    continue;
+                // max.poll.records=1 is a hint: a poll can return a whole batch, such as two re-driven orders
+                // written in one transaction, and explicit mode needs every one acknowledged before the next poll.
+                for (var order : consumer.poll(Duration.ofSeconds(1))) {
+                    System.out.printf("%s got %s (partition %d, offset %d, delivery %d)%n", name, order.value(),
+                            order.partition(), order.offset(), order.deliveryCount().orElse((short) 0));
+                    var answer = ask(input);
+                    if (answer == null) return;
+                    consumer.acknowledge(order, answer);
+                    // A slow answer can outlive the record lock, also for the later orders of a batch.
+                    var error = consumer.commitSync().values().stream().flatMap(Optional::stream).findFirst();
+                    if (error.isPresent()) {
+                        System.out.printf("Not saved: %s. If the lock expired, the order went back to the queue,"
+                                + " or to the dead-letter queue on its last delivery.%n%n", error.get().getMessage());
+                        continue;
+                    }
+                    System.out.println(switch (answer) {
+                        case REJECT -> "Rejected: the broker sends it to the dead-letter queue.";
+                        case RELEASE -> "Released: back in the queue for any chef (the broker dead-letters it at the delivery limit).";
+                        default -> "Accepted: being prepared.";
+                    });
+                    System.out.println();
                 }
-                System.out.println(switch (answer) {
-                    case REJECT -> "Rejected: the broker sends it to the dead-letter queue.";
-                    case RELEASE -> "Released: back in the queue for any chef (the broker dead-letters it at the delivery limit).";
-                    default -> "Accepted: being prepared.";
-                });
-                System.out.println();
             }
         }
     }

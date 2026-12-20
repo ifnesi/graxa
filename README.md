@@ -16,9 +16,9 @@ samples or XSD), register it, and add a few lines to [`routes.yaml`](examples/ro
 
 ![Graxa overview. graxa-convert, a Kafka Streams app, turns XML from input topics into Avro using Schema Registry and sends failures to the graxa.dlq topic. graxa-smt is an SMT that runs inside any Kafka Connect source or sink connector; sink failures can go to a Connect DLQ topic, source failures are skipped. graxa-dlq, a web app, browses both DLQs, re-drives records to the input topics and audits every action in graxa.dlq-audit](docs/architecture.svg)
 
-The Gx DLQ Manager in the [demo](#quick-start): a failed record found, inspected, re-driven and audited (100 s):
+The Gx DLQ Manager in the [demo](#quick-start): a failed record found, inspected, re-driven and audited (105 s):
 
-![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the copy is back on the XML topic, fails again, and every action shows in History and in the graxa.dlq-audit topic](docs/graxa-dlq-demo.gif)
+![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the unchanged copy is back on the XML topic, fails again and lands as a new DLQ record, the first one shows Re-drives 1, and every action shows in History and in the graxa.dlq-audit topic](docs/graxa-dlq-demo.gif)
 
 ## Documentation
 

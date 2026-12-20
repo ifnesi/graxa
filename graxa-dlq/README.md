@@ -10,7 +10,7 @@ It was built for [graxa-convert](../graxa-convert/README.md)'s dead-letter queue
 header prefixes, reason codes and value format are configured per DLQ, so it can manage
 any DLQ whose records carry the source topic, partition and offset in headers.
 
-![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the copy is back on the XML topic, fails again, and every action shows in History and in the graxa.dlq-audit topic](../docs/graxa-dlq-demo.gif)
+![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the unchanged copy is back on the XML topic, fails again and lands as a new DLQ record, the first one shows Re-drives 1, and every action shows in History and in the graxa.dlq-audit topic](../docs/graxa-dlq-demo.gif)
 
 How a failed message reaches the DLQ and comes back:
 
