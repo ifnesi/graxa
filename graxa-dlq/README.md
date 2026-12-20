@@ -12,7 +12,7 @@ any DLQ whose records carry the source topic, partition and offset in headers, s
 Kafka Connect's and those of [Kafka share groups](#share-group-dlqs-queues-for-kafka)
 (Queues for Kafka).
 
-![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the unchanged copy is back on the XML topic, fails again and lands as a new DLQ record, the first one shows Re-drives 1, History shows the latest action per DLQ record, and the graxa.dlq-audit topic records each one](../docs/graxa-dlq-demo.gif)
+![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq as headers naming the input record and the reason; the Gx DLQ Manager filters by reason and source, opens the record (error, the original XML read from its input topic, headers) and re-drives it; the original is back on the XML topic, fails again and lands as a new DLQ record, the first one shows Re-drives 1, History shows the latest action per DLQ record, and the graxa.dlq-audit topic records each one](../docs/graxa-dlq-demo.gif)
 
 How a failed message reaches the DLQ and comes back:
 
