@@ -128,6 +128,27 @@ class DlqBrowserTest {
         assertThat(originals.get(duplicate.location())).isSameAs(originals.get(found.location()));
     }
 
+    @Test void originalsOfAnUnreadableSourceGoToTheFailureHandlerOrFailTheCall() {
+        var c = new MockConsumer<byte[], byte[]>("earliest") {
+            @Override public void assign(Collection<TopicPartition> partitions) {
+                throw new org.apache.kafka.common.errors.TopicAuthorizationException(Set.of("input"));
+            }
+        };
+        when(access.snapshot()).thenReturn(shareCheck());
+        var reader = new DlqBrowser(config, new ConsumerPool(1, () -> c), audit, access);
+        var found = share(0, "input", 3);
+        var duplicate = share(1, "input", 3);
+        var failed = new ArrayList<List<DlqMessage.Location>>();
+        assertThat(reader.originals(List.of(found, duplicate), (topic, records, failure) -> {
+            assertThat(topic).isEqualTo("input");
+            failed.add(records);
+        })).isEmpty();
+        assertThat(failed).singleElement().satisfies(records ->
+                assertThat(records).containsExactlyInAnyOrder(found.location(), duplicate.location()));
+        assertThatThrownBy(() -> reader.originals(List.of(found)))
+                .isInstanceOf(org.apache.kafka.common.errors.TopicAuthorizationException.class);
+    }
+
     /** input: readable from offset 3; locked: Write only; other: readable but not an allowed target. */
     private static AccessService.Snapshot shareCheck() {
         var full = new AccessService.Permission(false, true, true, true);

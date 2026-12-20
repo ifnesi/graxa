@@ -35,7 +35,18 @@ class HistoryService {
         var dlq = config.dlq(topic);
         int size = config.ui().pageSize();
         var snapshot = access.snapshot();
-        var matching = audit.records().stream()
+        var matching = matching(topic, from, to, user, target, action);
+        return new Result(matching.stream().skip((long) page * size).limit(size)
+                .map(r -> new Row(r, snapshot.availability(topic, r.dlqPartition(), r.dlqOffset()),
+                        !r.redriven() ? null : dlq.allowedTargets().contains(r.targetTopic())
+                                ? snapshot.availability(r.targetTopic(), r.targetPartition(), r.targetOffset())
+                                : Availability.NO_ACCESS))
+                .toList(), matching.size());
+    }
+
+    /** The latest action on each record of {@code topic} that matches the filters, newest first. */
+    List<AuditRecord> matching(String topic, Instant from, Instant to, String user, String target, AuditRecord.Action action) {
+        return audit.records().stream()
                 .filter(r -> r.dlqTopic().equals(topic))
                 .filter(r -> !r.actionAt().isBefore(from) && !r.actionAt().isAfter(to))
                 .filter(r -> contains(r.actionBy(), user))
@@ -43,11 +54,5 @@ class HistoryService {
                 .filter(r -> contains(r.targetTopic(), target))
                 .sorted(Comparator.comparing(AuditRecord::actionAt).reversed().thenComparing(AuditRecord::id))
                 .toList();
-        return new Result(matching.stream().skip((long) page * size).limit(size)
-                .map(r -> new Row(r, snapshot.availability(topic, r.dlqPartition(), r.dlqOffset()),
-                        !r.redriven() ? null : dlq.allowedTargets().contains(r.targetTopic())
-                                ? snapshot.availability(r.targetTopic(), r.targetPartition(), r.targetOffset())
-                                : Availability.NO_ACCESS))
-                .toList(), matching.size());
     }
 }

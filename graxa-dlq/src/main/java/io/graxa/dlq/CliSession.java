@@ -20,7 +20,9 @@ import org.springframework.validation.beanvalidation.SpringValidatorAdapter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.io.PrintStream;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -42,16 +44,33 @@ final class CliSession implements AutoCloseable {
     final AccessService access;
     final DlqBrowser browser;
     final HistoryService history;
+    final Clock clock;
+    final Statuses statuses;
     private final Map<String, Object> client;
     private final Deque<AutoCloseable> opened = new ArrayDeque<>();   // closed in reverse
     private RedriveService redrive;
+
+    /** A command's work on an open session. */
+    interface Body {
+        int run(CliSession session, Cli.Options options, PrintStream out, PrintStream err);
+    }
+
+    /** A command that opens a session for {@code body} and closes it after. */
+    static Cli.Runner runner(Body body) {
+        return (options, env, out, err) -> {
+            try (var session = new CliSession(options, env)) {
+                return body.run(session, options, out, err);
+            }
+        };
+    }
 
     /** Opens the audit reader, an Admin client and the consumer pool; the producer waits for a write. */
     CliSession(Cli.Options options, Map<String, String> env) {
         config = config(env, Path.of(System.getProperty(DEFAULTS, "config/application.yaml")), path(options.value("config")));
         dlq = dlq(config, options.value("dlq"));
         client = kafka(env, path(options.value("command-config")), options.value("bootstrap-server"));
-        var clock = Clock.systemUTC();
+        clock = Clock.systemUTC();
+        statuses = new Statuses(config, this::time);
         try {
             audit = new AuditService(config.audit(), clock, KafkaClients.consumer(client));
             opened.push(audit::stop);
@@ -75,6 +94,40 @@ final class CliSession implements AutoCloseable {
         }
     }
 
+    /** Tests: services built by the caller, nothing to close. */
+    CliSession(DlqProperties config, DlqProperties.Dlq dlq, AuditService audit, AccessService access, DlqBrowser browser,
+               HistoryService history, RedriveService redrive, Clock clock) {
+        this.config = config;
+        this.dlq = dlq;
+        this.audit = audit;
+        this.access = access;
+        this.browser = browser;
+        this.history = history;
+        this.redrive = redrive;
+        this.clock = clock;
+        statuses = new Statuses(config, this::time);
+        client = null;
+    }
+
+    /** A time as the page shows it, in {@code ui.display-zone}. */
+    String time(Instant value) {
+        return Statuses.time(value, config.ui().displayZone());
+    }
+
+    /**
+     * The audit, then the access check, as the web app has them. Without Read on the audit topic,
+     * or on {@code topic}, the command stops (exit 2); an incomplete check is a warning.
+     */
+    AccessService.Snapshot load(String topic, PrintStream err) {
+        audit.catchUp();
+        var check = access.refresh();
+        if (!check.ready() || check.failedAt() != null)
+            err.println("Warning: " + check.incompleteReason(time(check.failedAt())));
+        if (topic != null && check.ready() && !check.permission(topic).read())
+            throw new Cli.Denied("No Read access to " + topic + ": ask an admin for a Read ACL for " + CALLER);
+        return check;
+    }
+
     /**
      * The producer is opened only by a write: check its settings now, so most mistakes are a usage
      * error up front. KafkaProducer checks a few more; those come back as Kind.CONFIGURATION.
@@ -89,7 +142,7 @@ final class CliSession implements AutoCloseable {
     /** Opens no producer until an action writes; a dry run never does. */
     RedriveService redrive() {
         if (redrive == null) {
-            redrive = new RedriveService(config, audit, access, browser, Clock.systemUTC(),
+            redrive = new RedriveService(config, audit, access, browser, clock,
                     () -> KafkaClients.producer(client, config));
             opened.push(redrive::close);
         }

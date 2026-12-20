@@ -26,7 +26,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -46,7 +45,6 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
     private final MasterDetailLayout split = new MasterDetailLayout();
     private final Button theme = new Button();
     private boolean dark;
-    private final DateTimeFormatter time = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS");
     private final ComboBox<String> zones = new ComboBox<>();
     private boolean zoneChosen;
     ZoneId zone;
@@ -223,7 +221,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         view.runSearch();
     }
 
-    String time(Instant value) { return value == null ? "-" : time.withZone(zone).format(value); }
+    String time(Instant value) { return Statuses.time(value, zone); }
     void closeDrawer() { split.setDetail(null); }
 
     /** Off first, then the configured intervals. */

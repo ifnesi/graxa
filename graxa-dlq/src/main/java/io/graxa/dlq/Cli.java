@@ -7,8 +7,13 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.ConsoleAppender;
 import org.slf4j.LoggerFactory;
 
+import org.apache.kafka.common.errors.AuthorizationException;
+
 import java.io.PrintStream;
+import java.time.*;
+import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * The Gx DLQ Manager from a shell, like Kafka's command-line tools:
@@ -26,13 +31,25 @@ public final class Cli {
         int run(Options options, Map<String, String> env, PrintStream out, PrintStream err) throws Exception;
     }
 
+    /** A required permission is missing: exit 2 with the ACL to ask for. */
+    static final class Denied extends RuntimeException {
+        Denied(String message) { super(message); }
+    }
+
     /** A wrong argument or configuration: exit 2 with the reason. */
     static final class UsageException extends RuntimeException {
         UsageException(String message) { super(message); }
         UsageException(String message, Throwable cause) { super(message, cause); }
     }
 
-    static final List<Command> COMMANDS = List.of();
+    static final List<Command> COMMANDS = List.of(MessagesCommand.COMMAND, HistoryCommand.COMMAND);
+
+    /** The time window options of a listing: see {@link Window}. */
+    static final String WINDOW = """
+              --last <n>m|h|d            the window up to now (default: ui.default-range)
+              --from <time>              ISO-8601 instant, or a local date-time in ui.display-zone
+              --to <time>                the window's end (default: now)
+            """;
 
     /** Every command's options: listed in its usage and parsed from this text, like its own. */
     static final String COMMON = """
@@ -53,11 +70,15 @@ public final class Cli {
     }
 
     static int run(String[] args, Map<String, String> env, PrintStream out, PrintStream err) {
+        return run(args, COMMANDS, env, out, err);
+    }
+
+    static int run(String[] args, List<Command> commands, Map<String, String> env, PrintStream out, PrintStream err) {
         if (args.length == 0 || args[0].equals("--help") || args[0].equals("-h")) {
             (args.length == 0 ? err : out).print(usage());
             return args.length == 0 ? USAGE : OK;
         }
-        var command = COMMANDS.stream().filter(c -> c.name().equals(args[0])).findFirst().orElse(null);
+        var command = commands.stream().filter(c -> c.name().equals(args[0])).findFirst().orElse(null);
         if (command == null) {
             err.println("Unknown command: " + args[0] + ". Run graxa-dlq.sh --help");
             return USAGE;
@@ -73,8 +94,16 @@ public final class Cli {
             err.println(wrong.getMessage());
             err.println("Run graxa-dlq.sh " + command.name() + " --help");
             return USAGE;
+        } catch (Denied denied) {
+            err.println(denied.getMessage());
+            return USAGE;
         } catch (Exception failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            for (Throwable cause = failure; cause != null; cause = cause.getCause())
+                if (cause instanceof AuthorizationException denied) {   // Kafka refused a read: a missing ACL
+                    err.println("No access: " + denied.getMessage() + " (ask an admin for the ACL for " + CliSession.CALLER + ")");
+                    return USAGE;
+                }
             err.println(command.name() + " failed: " + failure);
             return UNREACHABLE;
         }
@@ -100,6 +129,112 @@ public final class Cli {
                 Exit codes: 0 done; 1 a record failed or its outcome is unknown; 2 usage, configuration
                 or permission error; 3 Kafka unreachable or another failure.
                 """;
+    }
+
+    /** The time window of a listing: {@code --last}, or {@code --from} / {@code --to}, else {@code ui.default-range} up to now. */
+    record Window(Instant from, Instant to) {
+        private static final Pattern LAST = Pattern.compile("(\\d+)([mhd])");
+
+        /** Both ends as Kafka timestamps (epoch milliseconds), or a usage error. */
+        Window {
+            try {
+                from.toEpochMilli();
+                to.toEpochMilli();
+            } catch (ArithmeticException tooFar) {
+                throw new UsageException("The time window is out of range");
+            }
+        }
+
+        static Window of(Options options, DlqProperties config, Clock clock) {
+            String last = options.value("last"), from = options.value("from"), to = options.value("to");
+            var zone = config.ui().displayZone();
+            var now = clock.instant();
+            if (last != null) {
+                if (from != null || to != null) throw new UsageException("--last cannot be combined with --from or --to");
+                var m = LAST.matcher(last);
+                if (!m.matches()) throw new UsageException("--last: a number and m, h or d, for example 15m");
+                try {
+                    long n = Long.parseLong(m.group(1));
+                    var length = switch (m.group(2)) {
+                        case "m" -> Duration.ofMinutes(n);
+                        case "h" -> Duration.ofHours(n);
+                        default -> Duration.ofDays(n);
+                    };
+                    return new Window(now.minus(length), now);
+                } catch (NumberFormatException | ArithmeticException | DateTimeException tooLong) {
+                    throw new UsageException("--last: too long");
+                }
+            }
+            var end = to == null ? now : instant("--to", to, zone);
+            Instant start;
+            try {
+                start = from == null ? end.minus(config.ui().defaultRange()) : instant("--from", from, zone);
+            } catch (DateTimeException | ArithmeticException tooEarly) {   // --to near Instant.MIN: no room for the default range
+                throw new UsageException("The time window is out of range");
+            }
+            if (start.isAfter(end)) throw new UsageException("--from is after --to");
+            return new Window(start, end);
+        }
+
+        /** An ISO-8601 instant (2026-12-20T10:00:00Z), else a local date-time in {@code zone} (2026-12-20T10:00). */
+        private static Instant instant(String option, String value, ZoneId zone) {
+            try {
+                return Instant.parse(value);
+            } catch (DateTimeParseException notAnInstant) {
+                try {
+                    return LocalDateTime.parse(value.replace(' ', 'T')).atZone(zone).toInstant();
+                } catch (DateTimeParseException invalid) {
+                    throw new UsageException(option + ": an ISO-8601 time, for example 2026-12-20T10:00:00Z or 2026-12-20T10:00");
+                }
+            }
+        }
+    }
+
+    /** {@code --name}, a positive number, else {@code otherwise}. */
+    static int positive(Options options, String name, int otherwise) {
+        String value = options.value(name);
+        if (value == null) return otherwise;
+        try {
+            int n = Integer.parseInt(value);
+            if (n > 0) return n;
+        } catch (NumberFormatException notANumber) {
+            // reported below
+        }
+        throw new UsageException("--" + name + ": a positive number");
+    }
+
+    /** One of {@code type}'s constants, named in lower case without underscores. */
+    static <E extends Enum<E>> E choice(Options options, String name, Class<E> type, E otherwise) {
+        String value = options.value(name);
+        if (value == null) return otherwise;
+        for (var constant : type.getEnumConstants())
+            if (constant.name().replace("_", "").equalsIgnoreCase(value)) return constant;
+        throw new UsageException("--" + name + ": one of " + String.join(", ", Arrays.stream(type.getEnumConstants())
+                .map(c -> c.name().replace("_", "").toLowerCase(Locale.ROOT)).toList()));
+    }
+
+    /** Columns padded to their widest cell, two spaces apart; one line per row, control characters escaped. */
+    static void table(PrintStream out, List<String> header, List<List<String>> rows) {
+        var all = new ArrayList<List<String>>();
+        all.add(header);
+        rows.forEach(row -> all.add(row.stream().map(Cli::escape).toList()));
+        var widths = new int[header.size()];
+        for (var row : all)
+            for (int i = 0; i < row.size(); i++) widths[i] = Math.max(widths[i], row.get(i).length());
+        for (var row : all) {
+            var line = new StringBuilder();
+            for (int i = 0; i < row.size(); i++)
+                line.append(i == row.size() - 1 ? row.get(i) : String.format("%-" + widths[i] + "s  ", row.get(i)));
+            out.println(line.toString().stripTrailing());
+        }
+    }
+
+    /** {@code \n}, {@code \t} and other control characters as escapes, so a cell stays on its line. */
+    static String escape(String cell) {
+        var text = new StringBuilder();
+        cell.chars().forEach(c -> text.append(c == '\n' ? "\\n" : c == '\t' ? "\\t" : c == '\r' ? "\\r"
+                : Character.isISOControl(c) ? String.format("\\u%04x", c) : Character.toString(c)));
+        return text.toString();
     }
 
     /** Parsed {@code --name value} options and {@code --flag}s; an unknown or repeated one is a usage error. */

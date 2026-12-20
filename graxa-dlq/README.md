@@ -68,7 +68,7 @@ root is enough. The audit topic and DLQ must exist:
 kafka-topics --bootstrap-server localhost:9092 --create --topic graxa.dlq-audit \
   --partitions 1 --config cleanup.policy=compact,delete --config retention.ms=1209600000
 kafka-topics --bootstrap-server localhost:9092 --create --topic graxa.dlq --partitions 1
-graxa-dlq/scripts/run-app.sh        # builds the production JAR, then starts it
+graxa-dlq/scripts/run-web.sh        # builds the production JAR, then starts it
 curl http://127.0.0.1:8081/actuator/health/readiness     # {"status":"UP"} within a minute
 ```
 

@@ -42,7 +42,7 @@ class PackagingTest {
                 test "$(pwd)" = "$ROOT/graxa-dlq"
                 touch "$BIN/ran"
                 """);
-        var process = new ProcessBuilder("bash", "scripts/run-app.sh").redirectErrorStream(true);
+        var process = new ProcessBuilder("bash", "scripts/run-web.sh").redirectErrorStream(true);
         var env = process.environment();
         env.put("PATH", bin + ":" + env.get("PATH"));
         env.put("BIN", bin.toString());

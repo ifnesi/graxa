@@ -55,7 +55,8 @@ public record AuditRecord(String dlqTopic, int dlqPartition, long dlqOffset, Str
                 archivedBy, archivedAt, archiveNote, Action.REDRIVE, user, now);
     }
 
-    private static final JsonMapper JSON = JsonMapper.builder()
+    /** The audit's JSON; the command line writes its records with it too. */
+    static final JsonMapper JSON = JsonMapper.builder()
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .disable(EnumFeature.WRITE_ENUMS_USING_TO_STRING, EnumFeature.READ_ENUMS_USING_TO_STRING).build();
 

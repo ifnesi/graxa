@@ -1,6 +1,8 @@
 package io.graxa.dlq;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -9,8 +11,20 @@ import java.util.function.Function;
 final class Statuses {
     record Status(String label, String tone, String detail, boolean selectable) {}
 
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS");
+
     static final String REDRIVE_OFF = "Re-drive is off: no target topics are configured for this DLQ";
     static final String ARCHIVED_BLOCK = "Archived: unarchive it before re-driving";
+
+    /** How the page and the command line show a time, in {@code zone}; "-" for none. */
+    static String time(Instant value, ZoneId zone) {
+        return value == null ? "-" : TIME.withZone(zone).format(value);
+    }
+
+    /** The labels as one text: "Re-driven, Archived". */
+    static String text(List<Status> labels) {
+        return String.join(", ", labels.stream().map(Status::label).toList());
+    }
 
     private final DlqProperties config;
     private final Function<Instant, String> time;

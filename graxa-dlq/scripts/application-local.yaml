@@ -1,6 +1,6 @@
-# Local single-user run (scripts/run-app.sh) against the repository's `docker compose` broker.
+# Local single-user run (scripts/run-web.sh) against the repository's `docker compose` broker.
 # The `local` profile replaces the login proxy with a fixed user. It refuses to start inside
-# Kubernetes. Kafka: GRAXA_KAFKA_BOOTSTRAP_SERVERS (run-app.sh defaults it to localhost:9092).
+# Kubernetes. Kafka: GRAXA_KAFKA_BOOTSTRAP_SERVERS (run-web.sh defaults it to localhost:9092).
 server:
   address: 127.0.0.1
   port: 8080

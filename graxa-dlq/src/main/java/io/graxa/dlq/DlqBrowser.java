@@ -286,9 +286,19 @@ class DlqBrowser {
     /**
      * The originals of share group DLQ records, read from their source topics, by DLQ location. Only
      * allowed targets with Read access are read, and only offsets the last access check saw as
-     * retained; anything not found is absent.
+     * retained; anything not found is absent. A source topic that cannot be read fails the whole call.
      */
     Map<Location, ConsumerRecord<byte[], byte[]>> originals(Collection<DlqMessage> messages) {
+        return originals(messages, null);
+    }
+
+    /** The DLQ records whose originals a source topic could not give, and why. */
+    interface ReadFailure {
+        void failed(String topic, List<Location> records, RuntimeException failure);
+    }
+
+    /** {@link #originals(Collection)}; with {@code failed}, a topic that cannot be read goes to it and the others are still read. */
+    Map<Location, ConsumerRecord<byte[], byte[]>> originals(Collection<DlqMessage> messages, ReadFailure failed) {
         var check = access.snapshot();
         // Source topic -> source location -> DLQ locations (the broker may write a duplicate DLQ record).
         var wanted = new HashMap<String, Map<Location, List<Location>>>();
@@ -300,8 +310,14 @@ class DlqBrowser {
                     .computeIfAbsent(ref.location(), l -> new ArrayList<>()).add(message.location());
         }
         var found = new HashMap<Location, ConsumerRecord<byte[], byte[]>>();
-        wanted.forEach((topic, locations) -> exact(topic, locations.keySet())
-                .forEach((location, r) -> locations.get(location).forEach(dlq -> found.put(dlq, r))));
+        wanted.forEach((topic, locations) -> {
+            try {
+                exact(topic, locations.keySet()).forEach((location, r) -> locations.get(location).forEach(dlq -> found.put(dlq, r)));
+            } catch (RuntimeException failure) {
+                if (failed == null) throw failure;
+                failed.failed(topic, locations.values().stream().flatMap(List::stream).toList(), failure);
+            }
+        });
         return found;
     }
 

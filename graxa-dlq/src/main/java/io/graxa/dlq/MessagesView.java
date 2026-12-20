@@ -10,7 +10,6 @@ import com.vaadin.flow.component.textfield.TextField;
 
 import java.time.Instant;
 import java.util.*;
-import java.util.stream.Collectors;
 
 class MessagesView extends TopicView {
     private final ComboBox<DlqBrowser.StatusFilter> status = new ComboBox<>("Status");
@@ -83,8 +82,7 @@ class MessagesView extends TopicView {
         grid.setItemSelectableProvider(m -> writable);
         grid.setPartNameGenerator(m -> dlq.allowedTargets().isEmpty() || states.get(m).selectable() ? null : "blocked");
         grid.addComponentColumn(m -> app.badges(states.get(m), audits.get(m))).setKey("status").setHeader("Status")
-                .setComparator(m -> app.statuses.labels(states.get(m), audits.get(m)).stream().map(Statuses.Status::label)
-                        .collect(Collectors.joining(", ")));
+                .setComparator(m -> Statuses.text(app.statuses.labels(states.get(m), audits.get(m))));
         grid.addColumn(m -> app.time(Instant.ofEpochMilli(m.record().timestamp()))).setKey("failureTime").setHeader("Failure time")
                 .setComparator(m -> m.record().timestamp());
         grid.addColumn(m -> DlqMessage.text(m.record().key())).setKey("key").setHeader("Key").setVisible(!dlq.shareGroup());
