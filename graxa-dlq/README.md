@@ -185,9 +185,12 @@ config providers: [docs/connecting.md](../docs/connecting.md). No Schema Registr
 needed.
 
 The app adds its own reading and transaction settings on top (`read_committed`, no
-auto-commit, `acks=all`, idempotence, `transactional.id`). Use a separate
-`graxa-dlq.transactional-id` for each instance that runs at the same time, or one
-fences the other's producer. `graxa-dlq.kafka.principal` (optional) only names the app's
+auto-commit, `acks=all`, idempotence, `transactional.id`). **Every writer to one audit
+topic uses the same `graxa-dlq.transactional-id`**. A writer initializes its producer (on its
+first action, and again after a failure or a fencing) before it reads the audit; that fences
+the other writers' producers and aborts their open transaction, so a writer working from a
+stale audit can't commit. An action fenced before it committed retries once with a new
+producer; fenced again, it fails with "Another graxa-dlq writer is active; retry". `graxa-dlq.kafka.principal` (optional) only names the app's
 principal in the ACL hints the page shows, for example "No Write ACL for graxa-dlq on …".
 
 ### Kafka permissions
@@ -632,8 +635,9 @@ By hand, a Deployment needs:
 - **Topics:** the audit topic (one partition, `cleanup.policy=compact,delete`, three
   replicas, `min.insync.replicas=2`, `retention.ms` equal to `audit.retention`) and the
   [ACLs](#kafka-permissions).
-- **One replica.** The transactional producer fences any second instance with the same
-  `transactional-id`.
+- **One replica.** A second one, with the same `transactional-id` as it must have, would
+  fence the first each time it starts a producer, and actions run at the same time can fail and
+  need a retry.
 
 Check with `curl <pod>:8081/actuator/health/readiness`, then open the page through the proxy:
 the account menu (person icon) shows your user name.

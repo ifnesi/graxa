@@ -19,7 +19,7 @@ dlq:
     - {name: GRAXA_KAFKA_BOOTSTRAP_SERVERS, value: "broker:29092"}
   config:
     graxa-dlq:
-      transactional-id: graxa-dlq-helm     # the Compose graxa-dlq keeps its own
+      transactional-id: graxa-dlq-local    # the Compose graxa-dlq's: one ID per audit topic
       branding: {cluster-label: helm-test}
   proxy: {type: none}
   resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 1Gi}}

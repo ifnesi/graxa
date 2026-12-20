@@ -19,6 +19,8 @@ import java.util.concurrent.TimeUnit;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class AuditServiceTest {
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-15T12:00:00Z"), ZoneOffset.UTC);
@@ -36,31 +38,54 @@ class AuditServiceTest {
                 row == null ? null : row.json());
     }
 
-    @Test void rebuildingSnapshotRetainsPendingRowsUntilTheirOwnOffsetIsReplayed() {
+    @Test void localCommitFromBeforeAResetIsIgnoredAndTheReloadReadsIt() {
+        snapshot(0);
+        audit.catchUp();
+        long before = audit.generation();
         var local = row(2, clock.instant());
-        audit.committed(local, 0, 5);
-        consumer.updatePartitions("log", List.of(new PartitionInfo("log", 0, null, null, null)));
-        consumer.updateBeginningOffsets(Map.of(partition, 0L));
-        consumer.updateEndOffsets(Map.of(partition, 0L));
-        audit.catchUp();
-        assertThat(audit.records()).containsExactly(local);
-        audit.apply(event(4, row(1, clock.instant())));
-        assertThat(audit.records()).containsExactly(local);
-        audit.apply(event(5, local));
-        // After the exact offset has been consumed, a rebuild must trust the log again.
-        consumer.updateEndOffsets(Map.of(partition, 6L));
-        consumer.setPollException(new TimeoutException());
+        snapshot(1);
+        consumer.schedulePollTask(() -> { throw new TimeoutException("read failed"); });
         assertThatThrownBy(audit::catchUp).isInstanceOf(TimeoutException.class);
-        consumer.updateBeginningOffsets(Map.of(partition, 6L));
-        audit.catchUp();
+        consumer.schedulePollTask(() -> { throw new TimeoutException("read failed"); });
+        assertThatThrownBy(audit::catchUp).isInstanceOf(TimeoutException.class);   // reset, then fails
+        audit.committed(local, 0, 0, before);
         assertThat(audit.records()).isEmpty();
+        consumer.schedulePollTask(() -> consumer.addRecord(event(0, local)));
+        audit.catchUp();
+        assertThat(audit.records()).containsExactly(local);
+    }
+
+    @Test void lateLocalCommitCannotReplaceNewerEntryOrTombstone() {
+        long generation = audit.generation();
+        var drive = row(1, clock.instant());
+        var archive = drive.withArchive(true, "alice", clock.instant(), "checked");
+        audit.apply(event(2, archive));             // another writer's newer entry, read in the background
+        audit.committed(drive, 0, 1, generation);   // this writer's older commit, published late
+        assertThat(audit.records()).containsExactly(archive);
+        audit.apply(event(3, null));
+        audit.committed(archive, 0, 2, generation);
+        assertThat(audit.records()).isEmpty();
+    }
+
+    @Test void evictionKeepsTombstonePositionsWhileAPublicationIsInFlight() {
+        var times = mock(Clock.class);
+        when(times.instant()).thenReturn(clock.instant());
+        var reader = new AuditService(config, times, consumer);
+        long generation = reader.generation();
+        reader.apply(event(3, null));
+        when(times.instant()).thenReturn(clock.instant().plus(config.retention()).plusSeconds(1));
+        reader.beginPublication();
+        reader.evict();
+        reader.committed(row(1, times.instant()), 0, 2, generation);
+        reader.endPublication();
+        assertThat(reader.records()).isEmpty();
     }
 
     @Test void delayedReplayCannotUndoNewerLocalCommit() {
         var drive = row(1, clock.instant());
         var archive = drive.withArchive(true, "alice", clock.instant(), "checked");
-        audit.committed(drive, 0, 1);
-        audit.committed(archive, 0, 2);
+        audit.committed(drive, 0, 1, audit.generation());
+        audit.committed(archive, 0, 2, audit.generation());
         audit.apply(event(1, drive));
         assertThat(audit.records()).containsExactly(archive);
         audit.apply(event(2, archive));

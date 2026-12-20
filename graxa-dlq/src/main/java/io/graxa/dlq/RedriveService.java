@@ -5,6 +5,8 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.errors.InvalidProducerEpochException;
+import org.apache.kafka.common.errors.ProducerFencedException;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
 import org.apache.kafka.common.errors.TransactionalIdAuthorizationException;
 import org.apache.kafka.common.header.internals.RecordHeaders;
@@ -80,18 +82,27 @@ class RedriveService {
             throw new IllegalArgumentException("Select distinct DLQ records");
         var dlq = config.dlqs().stream().filter(d -> d.topic().equals(topic)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Unconfigured DLQ"));
+        var results = attempt(action, dlq, selected, again, user, note, true);
+        return results != null ? results : attempt(action, dlq, selected, again, user, note, false);
+    }
 
+    /** One pass: fence, catch up, check, write. Null when fenced before commit and {@code retry}: run it again. */
+    private Map<Location, Result> attempt(Action action, DlqProperties.Dlq dlq, List<Location> selected,
+                                          boolean again, String user, String note, boolean retry) {
+        String topic = dlq.topic();
         var results = new LinkedHashMap<Location, Result>();
         var eligible = new ArrayList<Selected>();
         String operation = "Read";
         String auditTopic = config.audit().topic();
+        boolean retrying = false;
         try {
-            // Fence the previous producer before sampling committed audit offsets.
+            // Fence every other writer with this transactional ID before reading the audit, so the
+            // catch-up below sees each committed write and a stale writer can no longer commit.
             // Only release deadlines that had passed before this successful catch-up.
             var cutoff = clock.instant();
-            if (uncertainUntil.values().stream().anyMatch(deadline -> !deadline.isAfter(cutoff)))
-                initializeProducer();
+            initializeProducer();
             audit.catchUp();
+            long generation = audit.generation();
             uncertainUntil.values().removeIf(deadline -> !deadline.isAfter(cutoff));
             var check = access.refresh();
             if (!check.ready() || check.failedAt() != null && (action == REDRIVE ||
@@ -126,13 +137,25 @@ class RedriveService {
                 eligible.clear();
                 eligible.addAll(found);
             }
+            // A background reload cleared the snapshot while the checks above read it: they may
+            // have missed an archive or a re-drive. Write nothing, and drop the skips they decided.
+            if (audit.generation() != generation) {
+                results.clear();
+                throw new IllegalStateException("The audit was reloaded during this action; retry");
+            }
             if (!eligible.isEmpty()) {
                 operation = "Write";
-                var result = transact(action, eligible, user, note);
+                var result = transact(action, eligible, user, note, generation);
                 eligible.forEach(m -> results.put(m.message().location(), result));
             }
         } catch (Exception failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            // Fenced before commit: nothing was written. Start over once with a fresh producer.
+            if (retry && fenced(failure)) {
+                retrying = true;
+                log.info("{} producer fenced by another writer; retrying once", action);
+                return null;
+            }
             String error = describe(failure, operation, action);
             for (var location : selected) {
                 boolean blocked = uncertainUntil.containsKey(AuditRecord.id(topic, location.partition(), location.offset()));
@@ -140,19 +163,28 @@ class RedriveService {
                         : new Result(Outcome.FAILED, error));
             }
         } finally {
-            if (operation.equals("Write")) {
-                try {
-                    audit.catchUp();
-                } catch (RuntimeException unavailable) {
-                    // The reader marks itself unloaded. Preserve the actual transaction result.
-                    log.warn("Audit refresh unavailable for {}", auditTopic);
+            if (!retrying) {
+                if (operation.equals("Write")) {
+                    try {
+                        audit.catchUp();
+                    } catch (RuntimeException unavailable) {
+                        // The reader marks itself unloaded. Preserve the actual transaction result.
+                        log.warn("Audit refresh unavailable for {}", auditTopic);
+                    }
                 }
+                var targets = action == REDRIVE ? eligible.stream().map(s -> s.message().source()).distinct().toList() : List.of();
+                log.info("{} user={} count={} targets={} dlq={} offsets={} succeeded={}", action, user, selected.size(),
+                        targets, topic, selected, results.values().stream().filter(r -> r.outcome() == Outcome.OK).count());
             }
-            var targets = action == REDRIVE ? eligible.stream().map(s -> s.message().source()).distinct().toList() : List.of();
-            log.info("{} user={} count={} targets={} dlq={} offsets={} succeeded={}", action, user, selected.size(),
-                    targets, topic, selected, results.values().stream().filter(r -> r.outcome() == Outcome.OK).count());
         }
         return results;
+    }
+
+    /** Another producer with this transactional ID took over: directly, or wrapped by a send's future. */
+    static boolean fenced(Throwable failure) {
+        for (var cause = failure; cause != null; cause = cause.getCause())
+            if (cause instanceof ProducerFencedException || cause instanceof InvalidProducerEpochException) return true;
+        return false;
     }
 
     private String skipReason(Action action, AccessService.Snapshot check, String topic, Location location,
@@ -207,10 +239,9 @@ class RedriveService {
         }
     }
 
-    private Result transact(Action action, List<Selected> eligible, String user, String note)
+    private Result transact(Action action, List<Selected> eligible, String user, String note, long generation)
             throws ExecutionException, InterruptedException {
         try {
-            initializeProducer();
             producer.beginTransaction();
             List<AuditRecord> rows;
             var offsets = new ArrayList<RecordMetadata>();
@@ -230,18 +261,23 @@ class RedriveService {
                 }
                 throw failure;
             }
-            // Once commit starts, even a lost response can mean the writes succeeded.
+            // Once commit starts, even a lost response (or a fencing) can mean the writes succeeded.
+            audit.beginPublication();
             try {
-                producer.commitTransaction();
-            } catch (Exception uncertain) {
-                close();
-                Instant deadline = clock.instant().plus(KafkaClients.transactionTimeout());
-                rows.forEach(row -> uncertainUntil.put(row.id(), deadline));
-                return new Result(Outcome.UNKNOWN, UNKNOWN_REASON);
-            }
-            for (int i = 0; i < rows.size(); i++) {
-                var metadata = offsets.get(i);
-                audit.committed(rows.get(i), metadata.partition(), metadata.offset());
+                try {
+                    producer.commitTransaction();
+                } catch (Exception uncertain) {
+                    close();
+                    Instant deadline = clock.instant().plus(KafkaClients.transactionTimeout());
+                    rows.forEach(row -> uncertainUntil.put(row.id(), deadline));
+                    return new Result(Outcome.UNKNOWN, UNKNOWN_REASON);
+                }
+                for (int i = 0; i < rows.size(); i++) {
+                    var metadata = offsets.get(i);
+                    audit.committed(rows.get(i), metadata.partition(), metadata.offset(), generation);
+                }
+            } finally {
+                audit.endPublication();
             }
             return new Result(Outcome.OK, null);
         } catch (RuntimeException | ExecutionException | InterruptedException failure) {
@@ -271,6 +307,7 @@ class RedriveService {
             return "No " + operation + " access to " + String.join(", ", denied.unauthorizedTopics());
         if (cause instanceof TransactionalIdAuthorizationException)
             return "No Write access to transactional id " + config.transactionalId();
+        if (fenced(failure)) return "Another graxa-dlq writer is active; retry";
         if (cause instanceof IllegalStateException) return cause.getMessage();
         return action + " failed (" + cause.getClass().getSimpleName() + ")";
     }

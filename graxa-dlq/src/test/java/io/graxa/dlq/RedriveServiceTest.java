@@ -11,6 +11,8 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.errors.ProducerFencedException;
+import org.apache.kafka.common.errors.InvalidProducerEpochException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -94,6 +96,17 @@ class RedriveServiceTest {
         assertThat(output.getAll()).containsOnlyOnce("Archive user=alice count=2")
                 .containsOnlyOnce("Unarchive user=bob count=1").contains("offset=1", "offset=2")
                 .doesNotContain("private note", "key-1");
+    }
+
+    @Test void auditReloadDuringTheChecksWritesNothing() {
+        var reloaded = new RedriveService.Result(FAILED, "The audit was reloaded during this action; retry");
+        when(audit.generation()).thenReturn(0L, 1L);
+        assertThat(service.redrive("dead", both, false, "alice").values()).containsOnly(reloaded);
+        // The cleared snapshot showed no archive flag: that "Not archived" skip is not reported.
+        when(audit.generation()).thenReturn(0L, 1L);
+        assertThat(service.archive("dead", both, false, "alice", null).values()).containsOnly(reloaded);
+        assertThat(attempted).isEmpty();
+        assertThat(producer.history()).isEmpty();
     }
 
     @Test void archivedMessagesMustBeUnarchivedBeforeRedrive() {
@@ -234,7 +247,7 @@ class RedriveServiceTest {
     }
 
     @Test void producerIsReusedReplacedAfterFailureAndClosedOnShutdown() {
-        var replacement = new MockProducer<byte[], byte[]>(true, null, new ByteArraySerializer(), new ByteArraySerializer());
+        var replacement = plain();
         var clients = new ArrayDeque<>(List.of(producer, replacement));
         var shared = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC), clients::remove);
         assertThat(shared.redrive("dead", both, false, "a").get(first).outcome()).isEqualTo(OK);
@@ -303,7 +316,7 @@ class RedriveServiceTest {
     @Test void absentAuditAllowsRetryOnlyAfterSuccessfulPostTimeoutCatchUp() {
         var clock = mock(Clock.class);
         when(clock.instant()).thenReturn(now);
-        var replacement = new MockProducer<byte[], byte[]>(true, null, new ByteArraySerializer(), new ByteArraySerializer());
+        var replacement = plain();
         var clients = new ArrayDeque<>(List.of(producer, replacement));
         var shared = new RedriveService(config, audit, access, browser, clock, clients::remove);
         producer.commitTransactionException = new TimeoutException();
@@ -318,7 +331,7 @@ class RedriveServiceTest {
     }
 
     @Test void nextActionUsesFreshProducerAfterUncertainCommit() {
-        var replacement = new MockProducer<byte[], byte[]>(true, null, new ByteArraySerializer(), new ByteArraySerializer());
+        var replacement = plain();
         var clients = new ArrayDeque<>(List.of(producer, replacement));
         var shared = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC), clients::remove);
         producer.commitTransactionException = new org.apache.kafka.common.errors.TimeoutException();
@@ -370,7 +383,8 @@ class RedriveServiceTest {
         assertThat(results.get(first).reason()).contains("No __dlq.errors.topic header");
         assertThat(results.get(second).reason()).contains("allow-list");
         assertThat(results.get(missing).reason()).contains("doesn't exist");
-        assertThat(producer.transactionInitialized()).isFalse();
+        assertThat(producer.history()).isEmpty();
+        assertThat(producer.commitCount()).isZero();
     }
 
     @Test void eachReDriveCountsAndSurvivesArchive() {
@@ -437,7 +451,7 @@ class RedriveServiceTest {
         var sent = AuditRecord.parse(producer.history().getFirst().value());
         assertThat(sent.dlqOffset()).isEqualTo(second.offset());
         assertThat(sent.archiveNote()).isEqualTo("second note");
-        verify(audit).committed(eq(sent), anyInt(), anyLong());
+        verify(audit).committed(eq(sent), anyInt(), anyLong(), anyLong());
     }
 
     @Test void incompleteTargetCheckAllowsArchiveButInaccessibleAuditOrDlqBlocksIt() {
@@ -470,7 +484,77 @@ class RedriveServiceTest {
         doNothing().doThrow(new IllegalStateException("reader unavailable")).when(audit).catchUp();
         var outcome = service.redrive("dead", both, false, "user");
         assertThat(outcome.values()).containsOnly(new RedriveService.Result(OK, null));
-        verify(audit, times(2)).committed(any(), anyInt(), anyLong());
+        verify(audit, times(2)).committed(any(), anyInt(), anyLong(), anyLong());
         assertThat(producer.commitCount()).isOne();
+    }
+
+    private MockProducer<byte[], byte[]> plain() {
+        return new MockProducer<>(true, null, new ByteArraySerializer(), new ByteArraySerializer());
+    }
+
+    /** Fenced on send, as a real producer reports it: the send's future fails, then abort fails too. */
+    private MockProducer<byte[], byte[]> fencedOnSend() {
+        var fenced = new MockProducer<byte[], byte[]>(true, null, new ByteArraySerializer(), new ByteArraySerializer()) {
+            @Override public synchronized Future<RecordMetadata> send(ProducerRecord<byte[], byte[]> record) {
+                return CompletableFuture.failedFuture(new ProducerFencedException("taken over"));
+            }
+        };
+        fenced.abortTransactionException = new ProducerFencedException("taken over");
+        return fenced;
+    }
+
+    @Test void producerIsInitializedBeforeTheAuditCatchUp() {
+        var order = new ArrayList<String>();
+        var watched = new MockProducer<byte[], byte[]>(true, null, new ByteArraySerializer(), new ByteArraySerializer()) {
+            @Override public synchronized void initTransactions() {
+                order.add("init");
+                super.initTransactions();
+            }
+        };
+        doAnswer(call -> order.add("catchUp")).when(audit).catchUp();
+        new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC), () -> watched)
+                .archive("dead", both, true, "a", null);
+        assertThat(order).startsWith("init", "catchUp");
+    }
+
+    @Test void fencedBeforeCommitRetriesOnceWithAFreshProducer() {
+        var direct = plain();
+        direct.beginTransactionException = new InvalidProducerEpochException("taken over");
+        for (var fenced : List.of(fencedOnSend(), direct)) {
+            var replacement = plain();
+            var clients = new ArrayDeque<>(List.of(fenced, replacement));
+            var shared = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC), clients::remove);
+            assertThat(shared.redrive("dead", both, false, "a").values()).containsOnly(new RedriveService.Result(OK, null));
+            assertThat(fenced.closed()).isTrue();
+            assertThat(replacement.commitCount()).isOne();
+        }
+    }
+
+    @Test void fencedAgainFailsAndAFencedCommitStaysUnknown() {
+        var clients = new ArrayDeque<>(List.of(fencedOnSend(), fencedOnSend()));
+        var shared = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC), clients::remove);
+        assertThat(shared.redrive("dead", both, false, "a").values())
+                .containsOnly(new RedriveService.Result(FAILED, "Another graxa-dlq writer is active; retry"));
+        assertThat(clients).isEmpty();
+        producer.commitTransactionException = new ProducerFencedException("taken over");
+        assertThat(service.redrive("dead", both, false, "a").values())
+                .containsOnly(new RedriveService.Result(UNKNOWN, "Outcome unknown, check History"));
+    }
+
+    @Test void failedAbortKeepsTheOriginalFailure() {
+        failTopic = "input";
+        producer.abortTransactionException = new ProducerFencedException("taken over");
+        var result = service.redrive("dead", both, false, "a").get(first);
+        assertThat(result).isEqualTo(new RedriveService.Result(FAILED, "No Write access to input"));
+    }
+
+    @Test void retryAfterFencingSeesTheOtherWritersReDrive() {
+        var redriven = new AuditRecord("dead", 0, 1, "k", "bad", "input", 0, 8, 1, "bob", now);
+        when(audit.find("dead", 0, 1)).thenReturn(null, redriven);
+        var clients = new ArrayDeque<>(List.of(fencedOnSend(), plain()));
+        var shared = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC), clients::remove);
+        var result = shared.redrive("dead", List.of(first), false, "a").get(first);
+        assertThat(result.outcome()).isEqualTo(SKIPPED);
+        assertThat(result.reason()).startsWith("Already re-driven by bob");
     }
 }
