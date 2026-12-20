@@ -6,6 +6,8 @@ import org.apache.kafka.common.header.Header;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.util.HexFormat;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -31,6 +33,12 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
         return "No " + dlq.sourceHeaderPrefix() + "topic header, so the topic it came from (where a re-drive goes) is unknown";
     }
     String sourceHeader(String name) { return header(dlq.sourceHeaderPrefix() + name); }
+
+    /** "topic · partition · offset" from the source headers, "-" for each one missing. */
+    String sourceLocation() {
+        return String.join(" · ", Stream.of("topic", "partition", "offset")
+                .map(k -> Objects.requireNonNullElse(sourceHeader(k), "-")).toList());
+    }
     /** Exactly one topic, partition and offset header, with non-negative numbers; otherwise null, never a guess. */
     SourceRef sourceRef() {
         String topic = single("topic");

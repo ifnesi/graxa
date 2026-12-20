@@ -26,6 +26,7 @@ import java.util.concurrent.Future;
 import static io.graxa.dlq.AccessService.Permission;
 import static io.graxa.dlq.DlqBrowserTest.*;
 import static io.graxa.dlq.DlqMessage.Location;
+import static io.graxa.dlq.RedriveService.Kind;
 import static io.graxa.dlq.RedriveService.Outcome.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.*;
@@ -45,6 +46,7 @@ class RedriveServiceTest {
     private final Map<String, Permission> permissions = new HashMap<>(Map.of("input", full, "dead", full,
             "audit", full, "blocked", new Permission(false, true, false, false)));
     private final List<String> attempted = new ArrayList<>();
+    private static final String NO_WRITE = "No write access to blocked: ask an admin for a Write ACL for the app's Kafka principal";
     private String failTopic;
     private final MockProducer<byte[], byte[]> producer =
             new MockProducer<>(true, null, new ByteArraySerializer(), new ByteArraySerializer()) {
@@ -98,8 +100,66 @@ class RedriveServiceTest {
                 .doesNotContain("private note", "key-1");
     }
 
+    @Test void previewOpensNoProducerAndNeedsOnlyRead() {
+        var preview = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC),
+                () -> { throw new AssertionError("a preview opened a producer"); });
+        permissions.put("audit", new Permission(false, true, true, false));
+        records.put(second, message(0, 2, 20, "blocked"));
+        assertThat(preview.preview(AuditRecord.Action.REDRIVE, "dead", both, false, null)).containsExactly(
+                Map.entry(first, new RedriveService.Result(OK, null, null)),
+                Map.entry(second, new RedriveService.Result(SKIPPED,
+                        NO_WRITE, Kind.PERMISSION)));
+        when(audit.find("dead", 0, 1)).thenReturn(AuditRecord.initial(records.get(first)).withArchive(true, "bob", now, null));
+        assertThat(preview.preview(AuditRecord.Action.ARCHIVE, "dead", both, false, null)).containsExactly(
+                Map.entry(second, new RedriveService.Result(OK, null, null)),
+                Map.entry(first, new RedriveService.Result(SKIPPED, "Already archived", Kind.INELIGIBLE)));
+        assertThat(preview.preview(AuditRecord.Action.UNARCHIVE, "dead", both, false, null)).containsExactly(
+                Map.entry(first, new RedriveService.Result(OK, null, null)),
+                Map.entry(second, new RedriveService.Result(SKIPPED, "Not archived", Kind.INELIGIBLE)));
+        assertThat(preview.preview(AuditRecord.Action.REDRIVE, "dead", List.of(first), true, null).get(first))
+                .isEqualTo(new RedriveService.Result(SKIPPED, Statuses.ARCHIVED_BLOCK, Kind.INELIGIBLE));
+        // The same audit permissions refuse the action itself, before any record is attempted.
+        assertThat(service.archive("dead", List.of(second), true, "alice", null).get(second))
+                .isEqualTo(new RedriveService.Result(FAILED, "No Write access to audit", Kind.PERMISSION));
+        assertThat(producer.history()).isEmpty();
+        verify(audit, never()).committed(any(), anyInt(), anyLong(), anyLong());
+    }
+
+    @Test void previewRefusesWithoutReadAndReportsUnavailableRecords() {
+        records.remove(second);
+        assertThat(service.preview(AuditRecord.Action.REDRIVE, "dead", both, false, null).get(second))
+                .isEqualTo(new RedriveService.Result(SKIPPED, "Record no longer available at requested offset", Kind.UNAVAILABLE));
+        // Re-driven before: a repeat, eligible with again. A reload during the checks decides nothing.
+        when(audit.find("dead", 0, 1)).thenReturn(AuditRecord.initial(records.get(first))
+                .withRedrive(new RecordMetadata(new TopicPartition("input", 0), 0, 0, 0, 0, 0), null, "bob", now));
+        assertThat(service.preview(AuditRecord.Action.REDRIVE, "dead", List.of(first), false, null).get(first).kind())
+                .isEqualTo(Kind.REPEAT);
+        assertThat(service.preview(AuditRecord.Action.REDRIVE, "dead", List.of(first), true, null).get(first).outcome())
+                .isEqualTo(OK);
+        when(audit.generation()).thenReturn(0L, 1L);
+        assertThat(service.preview(AuditRecord.Action.REDRIVE, "dead", List.of(first), true, null).get(first))
+                .isEqualTo(new RedriveService.Result(FAILED, "The audit was reloaded during this action; retry", Kind.UNAVAILABLE));
+        when(audit.generation()).thenReturn(0L);
+        assertThatThrownBy(() -> service.preview(AuditRecord.Action.ARCHIVE, "dead", both, false, "x".repeat(501)))
+                .isInstanceOf(IllegalArgumentException.class);
+        doThrow(new TimeoutException()).when(audit).catchUp();
+        assertThat(service.preview(AuditRecord.Action.REDRIVE, "dead", both, false, null).get(first))
+                .isEqualTo(new RedriveService.Result(FAILED, "Re-drive failed (TimeoutException)", Kind.UNREACHABLE));
+        doThrow(new TimeoutException("stalled", new java.io.IOException("reset"))).when(audit).catchUp();
+        assertThat(service.preview(AuditRecord.Action.REDRIVE, "dead", both, false, null).get(first).kind())
+                .as("a timeout anywhere in the chain").isEqualTo(Kind.UNREACHABLE);
+        doThrow(new TimeoutException("stalled", new IllegalStateException("closed"))).when(audit).catchUp();
+        assertThat(service.preview(AuditRecord.Action.REDRIVE, "dead", both, false, null).get(first).kind())
+                .isEqualTo(Kind.UNREACHABLE);
+        doNothing().when(audit).catchUp();
+        permissions.put("audit", new Permission(false, false, false, false));
+        assertThat(service.preview(AuditRecord.Action.REDRIVE, "dead", both, false, null).values())
+                .containsOnly(new RedriveService.Result(FAILED, "No Read access to audit", Kind.PERMISSION));
+        assertThat(producer.history()).isEmpty();
+    }
+
     @Test void auditReloadDuringTheChecksWritesNothing() {
-        var reloaded = new RedriveService.Result(FAILED, "The audit was reloaded during this action; retry");
+        var reloaded = new RedriveService.Result(FAILED, "The audit was reloaded during this action; retry", Kind.UNAVAILABLE);
         when(audit.generation()).thenReturn(0L, 1L);
         assertThat(service.redrive("dead", both, false, "alice").values()).containsOnly(reloaded);
         // The cleared snapshot showed no archive flag: that "Not archived" skip is not reported.
@@ -116,7 +176,7 @@ class RedriveServiceTest {
         int sentBefore = producer.history().size();
         for (boolean again : List.of(false, true))
             assertThat(service.redrive("dead", one, again, "alice").get(first))
-                    .isEqualTo(new RedriveService.Result(SKIPPED, MainLayout.ARCHIVED_BLOCK));
+                    .isEqualTo(new RedriveService.Result(SKIPPED, Statuses.ARCHIVED_BLOCK, Kind.INELIGIBLE));
         assertThat(producer.history()).hasSize(sentBefore);
 
         service.archive("dead", one, false, "bob", null);
@@ -189,7 +249,7 @@ class RedriveServiceTest {
         when(browser.originals(anyCollection())).thenReturn(Map.of(first, original));
         var results = service.redrive("dead", both, false, "alice");
         assertThat(results.get(first).outcome()).isEqualTo(OK);
-        assertThat(results.get(second)).isEqualTo(new RedriveService.Result(SKIPPED, "No original at input · 0 · 4"));
+        assertThat(results.get(second)).isEqualTo(new RedriveService.Result(SKIPPED, "No original at input · 0 · 4", Kind.UNAVAILABLE));
         var sent = producer.history().getFirst();
         assertThat(sent.topic()).isEqualTo("input");
         assertThat(sent.key()).isEqualTo(original.key());
@@ -198,6 +258,33 @@ class RedriveServiceTest {
         assertThat(attempted).containsExactly("input", "audit");
         assertThat(AuditRecord.parse(producer.history().getLast().value()).key())
                 .as("History shows the original's key, not the header-only record's").isEqualTo("k");
+    }
+
+    @Test void shareGroupRepeatWithoutItsOriginalIsUnavailable() {
+        when(config.dlqs()).thenReturn(List.of(SHARE));
+        var target = new RecordMetadata(new TopicPartition("input", 0), 0, 0, 0, 0, 0);
+        for (var location : both) {
+            var message = share(location.offset(), "input", location.offset() + 2);
+            records.put(location, message);
+            when(audit.find("dead", 0, location.offset()))
+                    .thenReturn(AuditRecord.initial(message).withRedrive(target, null, "bob", now));
+        }
+        when(browser.originals(anyCollection())).thenReturn(Map.of(first, original(3)));
+        var results = service.preview(AuditRecord.Action.REDRIVE, "dead", both, false, null);
+        assertThat(results.get(first).kind()).isEqualTo(Kind.REPEAT);
+        assertThat(results.get(second)).isEqualTo(new RedriveService.Result(SKIPPED, "No original at input · 0 · 4", Kind.UNAVAILABLE));
+    }
+
+    @Test void excludedShareGroupRepeatsAreNotReadOnExecution() {
+        when(config.dlqs()).thenReturn(List.of(SHARE));
+        records.put(first, share(1, "input", 3));
+        records.put(second, share(2, "input", 4));
+        when(audit.find("dead", 0, 2)).thenReturn(AuditRecord.initial(records.get(second))
+                .withRedrive(new RecordMetadata(new TopicPartition("input", 0), 0, 0, 0, 0, 0), null, "bob", now));
+        when(browser.originals(List.of(records.get(first)))).thenReturn(Map.of(first, original(3)));
+        var results = service.redrive("dead", both, false, "alice");
+        assertThat(results.get(first).outcome()).isEqualTo(OK);
+        assertThat(results.get(second).kind()).isEqualTo(Kind.REPEAT);
     }
 
     @Test void shareGroupOriginalReadFailureFailsTheBatch() {
@@ -266,7 +353,7 @@ class RedriveServiceTest {
     @Test void commitTimeoutHasUnknownOutcomeAndRefreshesHistory() {
         producer.commitTransactionException = new org.apache.kafka.common.errors.TimeoutException();
         var results = service.redrive("dead", both, false, "alice");
-        assertThat(results.values()).containsOnly(new RedriveService.Result(UNKNOWN, "Outcome unknown, check History"));
+        assertThat(results.values()).containsOnly(new RedriveService.Result(UNKNOWN, "Outcome unknown, check History", Kind.ERROR));
         assertThat(producer.transactionAborted()).isFalse();
         verify(audit, times(2)).catchUp();
     }
@@ -300,16 +387,18 @@ class RedriveServiceTest {
         var one = List.of(first);
         assertThat(shared.redrive("dead", one, false, "alice").get(first).outcome()).isEqualTo(UNKNOWN);
         assertThat(original.history()).extracting(r -> r.topic()).containsExactly("input", "audit");
-        var blocked = new RedriveService.Result(SKIPPED, "Outcome unknown, check History");
+        var blocked = new RedriveService.Result(SKIPPED, "Outcome unknown, check History", Kind.UNAVAILABLE);
         assertThat(shared.redrive("dead", one, false, "alice").get(first)).isEqualTo(blocked);
         var deadline = now.plus(KafkaClients.transactionTimeout());
         when(clock.instant()).thenReturn(deadline.minusMillis(1));
         assertThat(shared.redrive("dead", one, true, "alice").get(first)).isEqualTo(blocked);
         assertThat(shared.archive("dead", one, true, "alice", null).get(first)).isEqualTo(blocked);
         when(clock.instant()).thenReturn(deadline.plusMillis(1));
+        // Past the deadline a preview no longer blocks the record: it shows what the audit now says.
+        assertThat(shared.preview(AuditRecord.Action.REDRIVE, "dead", one, false, null).get(first).kind()).isEqualTo(Kind.REPEAT);
         var retry = shared.redrive("dead", one, false, "alice").get(first);
         assertThat(retry.outcome()).isEqualTo(SKIPPED);
-        assertThat(retry.reason()).startsWith("Already re-driven by alice");
+        assertThat(retry.reason()).startsWith("Re-driven by alice");
         assertThat(replacement.history()).isEmpty();
     }
 
@@ -325,7 +414,7 @@ class RedriveServiceTest {
         when(clock.instant()).thenReturn(now.plus(KafkaClients.transactionTimeout()).plusMillis(1));
         doThrow(new TimeoutException()).doNothing().when(audit).catchUp();
         assertThat(shared.archive("dead", both, true, "alice", null).values())
-                .containsOnly(new RedriveService.Result(SKIPPED, "Outcome unknown, check History"));
+                .containsOnly(new RedriveService.Result(SKIPPED, "Outcome unknown, check History", Kind.UNAVAILABLE));
         assertThat(replacement.history()).isEmpty();
         assertThat(shared.redrive("dead", both, false, "alice").values()).allMatch(r -> r.outcome() == OK);
     }
@@ -347,7 +436,7 @@ class RedriveServiceTest {
         var results = service.redrive("dead", both, false, "alice");
         assertThat(results.get(first).outcome()).isEqualTo(OK);
         assertThat(results.get(second)).isEqualTo(new RedriveService.Result(SKIPPED,
-                "no write access to blocked (changed since the page was loaded)"));
+                NO_WRITE, Kind.PERMISSION));
         assertThat(attempted).containsExactly("input", "audit");
     }
 
@@ -445,7 +534,7 @@ class RedriveServiceTest {
         var original = AuditRecord.initial(records.get(first)).withArchive(true, "alice", now, "first note");
         when(audit.find("dead", 0, 1)).thenReturn(original);
         var result = service.archive("dead", both, true, "bob", "second note");
-        assertThat(result.get(first)).isEqualTo(new RedriveService.Result(SKIPPED, "Already archived"));
+        assertThat(result.get(first)).isEqualTo(new RedriveService.Result(SKIPPED, "Already archived", Kind.INELIGIBLE));
         assertThat(result.get(second).outcome()).isEqualTo(OK);
         assertThat(producer.history()).hasSize(1);
         var sent = AuditRecord.parse(producer.history().getFirst().value());
@@ -473,7 +562,7 @@ class RedriveServiceTest {
         for (String topic : List.of("audit", "dead")) {
             permissions.put(topic, writeOnly);
             var result = service.redrive("dead", both, false, "user");
-            assertThat(result.values()).containsOnly(new RedriveService.Result(FAILED, "No Read access to " + topic));
+            assertThat(result.values()).containsOnly(new RedriveService.Result(FAILED, "No Read access to " + topic, Kind.PERMISSION));
             permissions.put(topic, full);
         }
         verifyNoInteractions(browser);
@@ -483,7 +572,7 @@ class RedriveServiceTest {
     @Test void failedAuditRefreshDoesNotRewriteAnAcknowledgedCommit() {
         doNothing().doThrow(new IllegalStateException("reader unavailable")).when(audit).catchUp();
         var outcome = service.redrive("dead", both, false, "user");
-        assertThat(outcome.values()).containsOnly(new RedriveService.Result(OK, null));
+        assertThat(outcome.values()).containsOnly(new RedriveService.Result(OK, null, null));
         verify(audit, times(2)).committed(any(), anyInt(), anyLong(), anyLong());
         assertThat(producer.commitCount()).isOne();
     }
@@ -524,7 +613,7 @@ class RedriveServiceTest {
             var replacement = plain();
             var clients = new ArrayDeque<>(List.of(fenced, replacement));
             var shared = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC), clients::remove);
-            assertThat(shared.redrive("dead", both, false, "a").values()).containsOnly(new RedriveService.Result(OK, null));
+            assertThat(shared.redrive("dead", both, false, "a").values()).containsOnly(new RedriveService.Result(OK, null, null));
             assertThat(fenced.closed()).isTrue();
             assertThat(replacement.commitCount()).isOne();
         }
@@ -534,18 +623,18 @@ class RedriveServiceTest {
         var clients = new ArrayDeque<>(List.of(fencedOnSend(), fencedOnSend()));
         var shared = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC), clients::remove);
         assertThat(shared.redrive("dead", both, false, "a").values())
-                .containsOnly(new RedriveService.Result(FAILED, "Another graxa-dlq writer is active; retry"));
+                .containsOnly(new RedriveService.Result(FAILED, "Another graxa-dlq writer is active; retry", Kind.ERROR));
         assertThat(clients).isEmpty();
         producer.commitTransactionException = new ProducerFencedException("taken over");
         assertThat(service.redrive("dead", both, false, "a").values())
-                .containsOnly(new RedriveService.Result(UNKNOWN, "Outcome unknown, check History"));
+                .containsOnly(new RedriveService.Result(UNKNOWN, "Outcome unknown, check History", Kind.ERROR));
     }
 
     @Test void failedAbortKeepsTheOriginalFailure() {
         failTopic = "input";
         producer.abortTransactionException = new ProducerFencedException("taken over");
         var result = service.redrive("dead", both, false, "a").get(first);
-        assertThat(result).isEqualTo(new RedriveService.Result(FAILED, "No Write access to input"));
+        assertThat(result).isEqualTo(new RedriveService.Result(FAILED, "No Write access to input", Kind.PERMISSION));
     }
 
     @Test void retryAfterFencingSeesTheOtherWritersReDrive() {
@@ -555,6 +644,6 @@ class RedriveServiceTest {
         var shared = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC), clients::remove);
         var result = shared.redrive("dead", List.of(first), false, "a").get(first);
         assertThat(result.outcome()).isEqualTo(SKIPPED);
-        assertThat(result.reason()).startsWith("Already re-driven by bob");
+        assertThat(result.reason()).startsWith("Re-driven by bob");
     }
 }

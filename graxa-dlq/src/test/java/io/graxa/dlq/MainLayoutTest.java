@@ -115,6 +115,20 @@ class MainLayoutTest {
         return tree(root).filter(type::isInstance).map(type::cast).toList();
     }
 
+    private static final RedriveService.Result GOES = new RedriveService.Result(RedriveService.Outcome.OK, null, null);
+    private static final RedriveService.Result REPEAT = new RedriveService.Result(RedriveService.Outcome.SKIPPED,
+            "Re-driven by tester", RedriveService.Kind.REPEAT);
+    private static final RedriveService.Result NO_WRITE = new RedriveService.Result(RedriveService.Outcome.SKIPPED,
+            "No write access to blocked", RedriveService.Kind.PERMISSION);
+
+    /** What the service's preview answers for the dialog: the dialog shows it, RedriveServiceTest checks it. */
+    private void preview(Map<DlqMessage, RedriveService.Result> results) {
+        var byLocation = new HashMap<DlqMessage.Location, RedriveService.Result>();
+        results.forEach((message, result) -> byLocation.put(message.location(), result));
+        when(redrive.preview(eq(AuditRecord.Action.REDRIVE), eq("dead"), anyList(), eq(false), isNull()))
+                .thenReturn(byLocation);
+    }
+
     private Button button(Component root, String text) {
         return find(root, Button.class).stream().filter(b -> text.equals(b.getText())).findFirst().orElseThrow();
     }
@@ -128,15 +142,16 @@ class MainLayoutTest {
         assertThat(grid.getColumns().getFirst().getHeaderComponent().getElement().getText()).isEqualTo("Status");
         assertThat(grid.isItemSelectable(denied)).isTrue();
         assertThat(grid.getPartNameGenerator().apply(denied)).isEqualTo("blocked");
-        assertThat(app.status(denied, access.snapshot(), null).badge().getClassNames()).contains("badge", "error");
-        assertThat(app.status(good, access.snapshot(), null).badge().getClassNames()).contains("pending");
+        assertThat(MainLayout.badge(app.statuses.status(denied, access.snapshot(), null)).getClassNames()).contains("badge", "error");
+        assertThat(MainLayout.badge(app.statuses.status(good, access.snapshot(), null)).getClassNames()).contains("pending");
         button(app, "Select all on page").click();
         assertThat(grid.getSelectedItems()).containsExactlyInAnyOrder(good, denied);
         assertThat(button(app, "Archive (2)").isEnabled()).isTrue();
         assertThat(button(app, "Re-drive (1)").isEnabled()).isTrue();
+        preview(Map.of(good, GOES, denied, NO_WRITE));
         var dialog = new RedriveDialog(app, List.of(good, denied), redrive, "tester");
         assertThat(dialog.getElement().getTextRecursively())
-                .contains("1 of 2 will be re-driven · 1 skipped: 1 No write access");
+                .contains("1 of 2 will be re-driven · 1 skipped: 1 No write access to blocked");
         assertThat(dialog.confirm.isEnabled()).isTrue();
         grid.deselect(good);
         assertThat(button(app, "Archive (1)").isEnabled()).isTrue();
@@ -146,15 +161,17 @@ class MainLayoutTest {
     @Test void archivedMessagesMustBeUnarchivedBeforeRedriveAndNotesStayPlainText() {
         var archived = AuditRecord.initial(good).withArchive(true, "alice", TO, "<b>done</b>");
         when(audit.find("dead", 0, 1)).thenReturn(archived);
-        var status = app.status(good, access.snapshot(), archived);
+        var status = app.statuses.status(good, access.snapshot(), archived);
         assertThat(status.selectable()).isFalse();
-        assertThat(status.detail()).isEqualTo(MainLayout.ARCHIVED_BLOCK);
+        assertThat(status.detail()).isEqualTo(Statuses.ARCHIVED_BLOCK);
+        preview(Map.of(good, new RedriveService.Result(RedriveService.Outcome.SKIPPED, Statuses.ARCHIVED_BLOCK,
+                RedriveService.Kind.INELIGIBLE)));
         var dialog = new RedriveDialog(app, List.of(good), redrive, "tester");
         assertThat(dialog.confirm.isEnabled()).isFalse();
         assertThat(dialog.getElement().getTextRecursively()).contains("Archived by alice: <b>done</b>");
         assertThat(find(dialog, Checkbox.class)).isEmpty();
         var both = row.withArchive(true, "alice", TO, "done");
-        var badges = find(app.badges(app.status(good, access.snapshot(), both), both), Span.class);
+        var badges = find(app.badges(app.statuses.status(good, access.snapshot(), both), both), Span.class);
         assertThat(badges).extracting(Span::getText).containsExactly("Re-driven", "Archived");
         assertThat(badges.getLast().getElement().getAttribute("title")).contains("alice", app.time(TO), "done");
         when(browser.read("dead", good.location())).thenReturn(Optional.of(good));
@@ -162,7 +179,7 @@ class MainLayoutTest {
         var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
         assertThat(button(drawer, "Unarchive").isEnabled()).isTrue();
         assertThat(button(drawer, "Re-drive this message").isEnabled()).isFalse();
-        assertThat(drawer.getElement().getTextRecursively()).contains(MainLayout.ARCHIVED_BLOCK);
+        assertThat(drawer.getElement().getTextRecursively()).contains(Statuses.ARCHIVED_BLOCK);
         assertThat(drawer.getElement().getOuterHTML()).contains("&lt;b&gt;done&lt;/b&gt;");
     }
 
@@ -185,7 +202,7 @@ class MainLayoutTest {
         assertThat(dialog.confirm.isEnabled()).isTrue();
         note.setValue("done");
         when(redrive.archive("dead", List.of(denied.location()), true, "tester", "done"))
-                .thenReturn(Map.of(denied.location(), new RedriveService.Result(RedriveService.Outcome.SKIPPED, "already archived")));
+                .thenReturn(Map.of(denied.location(), new RedriveService.Result(RedriveService.Outcome.SKIPPED, "already archived", RedriveService.Kind.INELIGIBLE)));
         dialog.confirm.click();
         verify(redrive).archive("dead", List.of(denied.location()), true, "tester", "done");
         assertThat(dialog.getHeaderTitle()).isEqualTo("Archive results");
@@ -225,6 +242,7 @@ class MainLayoutTest {
         assertThat(button(app, "Re-drive (1)").isEnabled()).isTrue();
         this.<DlqMessage>activeGrid().deselect(fresh);
         assertThat(button(app, "Re-drive again (1)").isEnabled()).isTrue();
+        preview(Map.of(good, REPEAT, denied, NO_WRITE));
         var dialog = new RedriveDialog(app, List.of(good, denied), redrive, "tester");
         assertThat(dialog.confirm.isEnabled()).isFalse();
         find(dialog, Checkbox.class).getFirst().setValue(true);
@@ -473,7 +491,7 @@ class MainLayoutTest {
     }
 
     @Test void shortBadgeKeepsUserAndTimeInTooltip() {
-        var badge = app.status(good, access.snapshot(), row).badge();
+        var badge = MainLayout.badge(app.statuses.status(good, access.snapshot(), row));
         assertThat(badge.getText()).isEqualTo("Re-driven");
         assertThat(badge.getElement().getAttribute("title"))
                 .isEqualTo("Re-driven by tester at " + app.time(row.redrivenAt()));
@@ -748,7 +766,7 @@ class MainLayoutTest {
             layout.open(good.location(), null);
             button(split.getDetail(), archive ? "Archive" : "Unarchive").click();
             when(redrive.archive("dead", List.of(good.location()), archive, "tester", ""))
-                    .thenReturn(Map.of(good.location(), new RedriveService.Result(RedriveService.Outcome.OK, null)));
+                    .thenReturn(Map.of(good.location(), new RedriveService.Result(RedriveService.Outcome.OK, null, null)));
             when(audit.find("dead", 0, 1)).thenReturn(AuditRecord.initial(good).withArchive(archive, "tester", TO, null));
             clearInvocations(browser);
             layout.dialog.confirm.click();
@@ -802,7 +820,7 @@ class MainLayoutTest {
         ComboBox<String> source = find(app, ComboBox.class).stream()
                 .filter(c -> "Source topic".equals(c.getLabel())).findFirst().orElseThrow();
         assertThat(source.getListDataView().getItems()).containsExactly("observed");
-        assertThat(find(app, Div.class)).filteredOn(c -> c.getText().equals(MainLayout.REDRIVE_OFF)).hasSize(1);
+        assertThat(find(app, Div.class)).filteredOn(c -> c.getText().equals(Statuses.REDRIVE_OFF)).hasSize(1);
         source.setValue("observed");
         verify(browser).page(eq("dead"), argThat(q -> "observed".equals(q.source())), startsAt(Map.of()));
         button(app, "Select all on page").click();
@@ -960,7 +978,7 @@ class MainLayoutTest {
         for (var previous : List.of(row, AuditRecord.initial(message).withArchive(true, "tester", TO, null))) {
             when(audit.find("dead", 0, 1)).thenReturn(previous);
             assertThat(DlqBrowser.StatusFilter.PENDING.matches(message, audit, access.snapshot())).isFalse();
-            assertThat(app.badges(app.status(message, access.snapshot(), previous), previous)
+            assertThat(app.badges(app.statuses.status(message, access.snapshot(), previous), previous)
                     .getElement().getTextRecursively()).isEqualTo(previous.redriven() ? "Re-driven" : "Archived");
         }
     }
@@ -1244,6 +1262,7 @@ class MainLayoutTest {
 
     @Test void repeatRequiresOptInAndShowsTheResult() {
         when(audit.find("dead", 0, 1)).thenReturn(row);
+        preview(Map.of(good, REPEAT));
         var dialog = new RedriveDialog(app, List.of(good), redrive, "tester");
         var confirm = dialog.getFooter().getElement().getChildren().flatMap(e -> e.getComponent().stream())
                 .filter(Button.class::isInstance).map(Button.class::cast)
@@ -1253,7 +1272,7 @@ class MainLayoutTest {
         assertThat(confirm.isEnabled()).isTrue();
         when(redrive.redrive("dead", List.of(good.location()), true, "tester")).thenReturn(
                 Map.of(good.location(), new RedriveService.Result(RedriveService.Outcome.UNKNOWN,
-                        "Outcome unknown, check History")));
+                        "Outcome unknown, check History", RedriveService.Kind.ERROR)));
         confirm.click();
         assertThat(dialog.getHeaderTitle()).isEqualTo("Re-drive results");
         assertThat(dialog.getElement().getTextRecursively()).contains("key-1 · dead:0:1", "Outcome unknown, check History");
@@ -1412,17 +1431,24 @@ class MainLayoutTest {
         verifyNoInteractions(browser);
     }
 
-    @Test void confirmationEnforcesTheExactLimitAndExplainsSkippedRecords() {
-        when(config.ui().pageSize()).thenReturn(1);
+    @Test void confirmationExplainsSkippedRecordsAndArchiveEnforcesTheLimit() {
         when(audit.find("dead", 0, 1)).thenReturn(row);
-        var selected = List.of(good, denied, message(0, 3, 30, "input"));
+        var fresh = message(0, 3, 30, "input");
+        var selected = List.of(good, denied, fresh);
+        preview(Map.of(good, REPEAT, denied, NO_WRITE, fresh, GOES));
         var dialog = new RedriveDialog(app, selected, redrive, "tester");
-        assertThat(dialog.getElement().getTextRecursively()).contains("1 of 3 will be re-driven",
-                "2 skipped: 1 Already re-driven, 1 No write access", "dead:0:1 → input");
+        assertThat(dialog.getElement().getTextRecursively()).contains("1 of 3 will be re-driven · 2 skipped: 1 Already re-driven, 1 No write access to blocked",
+                "dead:0:1 → input · Already re-driven", "· No write access to blocked");
         assertThat(dialog.confirm.isEnabled()).isTrue();
         find(dialog, Checkbox.class).getFirst().setValue(true);
-        assertThat(dialog.getElement().getTextRecursively()).contains("2 of 3 will be re-driven", "Maximum 1");
-        assertThat(dialog.confirm.isEnabled()).isFalse();
+        assertThat(dialog.getElement().getTextRecursively()).contains("2 of 3 will be re-driven · 1 skipped: 1 No write access to blocked");
+        preview(Map.of(good, new RedriveService.Result(RedriveService.Outcome.FAILED, "No Read access to audit",
+                RedriveService.Kind.PERMISSION)));
+        var failed = new RedriveDialog(app, List.of(good), redrive, "tester");
+        assertThat(failed.getElement().getTextRecursively()).contains("0 of 1 will be re-driven · 1 failed",
+                "· Failed: No Read access to audit");
+        assertThat(failed.confirm.isEnabled()).isFalse();
+        when(config.ui().pageSize()).thenReturn(1);
         assertThat(new ArchiveDialog(app, selected, redrive, "tester", true).confirm.isEnabled()).isFalse();
         assertThat(new ArchiveDialog(app, List.of(good), redrive, "tester", true).confirm.isEnabled()).isTrue();
     }
@@ -1591,6 +1617,7 @@ class MainLayoutTest {
         button(layout, "Select all on page").click();
         assertThat(button(layout, "Archive (2)").isEnabled()).isFalse();
         assertThat(button(layout, "Unarchive (1)").isEnabled()).isTrue();
+        assertThat(button(layout, "Re-drive (1)").isEnabled()).as("over the limit").isFalse();
         assertThat(find(layout, Span.class)).extracting(Span::getText).contains("Maximum 1 per action");
         var drawer = new MessageDrawer(layout, good, null, "dead", AVAILABLE, null);
         button(drawer, "Re-drive this message").click();

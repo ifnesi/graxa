@@ -64,7 +64,7 @@ class ShareGroupBrokerTest {
                         "__dlq.errors.delivery.count=1", "__dlq.errors.message=Offset rejected by client.");
 
                 assertThat(redrive(admin, new Location(dead.partition(), dead.offset())))
-                        .isEqualTo(new RedriveService.Result(RedriveService.Outcome.OK, null));
+                        .isEqualTo(new RedriveService.Result(RedriveService.Outcome.OK, null, null));
                 var copy = readOne(source, original.offset() + 1);
                 assertThat(copy.offset()).isGreaterThan(original.offset());
                 assertThat(copy.key()).isEqualTo(original.key());

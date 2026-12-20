@@ -41,6 +41,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
     final HistoryService history;
     final Clock clock;
     private final RedriveService redrive;
+    final Statuses statuses;
     private final String user;
     private final MasterDetailLayout split = new MasterDetailLayout();
     private final Button theme = new Button();
@@ -68,6 +69,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         this.history = history;
         this.redrive = redrive;
         this.clock = clock;
+        statuses = new Statuses(config, this::time);
         user = identity.user();
         String saved = Preferences.read(Preferences.TIME_ZONE);
         zoneChosen = saved != null && Preferences.ZONES.contains(saved);
@@ -296,27 +298,21 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         new ArchiveDialog(this, selected, redrive, user, archive).open();
     }
 
-    Div badges(Status status, AuditRecord previous) {
+    Div badges(Statuses.Status status, AuditRecord previous) {
         var group = new Div();
         group.addClassName("status-badges");
-        boolean archived = previous != null && previous.archived();
-        if (!status.label().isEmpty() && !archived) group.add(status.badge());
-        if (previous != null && previous.redriven() && !status.selectable()) group.add(redriven(previous).badge());
-        if (archived) {
-            var badge = badge("Archived", "muted");
-            badge.getElement().setAttribute("title", "Archived by " + previous.archivedBy() + " at "
-                    + time(previous.archivedAt()) + (previous.archiveNote() == null ? "" : " · " + previous.archiveNote()));
-            group.add(badge);
-        }
+        statuses.labels(status, previous).forEach(label -> group.add(badge(label)));
         return group;
-    }
-
-    private Status redriven(AuditRecord row) {
-        return new Status("Re-driven", "ok", "Re-driven by " + row.redrivenBy() + " at " + time(row.redrivenAt()), true);
     }
 
     static Span redrives(AuditRecord row) {
         return new Span(Integer.toString(row == null ? 0 : row.redrives()));
+    }
+
+    static Span badge(Statuses.Status status) {
+        var badge = badge(status.label(), status.tone());
+        badge.getElement().setAttribute("title", status.detail());
+        return badge;
     }
 
     static Span badge(String label, String tone) {
@@ -332,48 +328,4 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         return banner;
     }
 
-    record Status(String label, String tone, String detail, boolean selectable) {
-        Span badge() {
-            var badge = MainLayout.badge(label, tone);
-            badge.getElement().setAttribute("title", detail);
-            return badge;
-        }
-    }
-
-    static final String REDRIVE_OFF = "Re-drive is off: no target topics are configured for this DLQ";
-    static final String ARCHIVED_BLOCK = "Archived: unarchive it before re-driving";
-
-    Status status(DlqMessage message, AccessService.Snapshot check, AuditRecord previous) {
-        if (message.dlq().allowedTargets().isEmpty()) {
-            if (previous == null || !previous.archived() && !previous.redriven())
-                return new Status("Pending", "pending", "Pending", false);
-            return new Status("", "muted", REDRIVE_OFF, false);
-        }
-        if (previous != null && previous.archived())
-            return new Status("Archived", "muted", ARCHIVED_BLOCK, false);
-        String source = message.source();
-        return switch (check.status(message, previous != null && previous.redriven())) {
-            case READY -> new Status("Pending", "pending", "Pending", true);
-            case REDRIVEN -> redriven(previous);
-            case CHECKING -> new Status("Checking", "muted", check.incompleteReason(time(check.failedAt())), false);
-            case NO_SOURCE -> new Status("Unknown source", "error", message.noSourceReason(), false);
-            case NOT_ALLOWED -> new Status("Not allowed", "warn",
-                    "Not in the allow-list: ask an admin to add " + source + " to the graxa-dlq config", false);
-            case TOPIC_MISSING -> new Status("Topic missing", "warn", "Topic " + source + " doesn't exist", false);
-            case NO_WRITE_ACCESS -> new Status("No write access", "error", "No write access to " + source
-                    + ": ask an admin for a Write ACL for " + config.kafka().label(), false);
-            case INVALID_SOURCE -> new Status("Invalid source", "error", check.originalUnreadable(message), false);
-            case NO_READ_ACCESS -> new Status("No read access", "error", check.originalUnreadable(message), false);
-            case ORIGINAL_EXPIRED -> new Status("Original expired", "warn", check.originalUnreadable(message), false);
-        };
-    }
-
-    boolean canArchive(AccessService.Snapshot check, String topic) {
-        return check.ready() && check.auditUsable(config.audit().topic()) && check.permission(topic).read()
-                && !check.failedTopics().contains(topic) && !check.failedTopics().contains(config.audit().topic());
-    }
-
-    boolean usable(AccessService.Snapshot check) {
-        return check.ready() && check.failedAt() == null && check.auditUsable(config.audit().topic());
-    }
 }

@@ -10,6 +10,7 @@ import com.vaadin.flow.component.textfield.TextField;
 
 import java.time.Instant;
 import java.util.*;
+import java.util.stream.Collectors;
 
 class MessagesView extends TopicView {
     private final ComboBox<DlqBrowser.StatusFilter> status = new ComboBox<>("Status");
@@ -34,7 +35,7 @@ class MessagesView extends TopicView {
     /** The rows of the shown page, the grid's items. */
     private final List<DlqMessage> rows = new ArrayList<>();
     private Map<DlqMessage, AuditRecord> audits = Map.of();
-    private Map<DlqMessage, MainLayout.Status> states = Map.of();
+    private Map<DlqMessage, Statuses.Status> states = Map.of();
     private AccessService.Snapshot check;
     private boolean writable;
     private final Span selectionNote = new Span();
@@ -82,13 +83,14 @@ class MessagesView extends TopicView {
         grid.setItemSelectableProvider(m -> writable);
         grid.setPartNameGenerator(m -> dlq.allowedTargets().isEmpty() || states.get(m).selectable() ? null : "blocked");
         grid.addComponentColumn(m -> app.badges(states.get(m), audits.get(m))).setKey("status").setHeader("Status")
-                .setComparator(m -> archived(audits.get(m)) ? "Archived " + states.get(m).label() : states.get(m).label());
+                .setComparator(m -> app.statuses.labels(states.get(m), audits.get(m)).stream().map(Statuses.Status::label)
+                        .collect(Collectors.joining(", ")));
         grid.addColumn(m -> app.time(Instant.ofEpochMilli(m.record().timestamp()))).setKey("failureTime").setHeader("Failure time")
                 .setComparator(m -> m.record().timestamp());
         grid.addColumn(m -> DlqMessage.text(m.record().key())).setKey("key").setHeader("Key").setVisible(!dlq.shareGroup());
         grid.addColumn(m -> shortText(m.reason())).setKey("reason").setHeader("Reason")
                 .setComparator(Comparator.comparing(DlqMessage::reason, Comparator.nullsLast(String::compareTo)));
-        grid.addColumn(MessagesView::sourceLocation).setKey("source").setHeader("Source · partition · offset")
+        grid.addColumn(DlqMessage::sourceLocation).setKey("source").setHeader("Source · partition · offset")
                 .setComparator(Comparator.comparing(DlqMessage::source, Comparator.nullsLast(String::compareTo))
                         .thenComparingLong(m -> number(m.sourceHeader("partition")))
                         .thenComparingLong(m -> number(m.sourceHeader("offset"))));
@@ -119,7 +121,8 @@ class MessagesView extends TopicView {
                 : "Re-drive (" + defaults + ")");
         archive.setText("Archive (" + count + ")");
         unarchive.setText("Unarchive (" + archived + ")");
-        drive.setEnabled(check != null && app.usable(check) && !eligible.isEmpty());
+        drive.setEnabled(check != null && RedriveService.canRedrive(app.config, check, dlq.topic()) && !eligible.isEmpty()
+                && count <= limit);
         archive.setEnabled(writable && count > archived && count <= limit);
         unarchive.setEnabled(writable && archived > 0 && archived <= limit);
         all.setEnabled(writable && !rows.isEmpty());
@@ -195,19 +198,19 @@ class MessagesView extends TopicView {
         if (!current(request) || page == null) return;
         currentPage = page;
         if (sources.addAll(index.sources()) | sources.addAll(page.sources())) source.getDataProvider().refreshAll();
-        if (dlq.allowedTargets().isEmpty()) notices.add(MainLayout.banner(MainLayout.REDRIVE_OFF));
+        if (dlq.allowedTargets().isEmpty()) notices.add(MainLayout.banner(Statuses.REDRIVE_OFF));
         var audits = new HashMap<DlqMessage, AuditRecord>();
-        var states = new HashMap<DlqMessage, MainLayout.Status>();
+        var states = new HashMap<DlqMessage, Statuses.Status>();
         for (var m : page.messages()) {
             var previous = app.audit.find(dlq.topic(), m.record().partition(), m.record().offset());
             if (previous != null) audits.put(m, previous);
-            states.put(m, app.status(m, check, previous));
+            states.put(m, app.statuses.status(m, check, previous));
         }
         // Update the grid in place: its sort, column widths and scroll position stay as they are.
         this.audits = audits;
         this.states = states;
         this.check = check;
-        writable = app.canArchive(check, dlq.topic());
+        writable = RedriveService.canArchive(app.config, check, dlq.topic());
         rows.clear();
         // Display order is independent of the offset cursor used by the next scan.
         rows.addAll(page.messages().stream().sorted(Comparator
@@ -253,11 +256,6 @@ class MessagesView extends TopicView {
         if (value == null) return 0;
         try { return Long.parseLong(value); }
         catch (NumberFormatException invalid) { return -1; }
-    }
-
-    static String sourceLocation(DlqMessage message) {
-        return String.join(" · ", List.of("topic", "partition", "offset").stream()
-                .map(k -> Objects.requireNonNullElse(message.sourceHeader(k), "-")).toList());
     }
 
     static final int REASON_WIDTH = 60;

@@ -31,9 +31,25 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 @Service
 class RedriveService {
     enum Outcome { OK, SKIPPED, FAILED, UNKNOWN }
-    record Result(Outcome outcome, String reason) {}
+    /**
+     * Why a record was skipped or failed. INELIGIBLE: not as it is; REPEAT: re-driven before, eligible
+     * again on request; PERMISSION: an ACL is missing; UNAVAILABLE: not now (expired, gone, unsettled,
+     * reloading); UNREACHABLE: Kafka timed out or the access check is incomplete; ERROR: anything else.
+     */
+    enum Kind { INELIGIBLE, REPEAT, PERMISSION, UNAVAILABLE, UNREACHABLE, ERROR }
+    /** {@code kind}: null for OK. */
+    record Result(Outcome outcome, String reason, Kind kind) {}
     /** {@code body}: what a re-drive sends, the DLQ record or, for a share group DLQ, the original. */
     private record Selected(DlqMessage message, AuditRecord previous, ConsumerRecord<byte[], byte[]> body) {}
+    private record Preparation(Map<Location, Result> skipped, List<Selected> eligible, long generation) {}
+    /** The action can't run now: no record is attempted. */
+    private static final class Refused extends IllegalStateException {
+        private final Kind kind;
+        Refused(String reason, Kind kind) {
+            super(reason);
+            this.kind = kind;
+        }
+    }
 
     private static final Logger log = LoggerFactory.getLogger(RedriveService.class);
     private final DlqProperties config;
@@ -42,9 +58,11 @@ class RedriveService {
     private final DlqBrowser browser;
     private final Clock clock;
     private final Supplier<Producer<byte[], byte[]>> producers;
+    private final Statuses statuses;
     private Producer<byte[], byte[]> producer;
     private boolean initialized;
     static final String UNKNOWN_REASON = "Outcome unknown, check History";
+    private static final Result UNCERTAIN = new Result(Outcome.SKIPPED, UNKNOWN_REASON, Kind.UNAVAILABLE);
     private final Map<String, Instant> uncertainUntil = new HashMap<>();
 
     @Autowired RedriveService(DlqProperties config, AuditService audit, AccessService access,
@@ -59,8 +77,8 @@ class RedriveService {
         this.access = access;
         this.browser = browser;
         this.clock = clock;
-        this.producers = producers;
-        producer = producers.get();
+        this.producers = producers;   // the producer is created by the first action that writes
+        statuses = new Statuses(config, String::valueOf);
     }
 
     Map<Location, Result> redrive(String topic, List<Location> selected, boolean again, String user) {
@@ -68,22 +86,61 @@ class RedriveService {
     }
 
     Map<Location, Result> archive(String topic, List<Location> selected, boolean archive, String user, String note) {
+        checkNote(note);
+        return execute(archive ? ARCHIVE : UNARCHIVE, topic, selected, false, user, note);
+    }
+
+    /**
+     * What {@link #redrive} or {@link #archive} would do now: OK for each record it would act on. Writes
+     * nothing and fences no one, so it needs neither Write on the audit topic nor the transactional ID.
+     */
+    synchronized Map<Location, Result> preview(Action action, String topic, List<Location> selected, boolean again,
+                                               String note) {
+        if (action != REDRIVE) checkNote(note);
+        var dlq = dlq(topic, selected);
+        var results = new LinkedHashMap<Location, Result>();
+        try {
+            var prepared = prepare(action, dlq, selected, again, false);
+            prepared.eligible().forEach(s -> results.put(s.message().location(), new Result(Outcome.OK, null, null)));
+            results.putAll(prepared.skipped());
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            var result = failed(failure, "Read", action);
+            selected.forEach(location -> results.put(location, result));
+        }
+        return results;
+    }
+
+    private void checkNote(String note) {
         if (note != null && note.length() > config.ui().archiveNoteLimit())
             throw new IllegalArgumentException("Archive note exceeds " + config.ui().archiveNoteLimit() + " characters");
-        return execute(archive ? ARCHIVE : UNARCHIVE, topic, selected, false, user, note);
+    }
+
+    /** True when the UI may offer re-drive on {@code topic}. */
+    static boolean canRedrive(DlqProperties config, AccessService.Snapshot check, String topic) {
+        return refusal(REDRIVE, check, config.audit().topic(), topic, true) == null;
+    }
+
+    /** True when the UI may offer archive and unarchive on {@code topic}. */
+    static boolean canArchive(DlqProperties config, AccessService.Snapshot check, String topic) {
+        return refusal(ARCHIVE, check, config.audit().topic(), topic, true) == null;
     }
 
     private synchronized Map<Location, Result> execute(Action action, String topic, List<Location> selected,
                                                         boolean again, String user, String note) {
         if (user == null || user.isBlank()) throw new IllegalArgumentException("Missing user");
+        var dlq = dlq(topic, selected);
+        var results = attempt(action, dlq, selected, again, user, note, true);
+        return results != null ? results : attempt(action, dlq, selected, again, user, note, false);
+    }
+
+    private DlqProperties.Dlq dlq(String topic, List<Location> selected) {
         if (selected.size() > config.ui().pageSize())
             throw new IllegalArgumentException("Selection exceeds the page size");
         if (selected.isEmpty() || new HashSet<>(selected).size() != selected.size())
             throw new IllegalArgumentException("Select distinct DLQ records");
-        var dlq = config.dlqs().stream().filter(d -> d.topic().equals(topic)).findFirst()
+        return config.dlqs().stream().filter(d -> d.topic().equals(topic)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Unconfigured DLQ"));
-        var results = attempt(action, dlq, selected, again, user, note, true);
-        return results != null ? results : attempt(action, dlq, selected, again, user, note, false);
     }
 
     /** One pass: fence, catch up, check, write. Null when fenced before commit and {@code retry}: run it again. */
@@ -91,62 +148,20 @@ class RedriveService {
                                           boolean again, String user, String note, boolean retry) {
         String topic = dlq.topic();
         var results = new LinkedHashMap<Location, Result>();
-        var eligible = new ArrayList<Selected>();
+        List<Selected> eligible = List.of();
         String operation = "Read";
-        String auditTopic = config.audit().topic();
         boolean retrying = false;
         try {
             // Fence every other writer with this transactional ID before reading the audit, so the
-            // catch-up below sees each committed write and a stale writer can no longer commit.
-            // Only release deadlines that had passed before this successful catch-up.
-            var cutoff = clock.instant();
+            // catch-up in prepare() sees each committed write and a stale writer can no longer commit.
             initializeProducer();
-            audit.catchUp();
-            long generation = audit.generation();
-            uncertainUntil.values().removeIf(deadline -> !deadline.isAfter(cutoff));
-            var check = access.refresh();
-            if (!check.ready() || check.failedAt() != null && (action == REDRIVE ||
-                    check.failedTopics().contains(auditTopic) || check.failedTopics().contains(topic)))
-                throw new IllegalStateException(check.incompleteReason());
-            if (!check.auditUsable(auditTopic))
-                throw new IllegalStateException("No " + (check.permission(auditTopic).read() ? "Write" : "Read")
-                        + " access to " + auditTopic);
-            if (!check.permission(topic).read()) throw new IllegalStateException("No Read access to " + topic);
-            var records = browser.read(topic, selected);
-            for (var location : selected) {
-                if (uncertainUntil.containsKey(AuditRecord.id(topic, location.partition(), location.offset()))) {
-                    results.put(location, new Result(Outcome.SKIPPED, UNKNOWN_REASON));
-                    continue;
-                }
-                var message = records.get(location);
-                var previous = audit.find(topic, location.partition(), location.offset());
-                String reason = skipReason(action, check, topic, location, message, previous, again);
-                if (reason == null) eligible.add(new Selected(message,
-                        previous == null ? AuditRecord.initial(message) : previous, message.record()));
-                else results.put(location, new Result(Outcome.SKIPPED, reason));
-            }
-            if (action == REDRIVE && dlq.shareGroup() && !eligible.isEmpty()) {
-                var originals = browser.originals(eligible.stream().map(Selected::message).toList());
-                var found = new ArrayList<Selected>();
-                for (var s : eligible) {
-                    var original = originals.get(s.message().location());
-                    if (original != null) found.add(new Selected(s.message(), s.previous(), original));
-                    else results.put(s.message().location(),
-                            new Result(Outcome.SKIPPED, check.originalUnreadable(s.message())));
-                }
-                eligible.clear();
-                eligible.addAll(found);
-            }
-            // A background reload cleared the snapshot while the checks above read it: they may
-            // have missed an archive or a re-drive. Write nothing, and drop the skips they decided.
-            if (audit.generation() != generation) {
-                results.clear();
-                throw new IllegalStateException("The audit was reloaded during this action; retry");
-            }
+            var prepared = prepare(action, dlq, selected, again, true);
+            results.putAll(prepared.skipped());
+            eligible = prepared.eligible();
             if (!eligible.isEmpty()) {
                 operation = "Write";
-                var result = transact(action, eligible, user, note, generation);
-                eligible.forEach(m -> results.put(m.message().location(), result));
+                var result = transact(action, eligible, user, note, prepared.generation());
+                prepared.eligible().forEach(m -> results.put(m.message().location(), result));
             }
         } catch (Exception failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -156,12 +171,10 @@ class RedriveService {
                 log.info("{} producer fenced by another writer; retrying once", action);
                 return null;
             }
-            String error = describe(failure, operation, action);
-            for (var location : selected) {
-                boolean blocked = uncertainUntil.containsKey(AuditRecord.id(topic, location.partition(), location.offset()));
-                results.putIfAbsent(location, blocked ? new Result(Outcome.SKIPPED, UNKNOWN_REASON)
-                        : new Result(Outcome.FAILED, error));
-            }
+            var failed = failed(failure, operation, action);
+            for (var location : selected)
+                // Any entry still held, expired or not: without a successful catch-up nothing released it.
+                results.putIfAbsent(location, uncertain(topic, location, Instant.MIN) ? UNCERTAIN : failed);
         } finally {
             if (!retrying) {
                 if (operation.equals("Write")) {
@@ -169,7 +182,7 @@ class RedriveService {
                         audit.catchUp();
                     } catch (RuntimeException unavailable) {
                         // The reader marks itself unloaded. Preserve the actual transaction result.
-                        log.warn("Audit refresh unavailable for {}", auditTopic);
+                        log.warn("Audit refresh unavailable for {}", config.audit().topic());
                     }
                 }
                 var targets = action == REDRIVE ? eligible.stream().map(s -> s.message().source()).distinct().toList() : List.of();
@@ -187,27 +200,102 @@ class RedriveService {
         return false;
     }
 
-    private String skipReason(Action action, AccessService.Snapshot check, String topic, Location location,
-                              DlqMessage message, AuditRecord previous, boolean again) {
+    /**
+     * The checks an action runs, shared by {@link #preview} and the action itself: the audit catch-up,
+     * the access check, the exact read, each record's skip reason and, for a share group re-drive, the
+     * originals. {@code write}: also require what writing needs.
+     */
+    private Preparation prepare(Action action, DlqProperties.Dlq dlq, List<Location> selected, boolean again,
+                                boolean write) {
+        String topic = dlq.topic();
+        var cutoff = clock.instant();
+        audit.catchUp();
+        long generation = audit.generation();
+        // A deadline that passed before this catch-up no longer blocks the record; only an action,
+        // fenced and caught up, removes it.
+        if (write) uncertainUntil.values().removeIf(deadline -> !deadline.isAfter(cutoff));
+        var check = access.refresh();
+        var refused = refusal(action, check, config.audit().topic(), topic, write);
+        if (refused != null) throw refused;
+        var records = browser.read(topic, selected);
+        var skipped = new LinkedHashMap<Location, Result>();
+        List<Selected> eligible = new ArrayList<>();
+        var repeats = new ArrayList<Selected>();
+        boolean checkRepeats = !write && action == REDRIVE && dlq.shareGroup();   // a preview reports repeats' originals
+        for (var location : selected) {
+            var message = records.get(location);
+            var previous = audit.find(topic, location.partition(), location.offset());
+            var skip = uncertain(topic, location, cutoff) ? UNCERTAIN : skip(action, check, topic, location, message, previous, again);
+            if (skip != null) skipped.put(location, skip);
+            if (skip == null || checkRepeats && skip.kind() == Kind.REPEAT) {
+                var chosen = new Selected(message, previous == null ? AuditRecord.initial(message) : previous, message.record());
+                (skip == null ? eligible : repeats).add(chosen);
+            }
+        }
+        // A share group re-drive sends the original: without it, a record (a repeat too) can't go.
+        if (action == REDRIVE && dlq.shareGroup() && !(eligible.isEmpty() && repeats.isEmpty())) {
+            var candidates = new ArrayList<>(eligible);
+            candidates.addAll(repeats);
+            var originals = browser.originals(candidates.stream().map(Selected::message).toList());
+            var found = new ArrayList<Selected>();
+            for (var s : candidates) {
+                var location = s.message().location();
+                var original = originals.get(location);
+                if (original == null) skipped.put(location, skipped(Kind.UNAVAILABLE, check.originalUnreadable(s.message())));
+                else if (!skipped.containsKey(location)) found.add(new Selected(s.message(), s.previous(), original));
+            }
+            eligible = found;
+        }
+        // A background reload cleared the snapshot while these checks read it: they may have missed
+        // an archive or a re-drive. Decide nothing on them.
+        if (audit.generation() != generation)
+            throw new Refused("The audit was reloaded during this action; retry", Kind.UNAVAILABLE);
+        return new Preparation(skipped, eligible, generation);
+    }
+
+    /** Why {@code action} can't run on {@code topic} now, or null. */
+    private static Refused refusal(Action action, AccessService.Snapshot check, String auditTopic, String topic,
+                                   boolean write) {
+        if (!check.ready() || check.failedAt() != null && (action == REDRIVE ||
+                check.failedTopics().contains(auditTopic) || check.failedTopics().contains(topic)))
+            return new Refused(check.incompleteReason(), Kind.UNREACHABLE);
+        if (!check.permission(auditTopic).read()) return new Refused("No Read access to " + auditTopic, Kind.PERMISSION);
+        if (write && !check.permission(auditTopic).write())
+            return new Refused("No Write access to " + auditTopic, Kind.PERMISSION);
+        if (!check.permission(topic).read()) return new Refused("No Read access to " + topic, Kind.PERMISSION);
+        return null;
+    }
+
+    /** An earlier commit of this record had an unknown outcome that may still settle after {@code at}. */
+    private boolean uncertain(String topic, Location location, Instant at) {
+        var deadline = uncertainUntil.get(AuditRecord.id(topic, location.partition(), location.offset()));
+        return deadline != null && deadline.isAfter(at);
+    }
+
+    private Result skip(Action action, AccessService.Snapshot check, String topic, Location location,
+                        DlqMessage message, AuditRecord previous, boolean again) {
         if (message == null) {
-            return check.availability(topic, location.partition(), location.offset()) == AccessService.Availability.EXPIRED
-                    ? "Expired from " + topic : "Record no longer available at requested offset";
+            return skipped(Kind.UNAVAILABLE, check.availability(topic, location.partition(), location.offset())
+                    == AccessService.Availability.EXPIRED ? "Expired from " + topic : "Record no longer available at requested offset");
         }
         boolean archived = previous != null && previous.archived();
-        if (action == ARCHIVE) return archived ? "Already archived" : null;
-        if (action == UNARCHIVE) return archived ? null : "Not archived";
-        if (archived) return MainLayout.ARCHIVED_BLOCK;
-        return switch (check.status(message, previous != null && previous.redriven())) {
-            case READY -> null;
-            case REDRIVEN -> again ? null : "Already re-driven by " + previous.redrivenBy() + " at " + previous.redrivenAt();
-            case NO_SOURCE -> message.noSourceReason();
-            case NOT_ALLOWED -> "Not in the allow-list: " + message.source();
-            case TOPIC_MISSING -> "Topic " + message.source() + " doesn't exist";
-            case NO_WRITE_ACCESS -> "no write access to " + message.source() + " (changed since the page was loaded)";
-            case INVALID_SOURCE, NO_READ_ACCESS, ORIGINAL_EXPIRED -> check.originalUnreadable(message);
-            case CHECKING -> check.incompleteReason();
-        };
+        if (action == ARCHIVE) return archived ? skipped(Kind.INELIGIBLE, "Already archived") : null;
+        if (action == UNARCHIVE) return archived ? null : skipped(Kind.INELIGIBLE, "Not archived");
+        if (archived) return skipped(Kind.INELIGIBLE, Statuses.ARCHIVED_BLOCK);
+        if (message.dlq().allowedTargets().isEmpty()) return skipped(Kind.INELIGIBLE, Statuses.REDRIVE_OFF);
+        var state = check.status(message, previous != null && previous.redriven());
+        if (state == AccessService.Status.READY || state == AccessService.Status.REDRIVEN && again) return null;
+        // The UI's explanation of the status, so the page and the command line give the same reasons.
+        return skipped(switch (state) {
+            case REDRIVEN -> Kind.REPEAT;
+            case NO_WRITE_ACCESS, NO_READ_ACCESS -> Kind.PERMISSION;
+            case ORIGINAL_EXPIRED -> Kind.UNAVAILABLE;
+            case CHECKING -> Kind.UNREACHABLE;
+            case NO_SOURCE, NOT_ALLOWED, TOPIC_MISSING, INVALID_SOURCE, READY -> Kind.INELIGIBLE;
+        }, statuses.status(message, check, previous, state).detail());
     }
+
+    private static Result skipped(Kind kind, String reason) { return new Result(Outcome.SKIPPED, reason, kind); }
 
     private List<AuditRecord> sendCopies(List<Selected> eligible, String user, Instant now)
             throws ExecutionException, InterruptedException {
@@ -270,7 +358,7 @@ class RedriveService {
                     close();
                     Instant deadline = clock.instant().plus(KafkaClients.transactionTimeout());
                     rows.forEach(row -> uncertainUntil.put(row.id(), deadline));
-                    return new Result(Outcome.UNKNOWN, UNKNOWN_REASON);
+                    return new Result(Outcome.UNKNOWN, UNKNOWN_REASON, Kind.ERROR);
                 }
                 for (int i = 0; i < rows.size(); i++) {
                     var metadata = offsets.get(i);
@@ -279,7 +367,7 @@ class RedriveService {
             } finally {
                 audit.endPublication();
             }
-            return new Result(Outcome.OK, null);
+            return new Result(Outcome.OK, null, null);
         } catch (RuntimeException | ExecutionException | InterruptedException failure) {
             close();
             throw failure;
@@ -299,16 +387,23 @@ class RedriveService {
         }
     }
 
-    private String describe(Exception failure, String operation, Action action) {
-        Throwable cause = failure;
-        while (cause.getCause() != null && !(cause instanceof TopicAuthorizationException)
-                && !(cause instanceof TransactionalIdAuthorizationException)) cause = cause.getCause();
-        if (cause instanceof TopicAuthorizationException denied)
-            return "No " + operation + " access to " + String.join(", ", denied.unauthorizedTopics());
-        if (cause instanceof TransactionalIdAuthorizationException)
-            return "No Write access to transactional id " + config.transactionalId();
-        if (fenced(failure)) return "Another graxa-dlq writer is active; retry";
-        if (cause instanceof IllegalStateException) return cause.getMessage();
-        return action + " failed (" + cause.getClass().getSimpleName() + ")";
+    /** The failure as the result of every record it stopped: what went wrong and its kind. */
+    private Result failed(Exception failure, String operation, Action action) {
+        if (fenced(failure)) return new Result(Outcome.FAILED, "Another graxa-dlq writer is active; retry", Kind.ERROR);
+        Throwable root = failure;
+        boolean timeout = false;
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            root = cause;
+            timeout |= cause instanceof org.apache.kafka.common.errors.TimeoutException;
+            if (cause instanceof Refused refused) return new Result(Outcome.FAILED, refused.getMessage(), refused.kind);
+            if (cause instanceof TopicAuthorizationException denied) return new Result(Outcome.FAILED,
+                    "No " + operation + " access to " + String.join(", ", denied.unauthorizedTopics()), Kind.PERMISSION);
+            if (cause instanceof TransactionalIdAuthorizationException) return new Result(Outcome.FAILED,
+                    "No Write access to transactional id " + config.transactionalId(), Kind.PERMISSION);
+        }
+        var kind = timeout ? Kind.UNREACHABLE : Kind.ERROR;
+        if (root instanceof IllegalStateException) return new Result(Outcome.FAILED, root.getMessage(), kind);
+        return new Result(Outcome.FAILED, action + " failed (" + root.getClass().getSimpleName() + ")", kind);
     }
+
 }

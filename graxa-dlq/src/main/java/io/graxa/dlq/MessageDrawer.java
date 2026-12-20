@@ -47,16 +47,17 @@ class MessageDrawer extends Div {
             return;
         }
         var check = app.access.snapshot();
-        var status = app.status(message, check, audit);
+        var status = app.statuses.status(message, check, audit);
         if (!status.selectable() && !message.dlq().allowedTargets().isEmpty()) add(MainLayout.banner(status.detail()));
         var drive = new Button("Re-drive this message", e -> app.confirm(List.of(message)));
         boolean shareGroup = message.dlq().shareGroup();
-        drive.setEnabled(status.selectable() && app.usable(check) && (original != null || !shareGroup));
+        drive.setEnabled(status.selectable() && RedriveService.canRedrive(app.config, check, topic)
+                && (original != null || !shareGroup));
         drive.addClassName("primary");
         boolean archived = audit != null && audit.archived();
         var change = new Button(archived ? "Unarchive" : "Archive",
                 e -> app.confirmArchive(List.of(message), !archived));
-        change.setEnabled(app.canArchive(check, topic));
+        change.setEnabled(RedriveService.canArchive(app.config, check, topic));
         var buttons = new Div(drive, change);
         buttons.addClassName("drawer-buttons");
         add(buttons);
@@ -131,11 +132,11 @@ class MessageDrawer extends Div {
         fact("Original time", time);
         fact("Key", DlqMessage.text((original != null ? original : message.record()).key()));
         fact("Reason", message.reason());
-        fact("Source", MessagesView.sourceLocation(message));
+        fact("Source", message.sourceLocation());
         fact("Group", message.sourceHeader("group"));
         fact("Deliveries", message.sourceHeader("delivery.count"));
         fact("Destination", message.error("target.topic"));
-        facts.add(new Span("Status"), app.badges(app.status(message, app.access.snapshot(), audit), audit));
+        facts.add(new Span("Status"), app.badges(app.statuses.status(message, app.access.snapshot(), audit), audit));
     }
 
     private static String value(Object value) { return Objects.toString(value, "-"); }
