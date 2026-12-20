@@ -54,7 +54,7 @@ services:
         create --topic qfk.orders --partitions 3
         # The broker writes a share group's DLQ only to a topic named dlq.* that allows it.
         create --topic dlq.qfk.orders --partitions 1 --config errors.deadletterqueue.group.enable=true
-        create --topic qfk.dlq-audit --partitions 1 --config cleanup.policy=compact,delete --config retention.ms=1209600000
+        create --topic qfk.dlq-audit --partitions 1 --config cleanup.policy=compact,delete --config retention.ms=1209600000 --config compression.type=zstd
         kafka-configs --bootstrap-server $$b --alter --entity-type groups --entity-name qfk-chefs --add-config \
           errors.deadletterqueue.topic.name=dlq.qfk.orders,share.delivery.count.limit=3,share.auto.offset.reset=earliest,share.isolation.level=read_committed,share.record.lock.duration.ms=60000
 
