@@ -240,6 +240,7 @@ The share group test finalizes `share.version=2` on that broker.
 ## Roadmap
 
 - graxa-dlq: roles from OIDC groups (viewer / re-driver) and built-in OIDC login without a proxy.
+- graxa-dlq: a caching layer for the web app and the command line.
 
 ## License
 
