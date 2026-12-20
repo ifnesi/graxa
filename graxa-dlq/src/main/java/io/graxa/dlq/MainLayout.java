@@ -19,7 +19,6 @@ import com.vaadin.flow.router.Route;
 import com.vaadin.flow.shared.Registration;
 import com.vaadin.flow.theme.lumo.Lumo;
 
-import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.boot.info.BuildProperties;
 
 import java.time.Clock;
@@ -267,7 +266,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         var availability = check.availability(topic, location.partition(), location.offset());
         if (!check.permission(topic).read()) availability = NO_ACCESS;
         DlqMessage message = null;
-        ConsumerRecord<byte[], byte[]> original = null;
+        DlqBrowser.Original original = null;
         if (availability == AVAILABLE) {
             try {
                 message = browser.read(topic, location).orElse(null);
@@ -275,7 +274,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
                 Notification.show("Cannot read " + topic + ". Access is re-checked automatically: try again shortly.");
                 return;
             }
-            if (message != null && message.dlq().shareGroup()) {
+            if (message != null && message.requiresOriginal()) {
                 try {
                     original = browser.originals(List.of(message)).get(location);
                 } catch (RuntimeException failure) {

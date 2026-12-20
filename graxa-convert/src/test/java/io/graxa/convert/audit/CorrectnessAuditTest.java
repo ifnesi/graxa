@@ -35,7 +35,7 @@ class CorrectnessAuditTest {
         var registry = MockSchemaRegistry.getClientForScope(SCOPE);
         registry.register("orders-value", new AvroSchema(
                 "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"int\"}]}"));
-        var routes = new Routes("app", "dead", List.of(new Routes.Route("direct", "orders", null, null, null, null)));
+        var routes = new Routes("app", "dead", true, List.of(new Routes.Route("direct", "orders", null, null, null, null)));
         routes.validate();
         Properties props = new Properties();
         props.put("application.id", "app");

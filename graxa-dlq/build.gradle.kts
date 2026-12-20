@@ -26,11 +26,14 @@ tasks.test { useJUnitPlatform { excludeTags("broker") } }
 // Needs docker-compose's broker (GRAXA_TEST_BOOTSTRAP_SERVERS, default localhost:9092). Runs in check
 // only with -PbrokerTest=true (CI), so a local check never changes a developer's broker.
 val brokerTest = tasks.register<Test>("brokerTest") {
-    description = "Runs the share group DLQ test against the docker-compose broker."
+    description = "Runs the DLQ tests against the docker-compose broker and Schema Registry."
     group = "verification"
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("broker") }
+    // GraxaDlqBrokerTest runs the real converter next to the DLQ Manager.
+    dependsOn(":graxa-convert:fatJar")
+    systemProperty("graxa.convert.jar", rootProject.file("graxa-convert/build/libs/graxa-convert.jar").path)
     outputs.upToDateWhen { false }
     outputs.cacheIf { false }
     shouldRunAfter(tasks.test)

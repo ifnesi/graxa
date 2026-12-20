@@ -39,7 +39,7 @@ class TopologyRound2Test {
         registry = MockSchemaRegistry.getClientForScope(SCOPE);
         registry.register("out-value", new AvroSchema(R));
         Map<String, Object> config = Map.of("schema.registry.url", "mock://" + SCOPE);
-        var routes = new Routes("app", "dead", List.of(route));
+        var routes = new Routes("app", "dead", true, List.of(route));
         Properties props = new Properties();
         props.put("application.id", "app");
         props.put("bootstrap.servers", "unused:9092");

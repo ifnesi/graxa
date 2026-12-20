@@ -71,7 +71,7 @@ class XmlInputAuditTest {
 
     private static TopologyTestDriver driver(MockSchemaRegistryClient registry) throws Exception {
         var route = new Routes.Route("samples", "converted", null, null, null, null);
-        var routes = new Routes("xml-input-audit", "dead", List.of(route));
+        var routes = new Routes("xml-input-audit", "dead", true, List.of(route));
         var properties = new Properties();
         properties.put("application.id", "xml-input-audit");
         properties.put("bootstrap.servers", "unused:9092");

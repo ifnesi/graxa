@@ -249,7 +249,7 @@ class RedriveServiceTest {
         var headers = new org.apache.kafka.common.header.internals.RecordHeaders()
                 .add("__dlq.errors.topic", "input".getBytes(UTF_8)).add("__dlq.errors.offset", "9".getBytes(UTF_8))
                 .add("traceparent", "00-abc-01".getBytes(UTF_8)).add("bin", new byte[]{(byte) 0xFE, 0})
-                .add("bin", null).add("err.reason", "bad".getBytes(UTF_8));
+                .add("bin", null).add("__dlq.graxa.errors.reason", "bad".getBytes(UTF_8));
         var message = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 5, 1L,
                 org.apache.kafka.common.record.TimestampType.CREATE_TIME, key.length, value.length, key, value,
                 headers, Optional.empty()));
@@ -267,7 +267,8 @@ class RedriveServiceTest {
         records.put(first, share(1, "input", 3));
         records.put(second, share(2, "input", 4));
         var original = original(3);
-        when(browser.originals(anyCollection())).thenReturn(Map.of(first, original));
+        when(browser.originals(anyCollection())).thenReturn(Map.of(first, new DlqBrowser.Original(original, null),
+                second, new DlqBrowser.Original(null, "No original at input · 0 · 4")));
         var results = service.redrive("dead", both, false, "alice");
         assertThat(results.get(first).outcome()).isEqualTo(OK);
         assertThat(results.get(second)).isEqualTo(new RedriveService.Result(SKIPPED, "No original at input · 0 · 4", Kind.UNAVAILABLE));
@@ -290,7 +291,8 @@ class RedriveServiceTest {
             when(audit.find("dead", 0, location.offset()))
                     .thenReturn(AuditRecord.initial(message).withRedrive(target, null, "bob", now));
         }
-        when(browser.originals(anyCollection())).thenReturn(Map.of(first, original(3)));
+        when(browser.originals(anyCollection())).thenReturn(Map.of(first, new DlqBrowser.Original(original(3), null),
+                second, new DlqBrowser.Original(null, "No original at input · 0 · 4")));
         var results = service.preview(AuditRecord.Action.REDRIVE, "dead", both, false, null);
         assertThat(results.get(first).kind()).isEqualTo(Kind.REPEAT);
         assertThat(results.get(second)).isEqualTo(new RedriveService.Result(SKIPPED, "No original at input · 0 · 4", Kind.UNAVAILABLE));
@@ -302,7 +304,7 @@ class RedriveServiceTest {
         records.put(second, share(2, "input", 4));
         when(audit.find("dead", 0, 2)).thenReturn(AuditRecord.initial(records.get(second))
                 .withRedrive(new RecordMetadata(new TopicPartition("input", 0), 0, 0, 0, 0, 0), null, "bob", now));
-        when(browser.originals(List.of(records.get(first)))).thenReturn(Map.of(first, original(3)));
+        when(browser.originals(List.of(records.get(first)))).thenReturn(Map.of(first, new DlqBrowser.Original(original(3), null)));
         var results = service.redrive("dead", both, false, "alice");
         assertThat(results.get(first).outcome()).isEqualTo(OK);
         assertThat(results.get(second).kind()).isEqualTo(Kind.REPEAT);
@@ -326,7 +328,7 @@ class RedriveServiceTest {
         var m = records.get(first);
         var h = m.record().headers();
         h.add("producer", new byte[]{-1}).add("producer", null).add("retry.old", new byte[]{1});
-        h.add("err.original.timestamp", "7".getBytes(UTF_8));
+        h.add("__dlq.graxa.errors.original.timestamp", "7".getBytes(UTF_8));
         h.add("__dlq.errors.group", "graxa-convert".getBytes(UTF_8)).add("__dlq.errors.delivery.count", "1".getBytes(UTF_8));
         var target = RedriveService.copy(m, m.record(), now);
         assertThat(target.timestamp()).isEqualTo(now.toEpochMilli());

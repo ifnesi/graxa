@@ -48,7 +48,8 @@ import org.apache.kafka.streams.processor.api.FixedKeyRecord;
  * Stateless: no state stores, no repartition topics.
  *
  * Configuration (environment):
- *   GRAXA_ROUTES_FILE (default /config/routes.yaml), GRAXA_PROCESSING_GUARANTEE (default exactly_once_v2),
+ *   GRAXA_ROUTES_FILE (default /config/routes.yaml), GRAXA_STATE_FILE (default /tmp/graxa-state, read by the probes),
+ *   GRAXA_PROCESSING_GUARANTEE (default exactly_once_v2),
  *   GRAXA_PRODUCER_MAX_REQUEST_SIZE, GRAXA_REPLICATION_FACTOR,
  *   Kafka: GRAXA_KAFKA_* / GRAXA_KAFKA_CONFIG_FILE, Schema Registry: GRAXA_SR_* / GRAXA_SR_CONFIG_FILE
  */
@@ -57,7 +58,7 @@ public final class App {
     private static final Logger log = LoggerFactory.getLogger(App.class);
 
     public static void main(String[] args) throws Exception {
-        Path stateFile = Path.of("/tmp/graxa-state");
+        Path stateFile = Path.of(env("GRAXA_STATE_FILE", "/tmp/graxa-state"));
         publishState(stateFile, KafkaStreams.State.CREATED);
         Routes routes = Routes.load(env("GRAXA_ROUTES_FILE", "/config/routes.yaml"));
 
@@ -75,7 +76,8 @@ public final class App {
         try (Admin admin = Admin.create(p)) {
             var dlq = new ConfigResource(ConfigResource.Type.TOPIC, routes.dlqTopic());
             var config = admin.describeConfigs(java.util.List.of(dlq)).all().get().get(dlq);
-            checkDlqLimit(dlq.name(), Integer.parseInt(config.get(TopicConfig.MAX_MESSAGE_BYTES_CONFIG).value()), limit);
+            checkDlqLimit(dlq.name(), Integer.parseInt(config.get(TopicConfig.MAX_MESSAGE_BYTES_CONFIG).value()), limit,
+                    routes.copyRecord());
             for (var d : routes.routes().stream().flatMap(r -> r.destinations().stream()).toList())
                 limits.computeIfAbsent(d.to(), topic -> outputLimit(admin, topic, limit));
         }
@@ -199,7 +201,7 @@ public final class App {
                 ok.mapValues(DeadLetter.Result::value).to(topic, Produced.with(Serdes.ByteArray(), Serdes.ByteArray()));
             }
             converted.filter((k, v) -> v.error() != null, Named.as("failed-" + r.from()))
-                    .processValues(() -> new DeadLetter(routes.applicationId()), Named.as("dlq-headers-" + r.from()))
+                    .process(() -> new DeadLetter(routes.applicationId(), routes.copyRecord()), Named.as("dlq-headers-" + r.from()))
                     .to(routes.dlqTopic(), Produced.with(Serdes.ByteArray(), Serdes.ByteArray()));
         }
         return builder.build();
@@ -258,10 +260,25 @@ public final class App {
         return Integer.parseInt(env("GRAXA_PRODUCER_MAX_REQUEST_SIZE", "1179648"));
     }
 
-    static void checkDlqLimit(String topic, int topicLimit, int producerLimit) {
-        if (topicLimit < producerLimit)
+    /**
+     * A DLQ record must always fit. A copy can be as large as any record the producer sends, so the
+     * DLQ must take max.request.size; a record of headers only takes at most
+     * {@link DeadLetter#HEADER_ONLY_MAX} bytes, which both limits must allow.
+     */
+    static void checkDlqLimit(String topic, int topicLimit, int producerLimit, boolean copyRecord) {
+        if (copyRecord) {
+            if (topicLimit < producerLimit)
+                throw new IllegalStateException("DLQ " + topic + " max.message.bytes " + topicLimit
+                        + " is below producer max.request.size " + producerLimit + " (dlqCopyRecord: true)");
+            return;
+        }
+        int need = DeadLetter.HEADER_ONLY_MAX;
+        if (topicLimit < need)
             throw new IllegalStateException("DLQ " + topic + " max.message.bytes " + topicLimit
-                    + " is below producer max.request.size " + producerLimit);
+                    + " is below the " + need + " bytes a DLQ record of headers only can take");
+        if (producerLimit < need)
+            throw new IllegalStateException("Producer max.request.size " + producerLimit
+                    + " is below the " + need + " bytes a DLQ record of headers only can take");
     }
 
     /** Kafka client properties from GRAXA_KAFKA_* and GRAXA_KAFKA_CONFIG_FILE (see ClientConfig). */

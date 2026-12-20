@@ -268,10 +268,15 @@ class ShareGroupBrokerTest {
         }
     }
 
-    private record Run(int code, String out, String err) {}
+    record Run(int code, String out, String err) {}
 
     /** One command on this test's broker. */
     private Run run(Path yaml, String... args) {
+        return run(client, yaml, args);
+    }
+
+    /** One command on the broker of {@code client}. */
+    static Run run(Map<String, Object> client, Path yaml, String... args) {
         var out = new ByteArrayOutputStream();
         var err = new ByteArrayOutputStream();
         var all = new ArrayList<>(List.of(args));
@@ -282,7 +287,11 @@ class ShareGroupBrokerTest {
 
     /** One command that must exit 0: its stdout. */
     private String cli(Path yaml, String... args) {
-        var result = run(yaml, args);
+        return cli(client, yaml, args);
+    }
+
+    static String cli(Map<String, Object> client, Path yaml, String... args) {
+        var result = run(client, yaml, args);
         assertThat(result.code()).as("%s: %s", List.of(args), result.err()).isEqualTo(Cli.OK);
         return result.out();
     }

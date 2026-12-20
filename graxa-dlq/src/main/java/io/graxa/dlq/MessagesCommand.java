@@ -13,7 +13,7 @@ final class MessagesCommand {
               --status <status>          all (default), pending, archived, redriven or blocked
               --reason <reason>          only this reason
               --source-topic <topic>     only records from this source topic
-              --key <text>               only keys containing this text (not for a share group DLQ)
+              --key <text>               only keys containing this text (not for a share group or graxa DLQ)
               --max <n>                  records to print (default: ui.page-size)
             """, CliSession.runner(MessagesCommand::run));
 
@@ -23,8 +23,8 @@ final class MessagesCommand {
         var dlq = session.dlq;
         var window = Cli.Window.of(options, session.config, session.clock);
         String key = options.value("key");
-        if (key != null && dlq.shareGroup())
-            throw new Cli.UsageException("--key: a share group DLQ record has no key of its own");
+        if (key != null && dlq.keyless())
+            throw new Cli.UsageException("--key: a share group or graxa DLQ record may hold only headers, with no key of its own");
         var status = Cli.choice(options, "status", DlqBrowser.StatusFilter.class, DlqBrowser.StatusFilter.ALL);
         int max = Cli.positive(options, "max", session.config.ui().pageSize());
         boolean json = options.flag("json");
@@ -45,13 +45,13 @@ final class MessagesCommand {
                 var record = message.record();
                 var audit = session.audit.find(dlq.topic(), record.partition(), record.offset());
                 var labels = session.statuses.labels(session.statuses.status(message, check, audit), audit);
-                if (json) out.println(AuditRecord.JSON.writeValueAsString(json(message, labels, audit, originals, check)));
+                if (json) out.println(AuditRecord.JSON.writeValueAsString(json(message, labels, audit, originals)));
                 else rows.add(row(session, message, labels, audit));
             }
         }
         if (!json) {
             var header = new ArrayList<>(List.of("PARTITION:OFFSET", "FAILURE TIME (" + session.config.ui().displayZone() + ")", "STATUS"));
-            if (!dlq.shareGroup()) header.add("KEY");
+            if (!dlq.keyless()) header.add("KEY");
             header.addAll(List.of("REASON", "SOURCE · PARTITION · OFFSET", "RE-DRIVES"));
             Cli.table(out, header, rows);
         }
@@ -70,30 +70,25 @@ final class MessagesCommand {
         var row = new ArrayList<>(List.of(record.partition() + ":" + record.offset(),
                 session.time(Instant.ofEpochMilli(record.timestamp())),
                 Statuses.text(labels)));
-        if (!message.dlq().shareGroup()) row.add(Objects.requireNonNullElse(DlqMessage.text(record.key()), "-"));
+        if (!message.dlq().keyless()) row.add(Objects.requireNonNullElse(DlqMessage.text(record.key()), "-"));
         row.addAll(List.of(Objects.requireNonNullElse(message.reason(), "-"), message.sourceLocation(),
                 Integer.toString(audit == null ? 0 : audit.redrives())));
         return row;
     }
 
-    /** A share group DLQ's originals: when a source topic cannot be read, its records are unavailable with why. */
-    private static Originals originals(CliSession session, List<DlqMessage> messages, PrintStream err) {
-        var failures = new HashMap<DlqMessage.Location, String>();
-        if (!session.dlq.shareGroup()) return new Originals(Map.of(), failures);
-        var found = session.browser.originals(messages, (topic, records, failure) -> {
+    /** The originals of records of headers only: when a source topic cannot be read, its records are unavailable with why. */
+    private static Map<DlqMessage.Location, DlqBrowser.Original> originals(CliSession session, List<DlqMessage> messages,
+                                                                          PrintStream err) {
+        return session.browser.originals(messages, (topic, failure) -> {
             String why = "Cannot read the originals from " + topic + ": " + failure.getMessage();
             err.println("Warning: " + why);
-            records.forEach(location -> failures.put(location, why));
+            return why;
         });
-        return new Originals(found, failures);
     }
-
-    private record Originals(Map<DlqMessage.Location, ConsumerRecord<byte[], byte[]>> found,
-                             Map<DlqMessage.Location, String> failures) {}
 
     /** One record as a JSON object: everything the drawer shows, bytes as text or {@code base64:}. */
     private static Map<String, Object> json(DlqMessage message, List<Statuses.Status> labels, AuditRecord audit,
-                                            Originals originals, AccessService.Snapshot check) {
+                                            Map<DlqMessage.Location, DlqBrowser.Original> originals) {
         var record = message.record();
         var json = new LinkedHashMap<String, Object>();
         json.put("partition", record.partition());
@@ -108,11 +103,9 @@ final class MessagesCommand {
         json.put("group", message.sourceHeader("group"));
         json.put("deliveries", message.sourceHeader("delivery.count"));
         json.put("audit", audit);
-        if (message.dlq().shareGroup()) {
-            var original = originals.found().get(message.location());
-            json.put("original", original != null ? contents(original) : Map.of("unavailable",
-                    Objects.requireNonNullElseGet(originals.failures().get(message.location()), () -> check.originalUnreadable(message))));
-        }
+        var original = originals.get(message.location());
+        if (original != null) json.put("original", original.record() != null ? contents(original.record())
+                : Map.of("unavailable", original.unavailable()));
         return json;
     }
 

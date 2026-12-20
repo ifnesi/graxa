@@ -116,6 +116,17 @@ class RoutesTest {
         }
     }
 
+    @Test void dlqCopyRecordIsAnOptionalBoolean() throws IOException {
+        String routes = "[{from: a, to: b}]";
+        assertFalse(load(BASE + routes).copyRecord(), "omitted: headers only, as a share group's default");
+        assertFalse(load("dlqCopyRecord: false\n" + BASE + routes).copyRecord());
+        assertTrue(load("dlqCopyRecord: true\n" + BASE + routes).copyRecord());
+        for (String invalid : new String[]{"1", "'true'", "invalid", "''"})
+            assertThrows(IOException.class, () -> load("dlqCopyRecord: " + invalid + "\n" + BASE + routes), invalid);
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> load("dlqCopyRecord: null\n" + BASE + routes))
+                .getMessage().contains("$.dlqCopyRecord: null found, boolean expected"));
+    }
+
     @Test void emptyAsNullRequiresBooleanAndBelongsInsideCases() {
         for (String invalid : new String[]{"1", "'false'", "invalid", "''"})
             assertThrows(IOException.class, () -> load(BASE + "[{from: a, to: b, empty-as-null: " + invalid + "}]"));

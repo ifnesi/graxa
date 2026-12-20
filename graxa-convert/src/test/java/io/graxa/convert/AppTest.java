@@ -61,7 +61,7 @@ class AppTest {
     private static final String V1 = """
             {"type":"record","name":"Order","fields":[{"name":"id","type":"int"}]}
             """;
-    private static final Routes ROUTES = new Routes("app", "dead", List.of(
+    private static final Routes ROUTES = new Routes("app", "dead", true, List.of(
             new Routes.Route("direct", "orders", null, null, null, null),
             new Routes.Route("events", null, null, null, "/Header/Kind", List.of(
                     new Routes.Destination("order", "orders", "/Body", Map.of("id", "OrderID")),
@@ -160,7 +160,7 @@ class AppTest {
     @Test void rejectsInvalidCaseRenameBeforeProcessing() throws Exception {
         var registry = MockSchemaRegistry.getClientForScope(SCOPE);
         registry.register("orders-value", new AvroSchema(V1));
-        var routes = new Routes("app", "dead", List.of(
+        var routes = new Routes("app", "dead", true, List.of(
                 new Routes.Route("events", null, null, null, "@root", List.of(
                         new Routes.Destination("Order", "orders", null, null),
                         new Routes.Destination("Other", "orders", null, Map.of("typo", "ID"))))));
@@ -239,7 +239,7 @@ class AppTest {
     }
 
     @Test void differentUnknownFieldsModesPerCase() throws Exception {
-        var routes = new Routes("app", "dead", List.of(
+        var routes = new Routes("app", "dead", true, List.of(
                 new Routes.Route("events", null, null, null, "@root", List.of(
                         new Routes.Destination("D", "orders", null, null, "drop"),
                         new Routes.Destination("C", "captured", null, null, "capture:extras"),
@@ -257,7 +257,7 @@ class AppTest {
     }
 
     @Test void invalidCaptureNamesRoute() {
-        var routes = new Routes("app", "dead", List.of(
+        var routes = new Routes("app", "dead", true, List.of(
                 new Routes.Route("events", "orders", null, null, null, null, "capture:id")));
         var error = assertThrows(IllegalArgumentException.class, () -> start(XmlToAvro::parse, routes));
         assertTrue(error.getMessage().contains("events -> orders"));
@@ -294,6 +294,7 @@ class AppTest {
         var file = Files.writeString(dir.resolve("routes.yaml"), """
                 applicationId: app
                 dlqTopic: dead
+                dlqCopyRecord: true
                 routes:
                   - from: events
                     select: /type
@@ -363,7 +364,7 @@ class AppTest {
                 configured = true;
             }
         };
-        var routes = new Routes("app", "dead", List.of(ROUTES.routes().getFirst()));
+        var routes = new Routes("app", "dead", true, List.of(ROUTES.routes().getFirst()));
         App.topology(routes, registry, Map.of("schema.registry.url", "mock://" + SCOPE,
                 "auto.register.schemas", true, "use.latest.version", true), XmlToAvro::parse, serde);
         assertTrue(serde.configured);
@@ -372,9 +373,40 @@ class AppTest {
 
     @Test void dlqLimitMustCoverProducerRequests() {
         int limit = App.producerMaxRequestSize();
-        App.checkDlqLimit("dead", limit, limit);
+        App.checkDlqLimit("dead", limit, limit, true);
         var error = assertThrows(IllegalStateException.class,
-                () -> App.checkDlqLimit("dead", limit - 1, limit));
+                () -> App.checkDlqLimit("dead", limit - 1, limit, true));
         assertTrue(error.getMessage().contains("dead max.message.bytes"));
+    }
+
+    @Test void aDlqOfHeadersOnlyNeedsRoomForTheLargestHeaders() {
+        int need = DeadLetter.HEADER_ONLY_MAX;
+        App.checkDlqLimit("dead", need, need, false);   // a small DLQ is enough
+        assertTrue(assertThrows(IllegalStateException.class, () -> App.checkDlqLimit("dead", need - 1, 1 << 20, false))
+                .getMessage().contains("dead max.message.bytes " + (need - 1)));
+        assertTrue(assertThrows(IllegalStateException.class, () -> App.checkDlqLimit("dead", 1 << 20, need - 1, false))
+                .getMessage().contains("max.request.size " + (need - 1)));
+        // The bound holds for the record Kafka actually writes: one batch, every header at its longest.
+        var headers = DeadLetter.largestHeaders().toArray();
+        int written = org.apache.kafka.common.record.internal.MemoryRecords.withRecords(
+                org.apache.kafka.common.compress.Compression.NONE,
+                new org.apache.kafka.common.record.internal.SimpleRecord(Long.MAX_VALUE, (byte[]) null, (byte[]) null, headers)).sizeInBytes();
+        assertTrue(written <= need, written + " > " + need);
+    }
+
+    @Test void byDefaultADlqRecordCarriesOnlyTheDlqHeaders() throws Exception {
+        start(XmlToAvro::parse, new Routes("app", "dead", null, ROUTES.routes()));
+        send("direct", 0, "<broken");
+        var record = outputs.get("dead").readRecord();
+        outputs.forEach((name, output) -> assertTrue(output.isEmpty(), name));
+        assertNull(record.key(), "the input key is cleared");
+        assertNull(record.value());
+        assertEquals(WALL_CLOCK.toEpochMilli(), record.timestamp());
+        assertNull(record.headers().lastHeader("source"), "no input header");
+        assertTrue(java.util.Arrays.stream(record.headers().toArray()).allMatch(h -> h.key().startsWith("__dlq.")));
+        assertEquals("direct", header(record.headers(), "__dlq.errors.topic"));
+        assertEquals("0", header(record.headers(), "__dlq.errors.offset"));
+        assertEquals("XML_MALFORMED", header(record.headers(), DeadLetter.PREFIX + "reason"));
+        assertEquals(Long.toString(INPUT_TIME.toEpochMilli()), header(record.headers(), DeadLetter.PREFIX + "original.timestamp"));
     }
 }

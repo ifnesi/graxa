@@ -63,13 +63,13 @@ class AccessServiceTest {
         assertThat(snapshot.originalUnreadable(invalid)).startsWith("Invalid source reference");
     }
 
-    /** A DLQ record that names {@code source} as the topic it came from, at partition 0, offset 7. */
+    /** A DLQ record (with a value: on a graxa DLQ, a copy) that names {@code source} as the topic it came from, at partition 0, offset 7. */
     static DlqMessage message(DlqProperties.Dlq dlq, String source) {
         var headers = new RecordHeaders();
         if (source != null) headers.add("__dlq.errors.topic", source.getBytes(UTF_8))
                 .add("__dlq.errors.partition", "0".getBytes(UTF_8)).add("__dlq.errors.offset", "7".getBytes(UTF_8));
-        return new DlqMessage(dlq, new ConsumerRecord<>("dead", 0, 0, 0L, TimestampType.CREATE_TIME, 0, 0,
-                null, null, headers, Optional.empty()));
+        return new DlqMessage(dlq, new ConsumerRecord<>("dead", 0, 0, 0L, TimestampType.CREATE_TIME, 0, 1,
+                null, "v".getBytes(UTF_8), headers, Optional.empty()));
     }
 
     @SuppressWarnings("unchecked")

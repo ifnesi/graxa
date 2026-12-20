@@ -40,7 +40,7 @@ class DlqBrowser {
                 case REDRIVEN -> redriven;
                 case PENDING -> !archived && state == AccessService.Status.READY;
                 case BLOCKED -> switch (state) {
-                    case NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
+                    case INVALID_HEADERS, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
                          ORIGINAL_EXPIRED -> true;
                     default -> false;
                 };
@@ -358,42 +358,66 @@ class DlqBrowser {
         return found;
     }
 
+    /** The original of a DLQ record of headers only: read from its source, or why it can't be used. */
+    record Original(ConsumerRecord<byte[], byte[]> record, String unavailable) {}
+
     /**
-     * The originals of share group DLQ records, read from their source topics, by DLQ location. Only
-     * allowed targets with Read access are read, and only offsets the last access check saw as
-     * retained; anything not found is absent. A source topic that cannot be read fails the whole call.
+     * The originals of the DLQ records that {@linkplain DlqMessage#requiresOriginal need one}, by DLQ
+     * location; the others are absent. Only allowed targets with Read access are read, and only
+     * offsets the last access check saw as retained. A source topic that cannot be read fails the
+     * whole call.
      */
-    Map<Location, ConsumerRecord<byte[], byte[]>> originals(Collection<DlqMessage> messages) {
+    Map<Location, Original> originals(Collection<DlqMessage> messages) {
         return originals(messages, null);
     }
 
-    /** The DLQ records whose originals a source topic could not give, and why. */
+    /** Why a source topic could not give its originals, for every record that needed one from it. */
     interface ReadFailure {
-        void failed(String topic, List<Location> records, RuntimeException failure);
+        String failed(String topic, RuntimeException failure);
     }
 
-    /** {@link #originals(Collection)}; with {@code failed}, a topic that cannot be read goes to it and the others are still read. */
-    Map<Location, ConsumerRecord<byte[], byte[]>> originals(Collection<DlqMessage> messages, ReadFailure failed) {
+    /** {@link #originals(Collection)}; with {@code failed}, a topic that cannot be read gives its records that reason and the others are still read. */
+    Map<Location, Original> originals(Collection<DlqMessage> messages, ReadFailure failed) {
         var check = access.snapshot();
-        // Source topic -> source location -> DLQ locations (the broker may write a duplicate DLQ record).
-        var wanted = new HashMap<String, Map<Location, List<Location>>>();
+        var result = new HashMap<Location, Original>();
+        // Source topic -> source location -> DLQ records (the broker may write a duplicate DLQ record).
+        var wanted = new HashMap<String, Map<Location, List<DlqMessage>>>();
         for (var message : messages) {
+            if (!message.requiresOriginal()) continue;
+            String problem = message.invalidHeaders();
             var ref = message.sourceRef();
-            if (!message.dlq().shareGroup() || ref == null || !message.dlq().allowedTargets().contains(ref.topic())
-                    || check.originalProblem(ref) != null) continue;
-            wanted.computeIfAbsent(ref.topic(), t -> new HashMap<>())
-                    .computeIfAbsent(ref.location(), l -> new ArrayList<>()).add(message.location());
+            if (problem == null && (ref == null || !message.dlq().allowedTargets().contains(ref.topic())
+                    || check.originalProblem(ref) != null)) problem = check.originalUnreadable(message);
+            if (problem != null) result.put(message.location(), new Original(null, problem));
+            else wanted.computeIfAbsent(ref.topic(), t -> new HashMap<>())
+                    .computeIfAbsent(ref.location(), l -> new ArrayList<>()).add(message);
         }
-        var found = new HashMap<Location, ConsumerRecord<byte[], byte[]>>();
         wanted.forEach((topic, locations) -> {
             try {
-                exact(topic, locations.keySet()).forEach((location, r) -> locations.get(location).forEach(dlq -> found.put(dlq, r)));
+                var found = exact(topic, locations.keySet());
+                locations.forEach((location, dlqRecords) -> dlqRecords.forEach(message -> result.put(message.location(),
+                        verified(message, found.get(location), check))));
             } catch (RuntimeException failure) {
                 if (failed == null) throw failure;
-                failed.failed(topic, locations.values().stream().flatMap(List::stream).toList(), failure);
+                String why = failed.failed(topic, failure);
+                locations.values().forEach(dlqRecords -> dlqRecords.forEach(m -> result.put(m.location(), new Original(null, why))));
             }
         });
-        return found;
+        return result;
+    }
+
+    /**
+     * {@code original} if it is the record {@code message} stands for. A recreated topic can reuse
+     * an offset, so a graxa record's input timestamp must match (a share group's has none).
+     */
+    private static Original verified(DlqMessage message, ConsumerRecord<byte[], byte[]> original, AccessService.Snapshot check) {
+        if (original == null) return new Original(null, check.originalUnreadable(message));
+        Long expected = message.originalTimestamp();
+        if (expected != null && expected != original.timestamp())
+            return new Original(null, "Not the original: " + message.sourceRef() + " is stamped "
+                    + Instant.ofEpochMilli(original.timestamp()) + ", the DLQ record names " + Instant.ofEpochMilli(expected)
+                    + " (was the topic recreated?)");
+        return new Original(original, null);
     }
 
     /** The records at exactly these offsets of {@code topic}: never the next record after a gap. */

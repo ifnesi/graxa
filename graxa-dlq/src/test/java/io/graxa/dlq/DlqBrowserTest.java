@@ -45,7 +45,7 @@ class DlqBrowserTest {
         assertThat(limited.page("dead", query, page.next()).messages()).hasSize(2);
     }
 
-    static final DlqProperties.Dlq DLQ = new DlqProperties.Dlq("dead", "err.",
+    static final DlqProperties.Dlq DLQ = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.",
             List.of("bad", "other"), DlqProperties.ValueFormat.TEXT, List.of("input", "blocked"));
     static final Instant FROM = Instant.ofEpochMilli(10);
     static final Instant TO = Instant.ofEpochMilli(40);
@@ -75,7 +75,7 @@ class DlqBrowserTest {
     static DlqMessage message(int partition, long offset, long time, String source) {
         var headers = new RecordHeaders();
         if (source != null) headers.add("__dlq.errors.topic", source.getBytes(UTF_8));
-        headers.add("err.reason", (partition == 0 ? "bad" : "other").getBytes(UTF_8));
+        headers.add("__dlq.graxa.errors.reason", (partition == 0 ? "bad" : "other").getBytes(UTF_8));
         var key = ("key-" + offset).getBytes(UTF_8);
         var value = new byte[]{0, -1, 2};
         return new DlqMessage(DLQ, new ConsumerRecord<>(DLQ.topic(), partition, offset, time,
@@ -125,9 +125,15 @@ class DlqBrowserTest {
         var nowhere = share(6, "input", 3);      // no such partition: not read
         nowhere.record().headers().remove("__dlq.errors.partition").add("__dlq.errors.partition", "9".getBytes(UTF_8));
         var originals = reader.originals(List.of(found, duplicate, gap, expired, other, locked, nowhere));
-        assertThat(originals).containsOnlyKeys(found.location(), duplicate.location());
-        assertThat(originals.get(found.location()).offset()).isEqualTo(3);
-        assertThat(originals.get(duplicate.location())).isSameAs(originals.get(found.location()));
+        assertThat(originals.get(found.location()).record().offset()).isEqualTo(3);
+        assertThat(originals.get(duplicate.location()).record()).isSameAs(originals.get(found.location()).record());
+        // Every other record gets its reason, never a guess.
+        assertThat(originals.get(gap.location())).isEqualTo(new DlqBrowser.Original(null, "No original at input · 0 · 4"));
+        assertThat(originals.get(expired.location()).unavailable()).isEqualTo("The original is no longer in input (expired by retention)");
+        assertThat(originals.get(other.location()).unavailable()).isEqualTo("Not in the allow-list: other");
+        assertThat(originals.get(locked.location()).unavailable()).startsWith("No Read access to locked");
+        assertThat(originals.get(nowhere.location()).unavailable()).isEqualTo("Invalid source reference: input has no partition 9");
+        assertThat(originals).hasSize(7);
     }
 
     @Test void originalsOfAnUnreadableSourceGoToTheFailureHandlerOrFailTheCall() {
@@ -140,13 +146,13 @@ class DlqBrowserTest {
         var reader = new DlqBrowser(config, new ConsumerPool(1, () -> c), audit, access);
         var found = share(0, "input", 3);
         var duplicate = share(1, "input", 3);
-        var failed = new ArrayList<List<DlqMessage.Location>>();
-        assertThat(reader.originals(List.of(found, duplicate), (topic, records, failure) -> {
-            assertThat(topic).isEqualTo("input");
-            failed.add(records);
-        })).isEmpty();
-        assertThat(failed).singleElement().satisfies(records ->
-                assertThat(records).containsExactlyInAnyOrder(found.location(), duplicate.location()));
+        var failed = new ArrayList<String>();
+        assertThat(reader.originals(List.of(found, duplicate), (topic, failure) -> {
+            failed.add(topic);
+            return "cannot read " + topic;
+        })).containsExactlyInAnyOrderEntriesOf(Map.of(found.location(), new DlqBrowser.Original(null, "cannot read input"),
+                duplicate.location(), new DlqBrowser.Original(null, "cannot read input")));
+        assertThat(failed).containsExactly("input");
         assertThatThrownBy(() -> reader.originals(List.of(found)))
                 .isInstanceOf(org.apache.kafka.common.errors.TopicAuthorizationException.class);
     }

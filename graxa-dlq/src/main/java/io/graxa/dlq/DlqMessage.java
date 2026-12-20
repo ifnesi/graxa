@@ -7,11 +7,16 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) {
+    /** graxa-convert's reserved headers, whatever error-header-prefix says. */
+    static final String GRAXA = "__dlq.graxa.errors.";
+    static final String ORIGINAL_TIMESTAMP = GRAXA + "original.timestamp";
+    private static final Set<String> GRAXA_FIELDS = Set.of("reason", "target.topic", "original.timestamp");
 
     record Location(int partition, long offset) {
         Location {
@@ -41,9 +46,9 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
     }
     /** Exactly one topic, partition and offset header, with non-negative numbers; otherwise null, never a guess. */
     SourceRef sourceRef() {
-        String topic = single("topic");
-        String partition = single("partition");
-        String offset = single("offset");
+        String topic = single(dlq.sourceHeaderPrefix() + "topic");
+        String partition = single(dlq.sourceHeaderPrefix() + "partition");
+        String offset = single(dlq.sourceHeaderPrefix() + "offset");
         if (topic == null || partition == null || offset == null) return null;
         try {
             return new SourceRef(topic, new Location(Integer.parseInt(partition), Long.parseLong(offset)));
@@ -51,12 +56,41 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
             return null;
         }
     }
+    /** The value of the one header {@code name}; null when it is missing or repeated. */
     private String single(String name) {
-        var all = record.headers().headers(dlq.sourceHeaderPrefix() + name).iterator();
+        var all = record.headers().headers(name).iterator();
         if (!all.hasNext()) return null;
         var value = all.next().value();
         return all.hasNext() ? null : text(value);
     }
+    /**
+     * Whether a re-drive needs the original from the source topic: always for a share group (the
+     * broker drops the producer's headers); for a graxa record with no key and no value, a record of
+     * headers only (dlqCopyRecord false). Connect and other DLQs: never. Whether the reference is
+     * usable is {@link #sourceRef}'s question.
+     */
+    boolean requiresOriginal() {
+        return dlq.shareGroup() || dlq.graxa() && record.key() == null && record.value() == null;
+    }
+
+    /** Why a graxa record of headers only can't be checked against its original (it is then blocked), or null. */
+    String invalidHeaders() {
+        if (!dlq.graxa() || !requiresOriginal() || originalTimestamp() != null) return null;
+        return "Invalid DLQ headers: a record of headers only needs exactly one " + ORIGINAL_TIMESTAMP
+                + " header, in epoch milliseconds";
+    }
+
+    /** On a graxa DLQ, the input's timestamp from exactly one valid header; otherwise null. */
+    Long originalTimestamp() {
+        String value = dlq.graxa() ? single(ORIGINAL_TIMESTAMP) : null;
+        if (value == null) return null;
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+    }
+
     /** graxa's reason code, else the share group broker's text ({@code __dlq.errors.message}). */
     String reason() {
         String code = error("reason");
@@ -70,10 +104,18 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
     /** A source or error header: shown under Error, removed by a re-drive. */
     boolean errorHeader(String key) {
         String errors = dlq.errorHeaderPrefix();
-        return key.startsWith(dlq.sourceHeaderPrefix()) || errors != null && key.startsWith(errors);
+        return key.startsWith(dlq.sourceHeaderPrefix()) || errors != null && key.startsWith(errors)
+                || dlq.graxa() && key.startsWith(GRAXA);
     }
-    /** An optional detail header (reason, exception, destination...), or null when the DLQ has none. */
-    String error(String name) { return dlq.errorHeaderPrefix() == null ? null : header(dlq.errorHeaderPrefix() + name); }
+    /**
+     * An optional detail header (reason, exception, destination...) under error-header-prefix. On a
+     * graxa DLQ, graxa's own (reason, target.topic, original.timestamp) by their fixed names, whatever
+     * the prefix says.
+     */
+    String error(String name) {
+        if (dlq.graxa() && GRAXA_FIELDS.contains(name)) return header(GRAXA + name);
+        return dlq.errorHeaderPrefix() == null ? null : header(dlq.errorHeaderPrefix() + name);
+    }
     private String header(String name) {
         Header h = record.headers().lastHeader(name);
         return h == null ? null : text(h.value());

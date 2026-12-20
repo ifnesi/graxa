@@ -4,6 +4,9 @@
 # subject "<to>-value" in Schema Registry (here: schemas/<to>-value.avsc).
 applicationId: graxa-convert
 dlqTopic: graxa.dlq
+# DLQ records hold only headers naming the input record, as a share group's DLQ (the default).
+# true: also copy the input key, XML and headers (0.2.0's behaviour).
+# dlqCopyRecord: false
 
 routes:
   # Carrier tracking events, split by event type. The selector is the root's eventType

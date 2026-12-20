@@ -64,7 +64,7 @@ class KeyTest {
               <Body><shipmentId>SHP-42</shipmentId></Body></Envelope>""";
 
     @Test void directRouteKeysByOneXmlValueAndKeepsTheInputKeyByDefault() throws Exception {
-        start(new Routes("app", "dead", List.of(
+        start(new Routes("app", "dead", true, List.of(
                 new Routes.Route("keyed", "out", "/Body", null, null, null, null, null, List.of("/Body/shipmentId"), null),
                 new Routes.Route("plain", "out", "/Body", null, null, null))));
         send("keyed", "input-key", XML);
@@ -75,7 +75,7 @@ class KeyTest {
     }
 
     @Test void caseKeysJoinSeveralValuesTrimmedWithTheSeparator() throws Exception {
-        start(new Routes("app", "dead", List.of(new Routes.Route("events", null, null, null, "/Header/Kind", List.of(
+        start(new Routes("app", "dead", true, List.of(new Routes.Route("events", null, null, null, "/Header/Kind", List.of(
                 keyed("shipment", "out", List.of("/Header/carrier", "/Body/shipmentId"), "|"),
                 keyed("other", "out", List.of("input"), null))))));
         send("events", "input-key", XML);
@@ -85,7 +85,7 @@ class KeyTest {
     }
 
     @Test void missingOrRepeatedKeyValuesGoToTheDlqWithTheInputKey() throws Exception {
-        start(new Routes("app", "dead", List.of(
+        start(new Routes("app", "dead", true, List.of(
                 new Routes.Route("keyed", "out", "/Body", null, null, null, null, null,
                         List.of("/Header/carrier", "/Body/shipmentId"), null))));
         for (var c : List.of(

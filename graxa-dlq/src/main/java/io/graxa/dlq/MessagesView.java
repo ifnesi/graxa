@@ -54,9 +54,9 @@ class MessagesView extends TopicView {
         });
         reason.setItems(dlq.reasons());
         reason.setVisible(!dlq.reasons().isEmpty());
-        // The broker writes a share group DLQ record without the original's key (unless it copies
-        // the record): Source identifies each one, and the drawer shows the original's key.
-        key.setVisible(!dlq.shareGroup());
+        // A share group's or graxa's DLQ record may hold only headers, without the original's key:
+        // Source identifies each one, and the drawer shows the original's key.
+        key.setVisible(!dlq.keyless());
         source.setItems(sources);
         source.setAllowCustomValue(true);
         source.addCustomValueSetListener(e -> {
@@ -85,7 +85,7 @@ class MessagesView extends TopicView {
                 .setComparator(m -> Statuses.text(app.statuses.labels(states.get(m), audits.get(m))));
         grid.addColumn(m -> app.time(Instant.ofEpochMilli(m.record().timestamp()))).setKey("failureTime").setHeader("Failure time")
                 .setComparator(m -> m.record().timestamp());
-        grid.addColumn(m -> DlqMessage.text(m.record().key())).setKey("key").setHeader("Key").setVisible(!dlq.shareGroup());
+        grid.addColumn(m -> DlqMessage.text(m.record().key())).setKey("key").setHeader("Key").setVisible(!dlq.keyless());
         grid.addColumn(m -> shortText(m.reason())).setKey("reason").setHeader("Reason")
                 .setComparator(Comparator.comparing(DlqMessage::reason, Comparator.nullsLast(String::compareTo)));
         grid.addColumn(DlqMessage::sourceLocation).setKey("source").setHeader("Source · partition · offset")

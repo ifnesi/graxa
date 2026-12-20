@@ -68,19 +68,22 @@ class CliCommandsTest {
 
     @Test void messagesPrintsTheUiStatusesAsATableAndFiltersLikeTheUi() {
         var first = message(0, 1, 10, "input");
+        var headers = message(0, 2, 20, "blocked").record().headers().remove("__dlq.graxa.errors.reason")
+                .add("__dlq.graxa.errors.reason", "two\nlines\u0007".getBytes(UTF_8));
         var second = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 2, 20L, TimestampType.CREATE_TIME, 1, 1,
-                "two\nlines\u0007".getBytes(UTF_8), "v".getBytes(UTF_8), message(0, 2, 20, "blocked").record().headers(), Optional.empty()));
+                "k".getBytes(UTF_8), "v".getBytes(UTF_8), headers, Optional.empty()));
         when(audit.find("dead", 0, 1)).thenReturn(AuditRecord.initial(first).withArchive(true, "alice", NOW, "later"));
         page(List.of(first, second), 1, 2, null);
         assertThat(messages(DLQ, "--from", "1970-01-01T00:00", "--to", "1970-01-01T00:01", "--status", "blocked",
-                "--reason", "bad", "--source-topic", "input", "--key", "key")).isEqualTo(Cli.OK);
+                "--reason", "bad", "--source-topic", "input")).isEqualTo(Cli.OK);
         var lines = out.toString(UTF_8).lines().toList();
-        assertThat(lines.getFirst()).startsWith("PARTITION:OFFSET").contains("FAILURE TIME (Z)", "STATUS", "KEY", "RE-DRIVES");
-        assertThat(lines.get(1)).startsWith("0:1").contains("1970-01-01 00:00:00.010", "Archived", "key-1", "bad", "input · - · -");
+        assertThat(lines.getFirst()).startsWith("PARTITION:OFFSET").contains("FAILURE TIME (Z)", "STATUS", "RE-DRIVES")
+                .as("a graxa DLQ record may hold only headers").doesNotContain("KEY");
+        assertThat(lines.get(1)).startsWith("0:1").contains("1970-01-01 00:00:00.010", "Archived", "bad", "input · - · -");
         assertThat(lines).hasSize(3);
         assertThat(lines.get(2)).startsWith("0:2").contains("No write access", "two\\nlines\\u0007");
         assertThat(err.toString(UTF_8)).isEmpty();
-        verify(browser).index("dead", new DlqBrowser.Search(Instant.EPOCH, Instant.ofEpochSecond(60), "bad", "input", "key",
+        verify(browser).index("dead", new DlqBrowser.Search(Instant.EPOCH, Instant.ofEpochSecond(60), "bad", "input", null,
                 DlqBrowser.StatusFilter.BLOCKED, false), null);
         verifyNoInteractions(redrive);
         // A window up to now is never bounded by timestamp-tolerance: --last, or no --to.
@@ -91,10 +94,37 @@ class CliCommandsTest {
         }
     }
 
+    @Test void graxaJsonShowsTheOriginalOnlyForRecordsOfHeadersOnly() {
+        var headerOnly = GraxaDlqTest.headersOnly(1, 3, 6);
+        var copy = GraxaDlqTest.copy(2, "input", 4);
+        page(List.of(headerOnly, copy), 1, 2, null);
+        when(browser.originals(eq(List.of(headerOnly, copy)), any())).thenReturn(Map.of(headerOnly.location(),
+                new DlqBrowser.Original(null, "Not the original: input · 0 · 3")));
+        assertThat(messages(GraxaDlqTest.GRAXA, "--json")).isEqualTo(Cli.OK);
+        var lines = out.toString(UTF_8).lines().map(AuditRecord.JSON::readTree).toList();
+        assertThat(lines.get(0).get("original").get("unavailable").asString()).isEqualTo("Not the original: input · 0 · 3");
+        assertThat(lines.get(1).has("original")).as("a copy is its own original").isFalse();
+    }
+
+    @Test void keyColumnAndFilterOnlyForDlqsWhoseRecordsAreCopies() {
+        var connect = new DlqProperties.Dlq("dead", "__connect.errors.", List.of(), DlqProperties.ValueFormat.TEXT,
+                List.of("input"), "__connect.errors.", false);
+        var headers = new RecordHeaders().add("__connect.errors.topic", "input".getBytes(UTF_8));
+        page(List.of(new DlqMessage(connect, new ConsumerRecord<>("dead", 0, 1, 10L, TimestampType.CREATE_TIME, 1, 1,
+                "key-1".getBytes(UTF_8), "v".getBytes(UTF_8), headers, Optional.empty()))), 1, 1, null);
+        assertThat(messages(connect, "--last", "1d", "--key", "key")).isEqualTo(Cli.OK);
+        var lines = out.toString(UTF_8).lines().toList();
+        assertThat(lines.getFirst()).contains("KEY");
+        assertThat(lines.get(1)).contains("key-1");
+        for (var keyless : List.of(DLQ, SHARE))
+            assertThatThrownBy(() -> messages(keyless, "--key", "k")).isInstanceOf(Cli.UsageException.class)
+                    .hasMessageStartingWith("--key: a share group or graxa DLQ record may hold only headers");
+    }
+
     @Test void messagesJsonKeepsBytesHeadersAndTheAuditEntry() {
         byte[] binary = {(byte) 0xFF, 0, 1};
         var headers = new RecordHeaders().add("__dlq.errors.topic", "input".getBytes(UTF_8))
-                .add("err.reason", "bad".getBytes(UTF_8)).add("dup", "a".getBytes(UTF_8)).add("dup", null)
+                .add("__dlq.graxa.errors.reason", "bad".getBytes(UTF_8)).add("dup", "a".getBytes(UTF_8)).add("dup", null)
                 .add("bin", binary);
         var message = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 7, 10L, TimestampType.CREATE_TIME, 1, 3,
                 "k".getBytes(UTF_8), binary, headers, Optional.empty()));
@@ -123,9 +153,11 @@ class CliCommandsTest {
         page(List.of(found, gone, locked), 1, 3, null);
         // A failed read of one source topic leaves only its originals unavailable, and the command succeeds.
         when(browser.originals(eq(List.of(found, gone, locked)), any())).thenAnswer(i -> {
-            i.<DlqBrowser.ReadFailure>getArgument(1).failed("locked", List.of(locked.location()),
+            String why = i.<DlqBrowser.ReadFailure>getArgument(1).failed("locked",
                     new org.apache.kafka.common.errors.TopicAuthorizationException(Set.of("locked")));
-            return Map.of(found.location(), original(3));
+            return Map.of(found.location(), new DlqBrowser.Original(original(3), null),
+                    gone.location(), new DlqBrowser.Original(null, "No original at input · 0 · 4"),
+                    locked.location(), new DlqBrowser.Original(null, why));
         });
         assertThat(messages(SHARE, "--json")).isEqualTo(Cli.OK);
         var lines = out.toString(UTF_8).lines().map(AuditRecord.JSON::readTree).toList();

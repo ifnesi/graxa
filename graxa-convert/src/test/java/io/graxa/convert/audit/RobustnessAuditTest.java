@@ -39,7 +39,7 @@ class RobustnessAuditTest {
         var registry = MockSchemaRegistry.getClientForScope(SCOPE);
         registry.register("out-value", new AvroSchema(schema));
         Map<String, Object> config = Map.of("schema.registry.url", "mock://" + SCOPE);
-        var routes = new Routes("app", "dead", List.of(new Routes.Route("in", "out", null, null, null, null, unknownFields)));
+        var routes = new Routes("app", "dead", true, List.of(new Routes.Route("in", "out", null, null, null, null, unknownFields)));
         Properties props = new Properties();
         props.put("application.id", "app");
         props.put("bootstrap.servers", "unused:9092");

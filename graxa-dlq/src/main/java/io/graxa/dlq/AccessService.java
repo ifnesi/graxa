@@ -24,7 +24,7 @@ import static org.apache.kafka.common.acl.AclOperation.*;
 
 @Service
 class AccessService {
-    enum Status { CHECKING, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
+    enum Status { CHECKING, INVALID_HEADERS, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
         ORIGINAL_EXPIRED, REDRIVEN, READY }
     enum Availability { AVAILABLE, EXPIRED, NO_ACCESS }
     record Permission(boolean missing, boolean describe, boolean read, boolean write) {
@@ -57,8 +57,11 @@ class AccessService {
         }
 
         Status status(DlqMessage message, boolean redriven) {
-            var ref = message.dlq().shareGroup() ? message.sourceRef() : null;
-            if (message.dlq().shareGroup() && ref == null) return Status.INVALID_SOURCE;
+            if (message.invalidHeaders() != null) return Status.INVALID_HEADERS;
+            // Deciding whether the original is needed comes first; a needed one with a bad reference fails closed.
+            boolean needsOriginal = message.requiresOriginal();
+            var ref = needsOriginal ? message.sourceRef() : null;
+            if (needsOriginal && ref == null) return Status.INVALID_SOURCE;
             String source = message.source();
             if (source == null) return Status.NO_SOURCE;
             if (!message.dlq().allowedTargets().contains(source)) return Status.NOT_ALLOWED;
@@ -70,7 +73,7 @@ class AccessService {
             return redriven ? Status.REDRIVEN : Status.READY;
         }
 
-        /** What stops reading the original a (valid) share group source reference names, or null when it can be read. */
+        /** What stops reading the original a (valid) source reference names, or null when it can be read. */
         Status originalProblem(DlqMessage.SourceRef ref) {
             if (!permission(ref.topic()).read()) return Status.NO_READ_ACCESS;
             return switch (availability(ref.topic(), ref.location().partition(), ref.location().offset())) {
@@ -80,7 +83,7 @@ class AccessService {
             };
         }
 
-        /** Why the original of a share group DLQ record can't be read from its source topic. */
+        /** Why the original of a DLQ record of headers only can't be read from its source topic. */
         String originalUnreadable(DlqMessage message) {
             var ref = message.sourceRef();
             if (ref == null) return "Invalid source reference: needs exactly one " + message.dlq().sourceHeaderPrefix()
@@ -92,7 +95,7 @@ class AccessService {
             var problem = originalProblem(ref);
             if (problem == null) return "No original at " + ref;
             return switch (problem) {
-                case NO_READ_ACCESS -> "No Read access to " + topic + ": a share group DLQ re-drives the original from there";
+                case NO_READ_ACCESS -> "No Read access to " + topic + ": a re-drive of this record reads its original there";
                 case ORIGINAL_EXPIRED -> "The original is no longer in " + topic + " (expired by retention)";
                 default -> "Invalid source reference: " + topic + " has no partition " + ref.location().partition();
             };

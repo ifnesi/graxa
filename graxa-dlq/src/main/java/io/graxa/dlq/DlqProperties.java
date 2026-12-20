@@ -164,6 +164,15 @@ public record DlqProperties(
             this(topic, errorHeaderPrefix, reasons, valueFormat, allowedTargets, sourceHeaderPrefix, shareGroup, null);
         }
 
+        /**
+         * graxa-convert's DLQ: the share group header names, not written by a broker. Its records
+         * carry graxa's reserved {@code __dlq.graxa.errors.*} headers, read by their fixed names.
+         */
+        boolean graxa() { return !shareGroup && DEFAULT_SOURCE_HEADER_PREFIX.equals(sourceHeaderPrefix); }
+
+        /** Its records may hold only headers and stand for an original they lack the key of: no Key column or filter. */
+        boolean keyless() { return shareGroup || graxa(); }
+
         @AssertTrue(message = "dlqs.timestamp-tolerance must not be negative")
         public boolean isTimestampToleranceValid() { return timestampTolerance == null || !timestampTolerance.isNegative(); }
     }

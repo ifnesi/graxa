@@ -644,7 +644,7 @@ class MainLayoutTest {
     @Test @SuppressWarnings("unchecked")
     void messagesSortOnlyThePageAndKeepTheCursor() {
         var later = message(1, 2, 20, "blocked");
-        good.record().headers().add("err.target.topic", "output".getBytes(UTF_8));
+        good.record().headers().add("__dlq.graxa.errors.target.topic", "output".getBytes(UTF_8));
         when(audit.find("dead", 0, 1)).thenReturn(row.withArchive(false, "user", TO, null));
         var cursor = Map.of(0, 3L, 1, 5L);
         when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(good, later), cursor, null));
@@ -804,7 +804,7 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void sourcesComeFromHeadersEvenWhenRedriveIsOff() {
-        var dlq = new DlqProperties.Dlq("dead", "err.", List.of("bad"),
+        var dlq = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.", List.of("bad"),
                 DlqProperties.ValueFormat.TEXT, List.of(), "custom.", false);   // source headers under another prefix
         when(config.dlqs()).thenReturn(List.of(dlq));
         good.record().headers().add("custom.topic", "observed".getBytes(UTF_8));
@@ -866,6 +866,19 @@ class MainLayoutTest {
         assertThat(target.headers()).extracting(Header::key).containsExactly("app");
     }
 
+    @Test void graxaHeaderOnlyDrawerShowsWhyItsOriginalIsNotUsable() {
+        when(config.dlqs()).thenReturn(List.of(GraxaDlqTest.GRAXA));
+        reload();
+        assertThat(this.<DlqMessage>activeGrid().getColumnByKey("key").isVisible()).isFalse();
+        var message = GraxaDlqTest.headersOnly(1, 3, 6);
+        var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE,
+                new DlqBrowser.Original(null, "Not the original: input · 0 · 3 is stamped elsewhere"));
+        assertThat(find(drawer, Span.class)).extracting(Span::getText)
+                .contains("Not the original: input · 0 · 3 is stamped elsewhere");
+        assertThat(button(drawer, "Re-drive this message").isEnabled()).isFalse();
+        assertThat(ActionDialog.identify(message)).isEqualTo("input · 0 · 3 · dead:0:1");
+    }
+
     @Test void shareGroupDrawerShowsTheOriginalOrWhyItCannot() {
         when(config.dlqs()).thenReturn(List.of(SHARE));
         reload();
@@ -875,7 +888,7 @@ class MainLayoutTest {
         var message = share(1, "input", 3);
         assertThat(ActionDialog.identify(message)).isEqualTo("input · 0 · 3 · dead:0:1");
         when(browser.read("dead", message.location())).thenReturn(Optional.of(message));
-        when(browser.originals(List.of(message))).thenReturn(Map.of(message.location(), original(3)));
+        when(browser.originals(List.of(message))).thenReturn(Map.of(message.location(), new DlqBrowser.Original(original(3), null)));
         app.open(message.location(), null);
         var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
         assertThat(find(drawer, Span.class)).extracting(Span::getText).contains("Original from input · 0 · 3")
@@ -903,7 +916,7 @@ class MainLayoutTest {
         topics.put("input", new AccessService.Permission(false, true, false, true));   // Write, no Read
         var denied = new MessageDrawer(app, message, null, "dead", AVAILABLE, null);
         assertThat(find(denied, Span.class)).extracting(Span::getText)
-                .contains("No Read access to input: a share group DLQ re-drives the original from there", "No read access");
+                .contains("No Read access to input: a re-drive of this record reads its original there", "No read access");
     }
 
     private static DlqMessage dead(DlqProperties.Dlq dlq, org.apache.kafka.common.header.Headers headers) {
@@ -959,7 +972,7 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void pendingWhenRedriveIsOffMatchesGridDrawerAndFilter() {
-        var dlq = new DlqProperties.Dlq("dead", "err.", List.of("bad"),
+        var dlq = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.", List.of("bad"),
                 DlqProperties.ValueFormat.TEXT, List.of());
         var message = new DlqMessage(dlq, good.record());
         when(config.dlqs()).thenReturn(List.of(dlq));
@@ -1252,7 +1265,7 @@ class MainLayoutTest {
 
     @Test void drawerReReadsAndKeepsHtmlAsText() {
         String html = "<script>alert(1)</script>";
-        denied.record().headers().add("err.exception.message", html.getBytes(UTF_8));
+        denied.record().headers().add("__dlq.graxa.errors.exception.message", html.getBytes(UTF_8));
         when(browser.read("dead", denied.location())).thenReturn(Optional.of(denied));
         app.open(denied.location(), null);
         verify(browser).read("dead", denied.location());
@@ -1314,8 +1327,8 @@ class MainLayoutTest {
     @Test void drawerShowsSourceOriginalTimeAndAuditFactsWithGroupedHeaders() {
         good.record().headers().add("__dlq.errors.partition", "3".getBytes(UTF_8)).add("__dlq.errors.offset", "17".getBytes(UTF_8))
                 .add("__dlq.errors.group", "graxa-convert".getBytes(UTF_8)).add("__dlq.errors.delivery.count", "1".getBytes(UTF_8))
-                .add("err.original.timestamp", "12".getBytes(UTF_8))
-                .add("err.target.topic", "orders".getBytes(UTF_8)).add("err.exception.message", "boom".getBytes(UTF_8))
+                .add("__dlq.graxa.errors.original.timestamp", "12".getBytes(UTF_8))
+                .add("__dlq.graxa.errors.target.topic", "orders".getBytes(UTF_8)).add("__dlq.graxa.errors.exception.message", "boom".getBytes(UTF_8))
                 .add("producer-id", null);
         var archived = row.withArchive(true, "alice", TO, "reviewed");
         var drawer = new MessageDrawer(app, good, archived, "dead", AVAILABLE, null);
@@ -1639,7 +1652,7 @@ class MainLayoutTest {
     }
 
     @Test void prettyToggleRestoresTruncatedRawPreviewAndShowAllUsesSelectedFormat() {
-        var dlq = new DlqProperties.Dlq("dead", "err.", List.of("bad"),
+        var dlq = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.", List.of("bad"),
                 DlqProperties.ValueFormat.XML, List.of("input"));
         String raw = "<root><child>text</child></root>";
         var record = new ConsumerRecord<byte[], byte[]>("dead", 0, 1, null, raw.getBytes(UTF_8));

@@ -209,8 +209,8 @@ class RedriveService {
 
     /**
      * The checks an action runs, shared by {@link #preview} and the action itself: the audit catch-up,
-     * the access check, the exact read, each record's skip reason and, for a share group re-drive, the
-     * originals. {@code write}: also require what writing needs.
+     * the access check, the exact read, each record's skip reason and, for a re-drive of records of
+     * headers only, their originals. {@code write}: also require what writing needs.
      */
     private Preparation prepare(Action action, DlqProperties.Dlq dlq, List<Location> selected, boolean again,
                                 boolean write) {
@@ -228,30 +228,40 @@ class RedriveService {
         var skipped = new LinkedHashMap<Location, Result>();
         List<Selected> eligible = new ArrayList<>();
         var repeats = new ArrayList<Selected>();
-        boolean checkRepeats = !write && action == REDRIVE && dlq.shareGroup();   // a preview reports repeats' originals
+        boolean checkRepeats = !write && action == REDRIVE;   // a preview reports repeats' originals
         for (var location : selected) {
             var message = records.get(location);
             var previous = audit.find(topic, location.partition(), location.offset());
             var skip = uncertain(topic, location, cutoff) ? UNCERTAIN : skip(action, check, topic, location, message, previous, again);
             if (skip != null) skipped.put(location, skip);
-            if (skip == null || checkRepeats && skip.kind() == Kind.REPEAT) {
+            if (skip == null || checkRepeats && skip.kind() == Kind.REPEAT && message.requiresOriginal()) {
                 var chosen = new Selected(message, previous == null ? AuditRecord.initial(message) : previous, message.record());
                 (skip == null ? eligible : repeats).add(chosen);
             }
         }
-        // A share group re-drive sends the original: without it, a record (a repeat too) can't go.
-        if (action == REDRIVE && dlq.shareGroup() && !(eligible.isEmpty() && repeats.isEmpty())) {
-            var candidates = new ArrayList<>(eligible);
-            candidates.addAll(repeats);
-            var originals = browser.originals(candidates.stream().map(Selected::message).toList());
-            var found = new ArrayList<Selected>();
-            for (var s : candidates) {
-                var location = s.message().location();
-                var original = originals.get(location);
-                if (original == null) skipped.put(location, skipped(Kind.UNAVAILABLE, check.originalUnreadable(s.message())));
-                else if (!skipped.containsKey(location)) found.add(new Selected(s.message(), s.previous(), original));
+        // A record of headers only is re-driven from its original: without it, that record (a repeat
+        // too) can't go; copies go as they are, in the selection order. A source that cannot be read
+        // fails the whole action.
+        var needed = new ArrayList<DlqMessage>();
+        for (var s : eligible) if (s.message().requiresOriginal()) needed.add(s.message());
+        repeats.forEach(s -> needed.add(s.message()));
+        if (action == REDRIVE && !needed.isEmpty()) {
+            var originals = browser.originals(needed);
+            var kept = new ArrayList<Selected>();
+            for (var s : eligible) {
+                if (!s.message().requiresOriginal()) {
+                    kept.add(s);
+                    continue;
+                }
+                var original = originals.get(s.message().location());
+                if (original.record() != null) kept.add(new Selected(s.message(), s.previous(), original.record()));
+                else skipped.put(s.message().location(), skipped(Kind.UNAVAILABLE, original.unavailable()));
             }
-            eligible = found;
+            for (var s : repeats) {
+                var original = originals.get(s.message().location());
+                if (original.record() == null) skipped.put(s.message().location(), skipped(Kind.UNAVAILABLE, original.unavailable()));
+            }
+            eligible = kept;
         }
         // A background reload cleared the snapshot while these checks read it: they may have missed
         // an archive or a re-drive. Decide nothing on them.
@@ -298,7 +308,7 @@ class RedriveService {
             case NO_WRITE_ACCESS, NO_READ_ACCESS -> Kind.PERMISSION;
             case ORIGINAL_EXPIRED -> Kind.UNAVAILABLE;
             case CHECKING -> Kind.UNREACHABLE;
-            case NO_SOURCE, NOT_ALLOWED, TOPIC_MISSING, INVALID_SOURCE, READY -> Kind.INELIGIBLE;
+            case INVALID_HEADERS, NO_SOURCE, NOT_ALLOWED, TOPIC_MISSING, INVALID_SOURCE, READY -> Kind.INELIGIBLE;
         }, statuses.status(message, check, previous, state).detail());
     }
 

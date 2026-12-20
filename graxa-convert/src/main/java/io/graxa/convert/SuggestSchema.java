@@ -129,7 +129,7 @@ public final class SuggestSchema {
                 if (fallback) cases.add(new Routes.Destination(null, "selected", null, null, null, null,
                         null, null, null, true));
                 var route = new Routes.Route("samples", null, null, null, select, cases);
-                new Routes("suggest", "dead", List.of(route)).validate();
+                new Routes("suggest", "dead", null, List.of(route)).validate();
                 filter = route.routing();
             }
             if (from == null) from = topic == null ? "sample-xml" : topic;

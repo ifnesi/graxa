@@ -85,7 +85,7 @@ class ExamplesEndToEndTest {
                 "--out", dir.toString(), LOGISTICS.toString());
         var yaml = new ObjectMapper(new YAMLFactory());
         var config = (ObjectNode) yaml.readTree(dir.resolve("routes.yaml").toFile());
-        config.put("applicationId", "generated").put("dlqTopic", "dead");
+        config.put("applicationId", "generated").put("dlqTopic", "dead").put("dlqCopyRecord", true);
         assertEquals("@root", config.at("/routes/0/select").asText());
         assertEquals("ShipmentEvent", config.at("/routes/0/cases/0/equals").asText());
         var route = (ObjectNode) config.at("/routes/0/cases/0");
