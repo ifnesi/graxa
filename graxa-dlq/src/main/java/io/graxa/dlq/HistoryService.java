@@ -32,7 +32,7 @@ class HistoryService {
     }
 
     Result page(String topic, Instant from, Instant to, String user, String target, AuditRecord.Action action, int page) {
-        var dlq = config.dlqs().stream().filter(d -> d.topic().equals(topic)).findFirst().orElseThrow();
+        var dlq = config.dlq(topic);
         int size = config.ui().pageSize();
         var snapshot = access.snapshot();
         var matching = audit.records().stream()

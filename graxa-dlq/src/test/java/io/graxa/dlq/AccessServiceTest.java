@@ -81,6 +81,7 @@ class AccessServiceTest {
 
     @BeforeEach void setup() throws Exception {
         when(config.dlqs()).thenReturn(List.of(dlq));
+        when(config.dlq(anyString())).thenCallRealMethod();
         when(config.audit()).thenReturn(new DlqProperties.Audit("log", Duration.ofDays(1), Duration.ofHours(1)));
         var ui = mock(DlqProperties.Ui.class);
         when(ui.pageSize()).thenReturn(2);

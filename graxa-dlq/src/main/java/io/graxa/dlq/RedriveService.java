@@ -5,6 +5,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.config.ConfigException;
 import org.apache.kafka.common.errors.InvalidProducerEpochException;
 import org.apache.kafka.common.errors.ProducerFencedException;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
@@ -34,9 +35,10 @@ class RedriveService {
     /**
      * Why a record was skipped or failed. INELIGIBLE: not as it is; REPEAT: re-driven before, eligible
      * again on request; PERMISSION: an ACL is missing; UNAVAILABLE: not now (expired, gone, unsettled,
-     * reloading); UNREACHABLE: Kafka timed out or the access check is incomplete; ERROR: anything else.
+     * reloading); UNREACHABLE: Kafka timed out or the access check is incomplete; CONFIGURATION: a
+     * Kafka client setting is invalid; ERROR: anything else.
      */
-    enum Kind { INELIGIBLE, REPEAT, PERMISSION, UNAVAILABLE, UNREACHABLE, ERROR }
+    enum Kind { INELIGIBLE, REPEAT, PERMISSION, UNAVAILABLE, UNREACHABLE, CONFIGURATION, ERROR }
     /** {@code kind}: null for OK. */
     record Result(Outcome outcome, String reason, Kind kind) {}
     /** {@code body}: what a re-drive sends, the DLQ record or, for a share group DLQ, the original. */
@@ -139,8 +141,7 @@ class RedriveService {
             throw new IllegalArgumentException("Selection exceeds the page size");
         if (selected.isEmpty() || new HashSet<>(selected).size() != selected.size())
             throw new IllegalArgumentException("Select distinct DLQ records");
-        return config.dlqs().stream().filter(d -> d.topic().equals(topic)).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Unconfigured DLQ"));
+        return config.dlq(topic);
     }
 
     /** One pass: fence, catch up, check, write. Null when fenced before commit and {@code retry}: run it again. */
@@ -400,6 +401,8 @@ class RedriveService {
                     "No " + operation + " access to " + String.join(", ", denied.unauthorizedTopics()), Kind.PERMISSION);
             if (cause instanceof TransactionalIdAuthorizationException) return new Result(Outcome.FAILED,
                     "No Write access to transactional id " + config.transactionalId(), Kind.PERMISSION);
+            if (cause instanceof ConfigException invalid) return new Result(Outcome.FAILED,
+                    "Invalid Kafka client configuration: " + invalid.getMessage(), Kind.CONFIGURATION);
         }
         var kind = timeout ? Kind.UNREACHABLE : Kind.ERROR;
         if (root instanceof IllegalStateException) return new Result(Outcome.FAILED, root.getMessage(), kind);

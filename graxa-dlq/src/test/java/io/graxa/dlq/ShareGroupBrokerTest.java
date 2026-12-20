@@ -3,7 +3,7 @@ package io.graxa.dlq;
 import org.apache.kafka.clients.admin.*;
 import org.apache.kafka.clients.consumer.AcknowledgeType;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.KafkaShareConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -173,13 +173,14 @@ class ShareGroupBrokerTest {
                 DlqProperties.ValueFormat.TEXT, List.of(source), null, true)));
         when(config.audit()).thenReturn(new DlqProperties.Audit(auditTopic, Duration.ofDays(1), Duration.ofHours(1)));
         when(config.transactionalId()).thenReturn("graxa-dlq-test-" + run);
+        when(config.kafka()).thenReturn(new DlqProperties.Kafka(null));
+        when(config.dlq(dlqTopic)).thenCallRealMethod();
         var clock = Clock.systemUTC();
         var audit = new AuditService(config.audit(), clock, consumer());
         var access = new AccessService(admin, config, clock, audit);
         var pool = new ConsumerPool(1, this::consumer);
         var browser = new DlqBrowser(config, pool, audit, access);
-        var service = new RedriveService(config, audit, access, browser, clock, () -> new KafkaProducer<>(
-                KafkaClients.producerSettings(client, config), new ByteArraySerializer(), new ByteArraySerializer()));
+        var service = new RedriveService(config, audit, access, browser, clock, () -> KafkaClients.producer(client, config));
         try {
             return service.redrive(dlqTopic, List.of(location), false, "tester").get(location);
         } finally {
@@ -189,8 +190,8 @@ class ShareGroupBrokerTest {
         }
     }
 
-    private KafkaConsumer<byte[], byte[]> consumer() {
-        return new KafkaConsumer<>(KafkaClients.consumerSettings(client), new ByteArrayDeserializer(), new ByteArrayDeserializer());
+    private Consumer<byte[], byte[]> consumer() {
+        return KafkaClients.consumer(client);
     }
 
     private static List<String> text(Iterable<Header> headers) {

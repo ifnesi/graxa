@@ -28,6 +28,12 @@ public record DlqProperties(
         if (kafka == null) kafka = new Kafka(null);
     }
 
+    /** The configured DLQ on {@code topic}. */
+    Dlq dlq(String topic) {
+        return dlqs().stream().filter(d -> d.topic().equals(topic)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unconfigured DLQ: " + topic));
+    }
+
     // Leave missing values and null elements for Bean Validation to diagnose.
     private static <T> List<T> snapshot(List<T> values) {
         return values == null ? null : Collections.unmodifiableList(new ArrayList<>(values));

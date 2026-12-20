@@ -110,13 +110,8 @@ class DlqBrowser {
         this.consumers = consumers;
     }
 
-    private DlqProperties.Dlq configured(String topic) {
-        return config.dlqs().stream().filter(d -> d.topic().equals(topic)).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Unconfigured DLQ"));
-    }
-
     Page page(String topic, Search search, Map<Integer, Long> cursor) {
-        var dlq = configured(topic);
+        var dlq = config.dlq(topic);
         if (search.from().isAfter(search.to())) throw new IllegalArgumentException("Invalid time range");
         return consumers.use(consumer -> {
             var ends = seek(consumer, topic, search, cursor);
@@ -135,7 +130,7 @@ class DlqBrowser {
      * reachable, and a page never shows more than the count found.
      */
     Page page(String topic, Search search, Bounds bounds) {
-        var dlq = configured(topic);
+        var dlq = config.dlq(topic);
         if (search.from().isAfter(search.to())) throw new IllegalArgumentException("Invalid time range");
         return consumers.use(consumer -> {
             var ends = seek(consumer, topic, search, bounds.start());
@@ -155,7 +150,7 @@ class DlqBrowser {
      * {@code ui.scan-limit} records. With {@code previous}, counting continues where it stopped.
      */
     Index index(String topic, Search search, Index previous) {
-        var dlq = configured(topic);
+        var dlq = config.dlq(topic);
         if (search.from().isAfter(search.to())) throw new IllegalArgumentException("Invalid time range");
         int size = config.ui().pageSize();
         var starts = new ArrayList<Map<Integer, Long>>();
@@ -282,7 +277,7 @@ class DlqBrowser {
     }
 
     Map<Location, DlqMessage> read(String topic, Collection<Location> locations) {
-        var dlq = configured(topic);
+        var dlq = config.dlq(topic);
         var found = new HashMap<Location, DlqMessage>();
         exact(topic, locations).forEach((location, r) -> found.put(location, new DlqMessage(dlq, r)));
         return found;

@@ -13,6 +13,9 @@ COPY --from=build /src/graxa-dlq/build/libs/graxa-dlq.jar /app/graxa-dlq.jar
 # Defaults, found by Spring Boot as ./config/application.yaml. Override single values with
 # environment variables, or mount a file in /config/ that wins over the defaults.
 COPY --from=build /src/graxa-dlq/config/application.yaml /app/config/application.yaml
+# The command line (graxa-dlq.sh --help), on PATH: docker exec <container> graxa-dlq.sh messages ...
+COPY --chmod=755 graxa-dlq/scripts/graxa-dlq.sh /app/bin/graxa-dlq.sh
+ENV PATH=/app/bin:$PATH
 ENV SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/config/
 USER 1001
 # 8080: the UI (behind the login proxy). 8081: health probes only.

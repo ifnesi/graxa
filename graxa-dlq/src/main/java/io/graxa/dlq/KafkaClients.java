@@ -39,7 +39,11 @@ class KafkaClients {
     }
 
     static Consumer<byte[], byte[]> consumer() {
-        return new KafkaConsumer<>(consumerSettings(ClientConfig.kafka()), new ByteArrayDeserializer(), new ByteArrayDeserializer());
+        return consumer(ClientConfig.kafka());
+    }
+
+    static Consumer<byte[], byte[]> consumer(Map<String, Object> client) {
+        return new KafkaConsumer<>(consumerSettings(client), new ByteArrayDeserializer(), new ByteArrayDeserializer());
     }
 
     /** The app's reading guarantees override anything in the client properties. */
@@ -53,7 +57,11 @@ class KafkaClients {
     }
 
     static Producer<byte[], byte[]> producer(DlqProperties config) {
-        return new KafkaProducer<>(producerSettings(ClientConfig.kafka(), config), new ByteArraySerializer(), new ByteArraySerializer());
+        return producer(ClientConfig.kafka(), config);
+    }
+
+    static Producer<byte[], byte[]> producer(Map<String, Object> client, DlqProperties config) {
+        return new KafkaProducer<>(producerSettings(client, config), new ByteArraySerializer(), new ByteArraySerializer());
     }
 
     /** Re-drive is transactional and idempotent whatever the client properties say. */

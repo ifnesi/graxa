@@ -158,6 +158,17 @@ class RedriveServiceTest {
         assertThat(producer.history()).isEmpty();
     }
 
+    @Test void invalidProducerSettingsAreAConfigurationFailure() {
+        var invalid = new RedriveService(config, audit, access, browser, Clock.fixed(now, ZoneOffset.UTC), () -> {
+            throw new org.apache.kafka.common.KafkaException("Failed to construct kafka producer",
+                    new org.apache.kafka.common.config.ConfigException("delivery.timeout.ms should be at least linger.ms + request.timeout.ms"));
+        });
+        var result = invalid.redrive("dead", both, false, "alice").get(first);
+        assertThat(result.outcome()).isEqualTo(FAILED);
+        assertThat(result.kind()).isEqualTo(Kind.CONFIGURATION);
+        assertThat(result.reason()).startsWith("Invalid Kafka client configuration: delivery.timeout.ms");
+    }
+
     @Test void auditReloadDuringTheChecksWritesNothing() {
         var reloaded = new RedriveService.Result(FAILED, "The audit was reloaded during this action; retry", Kind.UNAVAILABLE);
         when(audit.generation()).thenReturn(0L, 1L);

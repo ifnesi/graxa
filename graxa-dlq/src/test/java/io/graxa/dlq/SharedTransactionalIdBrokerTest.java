@@ -2,18 +2,14 @@ package io.graxa.dlq;
 
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
-import org.apache.kafka.clients.consumer.KafkaConsumer;
-import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
-import org.apache.kafka.common.serialization.ByteArrayDeserializer;
-import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -21,6 +17,8 @@ import java.util.UUID;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Pins what "one writer at a time" relies on: writers that share a transactional ID fence each other,
@@ -85,10 +83,11 @@ class SharedTransactionalIdBrokerTest {
         }
     }
 
-    private KafkaProducer<byte[], byte[]> producer() {
-        var settings = new HashMap<>(client);
-        settings.put("transactional.id", id);
-        return new KafkaProducer<>(settings, new ByteArraySerializer(), new ByteArraySerializer());
+    /** The app's own transactional producer, with this test's ID. */
+    private Producer<byte[], byte[]> producer() {
+        var config = mock(DlqProperties.class);
+        when(config.transactionalId()).thenReturn(id);
+        return KafkaClients.producer(client, config);
     }
 
     private ProducerRecord<byte[], byte[]> record(String value) {
@@ -97,7 +96,7 @@ class SharedTransactionalIdBrokerTest {
 
     /** The values the app's read_committed reader sees, up to the last stable offset. */
     private List<String> committed() {
-        try (var consumer = new KafkaConsumer<>(KafkaClients.consumerSettings(client), new ByteArrayDeserializer(), new ByteArrayDeserializer())) {
+        try (var consumer = KafkaClients.consumer(client)) {
             var partition = new TopicPartition(topic, 0);
             consumer.assign(List.of(partition));
             consumer.seekToBeginning(List.of(partition));
