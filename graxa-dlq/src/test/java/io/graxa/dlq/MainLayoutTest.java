@@ -84,7 +84,7 @@ class MainLayoutTest {
         topics.put("audit", full);
         topics.put("blocked", new AccessService.Permission(false, true, true, false));
         when(access.snapshot()).thenReturn(new AccessService.Snapshot(TO, null, Set.of(), true, topics,
-                Map.of(new TopicPartition("dead", 0), 0L)));
+                Map.of(new TopicPartition("dead", 0), 0L, new TopicPartition("input", 0), 0L)));
         when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(good, denied), Map.of(), null));
         when(browser.index(anyString(), any(), any())).thenReturn(index(2, Map.of()));
         when(history.page(anyString(), any(), any(), any(), any(), any(), anyInt())).thenReturn(result());
@@ -248,7 +248,7 @@ class MainLayoutTest {
     @Test void copyRequestsWholeValueOnlyOnClickAndShowAllExpandsPreview() {
         var raw = "x".repeat(200);
         var record = new ConsumerRecord<byte[], byte[]>("dead", 0, 1, null, raw.getBytes(UTF_8));
-        var drawer = new MessageDrawer(app, new DlqMessage(DLQ, record), null, "dead", AVAILABLE);
+        var drawer = new MessageDrawer(app, new DlqMessage(DLQ, record), null, "dead", AVAILABLE, null);
         var code = find(drawer, Pre.class).getLast();
         assertThat(code.getText()).isEqualTo(raw.substring(0, 100));
 
@@ -788,7 +788,7 @@ class MainLayoutTest {
     @Test @SuppressWarnings("unchecked")
     void sourcesComeFromHeadersEvenWhenRedriveIsOff() {
         var dlq = new DlqProperties.Dlq("dead", "err.", List.of("bad"),
-                DlqProperties.ValueFormat.TEXT, List.of(), "custom.");   // source headers under another prefix
+                DlqProperties.ValueFormat.TEXT, List.of(), "custom.", false);   // source headers under another prefix
         when(config.dlqs()).thenReturn(List.of(dlq));
         good.record().headers().add("custom.topic", "observed".getBytes(UTF_8));
         var observed = new DlqMessage(dlq, good.record());
@@ -808,7 +808,7 @@ class MainLayoutTest {
         button(app, "Select all on page").click();
         assertThat(button(app, "Re-drive (0)").isEnabled()).isFalse();
         assertThat(button(app, "Archive (1)").isEnabled()).isTrue();
-        var drawer = new MessageDrawer(app, observed, null, "dead", AVAILABLE);
+        var drawer = new MessageDrawer(app, observed, null, "dead", AVAILABLE, null);
         assertThat(drawer.getElement().getTextRecursively()).doesNotContain("Not allowed", "ask an admin");
         assertThat(button(drawer, "Archive").isEnabled()).isTrue();
     }
@@ -839,14 +839,50 @@ class MainLayoutTest {
         assertThat(grid.getColumnByKey("source").isVisible()).isTrue();
         assertThat(find(app, ComboBox.class)).filteredOn(c -> "Reason".equals(c.getLabel()))
                 .hasSize(1).allSatisfy(c -> assertThat(c.isVisible()).isFalse());
-        var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE);
+        var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE, null);
         assertThat(find(drawer, H4.class)).extracting(H4::getText).containsExactly("Summary", "Message", "Headers");
         assertThat(find(drawer, Span.class)).extracting(Span::getText).containsSubsequence(
                 "Source", "input · 2 · 9", "Group", "workers", "Deliveries", "5", "Status", "Pending");
         assertThat(button(drawer, "Re-drive this message").isEnabled()).isTrue();
-        var target = RedriveService.copy(message, TO);
+        var target = RedriveService.copy(message, message.record(), TO);
         assertThat(target.topic()).isEqualTo("input");
         assertThat(target.headers()).extracting(Header::key).containsExactly("app");
+    }
+
+    @Test void shareGroupDrawerShowsTheOriginalOrWhyItCannot() {
+        when(config.dlqs()).thenReturn(List.of(SHARE));
+        reload();
+        var message = share(1, "input", 3);
+        when(browser.read("dead", message.location())).thenReturn(Optional.of(message));
+        when(browser.originals(List.of(message))).thenReturn(Map.of(message.location(), original(3)));
+        app.open(message.location(), null);
+        var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
+        assertThat(find(drawer, Span.class)).extracting(Span::getText).contains("Original from input · 0 · 3")
+                .containsSubsequence("Original time", app.time(Instant.ofEpochMilli(5)), "Key", "k");
+        assertThat(find(drawer, Pre.class)).extracting(Pre::getText).contains("order 3");
+        assertThat(find(drawer, H5.class)).extracting(H5::getText).containsExactly("Error", "Producer");
+        assertThat(find(drawer, Span.class)).extracting(Span::getText).contains("trace");
+        assertThat(button(drawer, "Re-drive this message").isEnabled()).isTrue();
+
+        when(browser.originals(List.of(message))).thenThrow(new org.apache.kafka.common.errors.TimeoutException("stalled"));
+        app.closeDrawer();
+        var session = mock(VaadinSession.class);
+        when(session.hasLock()).thenReturn(true);
+        when(session.getConfiguration()).thenReturn(mock(DeploymentConfiguration.class));
+        var ui = new UI();
+        ui.getInternals().setSession(session);
+        UI.setCurrent(ui);
+        app.open(message.location(), null);
+        assertThat(find(app, MasterDetailLayout.class).getFirst().getDetail()).as("the source read failed").isNull();
+
+        var gone = new MessageDrawer(app, message, null, "dead", AVAILABLE, null);
+        assertThat(find(gone, Span.class)).extracting(Span::getText).contains("No original at input · 0 · 3");
+        assertThat(button(gone, "Re-drive this message").isEnabled()).isFalse();
+
+        topics.put("input", new AccessService.Permission(false, true, false, true));   // Write, no Read
+        var denied = new MessageDrawer(app, message, null, "dead", AVAILABLE, null);
+        assertThat(find(denied, Span.class)).extracting(Span::getText)
+                .contains("No Read access to input: a share group DLQ re-drives the original from there", "No read access");
     }
 
     private static DlqMessage dead(DlqProperties.Dlq dlq, org.apache.kafka.common.header.Headers headers) {
@@ -866,7 +902,7 @@ class MainLayoutTest {
                 .add("__dlq.graxa.errors.reason", "FIELD_MISSING".getBytes(UTF_8)));
         assertThat(converted.reason()).isEqualTo("FIELD_MISSING");
         assertThat(converted.errorMessage()).isEqualTo("Order.id: missing");
-        var drawer = new MessageDrawer(app, converted, null, "dead", AVAILABLE);
+        var drawer = new MessageDrawer(app, converted, null, "dead", AVAILABLE, null);
         // The Error section: its heading, then its text (not a header value from the tables).
         var children = drawer.getChildren().toList();
         int error = children.indexOf(children.stream()
@@ -877,14 +913,14 @@ class MainLayoutTest {
 
         // Kafka Connect: both prefixes are __connect.errors.; no reason, its own message and stack trace.
         var connect = new DlqProperties.Dlq("dead", "__connect.errors.", List.of(),
-                DlqProperties.ValueFormat.TEXT, List.of("input"), "__connect.errors.");
+                DlqProperties.ValueFormat.TEXT, List.of("input"), "__connect.errors.", false);
         var failed = dead(connect, new org.apache.kafka.common.header.internals.RecordHeaders()
                 .add("__connect.errors.topic", "input".getBytes(UTF_8))
                 .add("__connect.errors.exception.message", "boom".getBytes(UTF_8))
                 .add("__connect.errors.exception.stacktrace", "at Task.put".getBytes(UTF_8)));
         assertThat(failed.reason()).isNull();
         assertThat(failed.errorMessage()).isEqualTo("boom");
-        assertThat(find(new MessageDrawer(app, failed, null, "dead", AVAILABLE), Details.class))
+        assertThat(find(new MessageDrawer(app, failed, null, "dead", AVAILABLE, null), Details.class))
                 .extracting(Details::getSummaryText).containsExactly("Stack trace");
     }
 
@@ -912,7 +948,7 @@ class MainLayoutTest {
         var renderer = (com.vaadin.flow.data.renderer.ComponentRenderer<?, DlqMessage>)
                 this.<DlqMessage>activeGrid().getColumnByKey("status").getRenderer();
         assertThat(renderer.createComponent(message).getElement().getTextRecursively()).isEqualTo("Pending");
-        var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE);
+        var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE, null);
         assertThat(find(drawer, Span.class)).extracting(Span::getText).containsSubsequence("Status", "Pending");
         assertThat(button(drawer, "Re-drive this message").isEnabled()).isFalse();
         assertThat(DlqBrowser.StatusFilter.PENDING.matches(message, audit, access.snapshot())).isTrue();
@@ -1181,7 +1217,7 @@ class MainLayoutTest {
     }
 
     @Test void expiredHistoryHasAuditOnlyAndNoAction() {
-        var drawer = new MessageDrawer(app, null, row, "dead", EXPIRED);
+        var drawer = new MessageDrawer(app, null, row, "dead", EXPIRED, null);
         assertThat(find(drawer, Div.class)).anyMatch(d -> d.getText().contains("expired by retention"));
         assertThat(find(drawer, Button.class)).extracting(Button::getText).doesNotContain("Re-drive this message");
         assertThat(HistoryView.badge(NO_ACCESS, "input", false).getClassNames()).contains("error");
@@ -1256,7 +1292,7 @@ class MainLayoutTest {
                 .add("err.target.topic", "orders".getBytes(UTF_8)).add("err.exception.message", "boom".getBytes(UTF_8))
                 .add("producer-id", null);
         var archived = row.withArchive(true, "alice", TO, "reviewed");
-        var drawer = new MessageDrawer(app, good, archived, "dead", AVAILABLE);
+        var drawer = new MessageDrawer(app, good, archived, "dead", AVAILABLE, null);
         assertThat(drawer.hasClassName("message-drawer")).isTrue();
         assertThat(find(drawer, com.vaadin.flow.component.html.Hr.class)).hasSize(5);
         assertThat(find(drawer, H4.class)).extracting(H4::getText).containsExactly("Summary", "Error", "Message", "Headers");
@@ -1552,7 +1588,7 @@ class MainLayoutTest {
         assertThat(button(layout, "Archive (2)").isEnabled()).isFalse();
         assertThat(button(layout, "Unarchive (1)").isEnabled()).isTrue();
         assertThat(find(layout, Span.class)).extracting(Span::getText).contains("Maximum 1 per action");
-        var drawer = new MessageDrawer(layout, good, null, "dead", AVAILABLE);
+        var drawer = new MessageDrawer(layout, good, null, "dead", AVAILABLE, null);
         button(drawer, "Re-drive this message").click();
         assertThat(layout.drive).containsExactly(good);
         verifyNoInteractions(redrive);
@@ -1564,7 +1600,7 @@ class MainLayoutTest {
         String raw = "<root><child>text</child></root>";
         var record = new ConsumerRecord<byte[], byte[]>("dead", 0, 1, null, raw.getBytes(UTF_8));
         when(config.ui().messageDisplayLimit()).thenReturn(DataSize.ofBytes(10));
-        var drawer = new MessageDrawer(app, new DlqMessage(dlq, record), null, "dead", AVAILABLE);
+        var drawer = new MessageDrawer(app, new DlqMessage(dlq, record), null, "dead", AVAILABLE, null);
         var pretty = find(drawer, Checkbox.class).getFirst();
         var code = find(drawer, Pre.class).getLast();
         var show = button(drawer, "Show all");

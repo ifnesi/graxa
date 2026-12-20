@@ -58,7 +58,7 @@ class RedriveServiceTest {
 
     RedriveServiceTest() {
         when(access.refresh()).thenReturn(new AccessService.Snapshot(now, null, Set.of(), true, permissions,
-                Map.of(new TopicPartition("dead", 0), 1L)));
+                Map.of(new TopicPartition("dead", 0), 1L, new TopicPartition("input", 0), 0L)));
         when(browser.read(eq("dead"), anyCollection())).thenReturn(records);
         records.put(first, message(0, 1, 10, "input"));
         records.put(second, message(0, 2, 20, "input"));
@@ -159,13 +159,38 @@ class RedriveServiceTest {
         var message = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 5, 1L,
                 org.apache.kafka.common.record.TimestampType.CREATE_TIME, key.length, value.length, key, value,
                 headers, Optional.empty()));
-        var target = RedriveService.copy(message, now);
+        var target = RedriveService.copy(message, message.record(), now);
         assertThat(target.topic()).isEqualTo("input");
         assertThat(target.key()).isEqualTo(key);
         assertThat(target.value()).isEqualTo(value);
         assertThat(target.headers()).extracting(Header::key).containsExactly("traceparent", "bin", "bin");
         assertThat(target.headers().headers("bin")).extracting(Header::value)
                 .containsExactly(new byte[]{(byte) 0xFE, 0}, null);
+    }
+
+    @Test void shareGroupReDrivesTheOriginalAndSkipsOneThatIsGone() {
+        when(config.dlqs()).thenReturn(List.of(SHARE));
+        records.put(first, share(1, "input", 3));
+        records.put(second, share(2, "input", 4));
+        var original = original(3);
+        when(browser.originals(anyCollection())).thenReturn(Map.of(first, original));
+        var results = service.redrive("dead", both, false, "alice");
+        assertThat(results.get(first).outcome()).isEqualTo(OK);
+        assertThat(results.get(second)).isEqualTo(new RedriveService.Result(SKIPPED, "No original at input · 0 · 4"));
+        var sent = producer.history().getFirst();
+        assertThat(sent.topic()).isEqualTo("input");
+        assertThat(sent.key()).isEqualTo(original.key());
+        assertThat(sent.value()).isEqualTo(original.value());
+        assertThat(sent.headers()).extracting(Header::key).containsExactly("trace");
+        assertThat(attempted).containsExactly("input", "audit");
+    }
+
+    @Test void shareGroupOriginalReadFailureFailsTheBatch() {
+        when(config.dlqs()).thenReturn(List.of(SHARE));
+        records.put(first, share(1, "input", 3));
+        when(browser.originals(anyCollection())).thenThrow(new TimeoutException("Read stalled"));
+        assertThat(service.redrive("dead", List.of(first), false, "alice").get(first).outcome()).isEqualTo(FAILED);
+        assertThat(attempted).isEmpty();
     }
 
     @Test void missingSourceHeaderNamesTheHeader() {
@@ -180,7 +205,7 @@ class RedriveServiceTest {
         h.add("producer", new byte[]{-1}).add("producer", null).add("retry.old", new byte[]{1});
         h.add("err.original.timestamp", "7".getBytes(UTF_8));
         h.add("__dlq.errors.group", "graxa-convert".getBytes(UTF_8)).add("__dlq.errors.delivery.count", "1".getBytes(UTF_8));
-        var target = RedriveService.copy(m, now);
+        var target = RedriveService.copy(m, m.record(), now);
         assertThat(target.timestamp()).isEqualTo(now.toEpochMilli());
         assertThat(target.partition()).isNull();
         assertThat(target.key()).isEqualTo(m.record().key());

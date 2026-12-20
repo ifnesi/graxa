@@ -518,14 +518,22 @@ disjoint. Selection covers one page per action (`ui.page-size`).
 
 The source names are those of Kafka's share group dead-letter queues (Queues for Kafka),
 which graxa-convert also writes. So the app can manage a share group DLQ, whose
-records carry nothing else, with just a topic and an allow-list:
+records carry nothing else, with a topic, an allow-list and `share-group: true`:
 
 ```yaml
 graxa-dlq:
   dlqs:
-    - topic: orders.dlq
+    - topic: dlq.orders
       allowed-targets: [orders]
+      share-group: true
 ```
+
+The broker drops the original's headers, and copies its key and value only with
+`errors.deadletterqueue.copy.record.enable=true`. So with `share-group: true` the app shows and
+re-drives the **original**, read from the source topic at `__dlq.errors.topic`, `partition` and
+`offset`, and needs Read on each allowed target as well as Write. A record whose original can't
+be read (an invalid source reference, no Read access, expired by retention or not found) is
+shown with the reason and skipped by a re-drive.
 
 The **Reason** column shows the broker's `__dlq.errors.message` (`Offset rejected by client.` or
 `Offset delivery count exceeded the threshold.`). List those two in `reasons` to filter on them;

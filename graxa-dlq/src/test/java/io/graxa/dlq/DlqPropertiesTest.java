@@ -72,8 +72,8 @@ class DlqPropertiesTest {
         return Arrays.stream(type.getRecordComponents()).flatMap(field -> {
             String key = prefix + field.getName().replaceAll("([A-Z])", "-$1").toLowerCase(java.util.Locale.ROOT);
             // Optional settings: a fixed local user, the sign-out link, the ACL hint label,
-            // the source header prefix (default __dlq.errors.) and the optional detail headers and reasons.
-            if (List.of("localUser", "logoutUrl", "kafka", "sourceHeaderPrefix", "errorHeaderPrefix", "reasons", "valueFormat").contains(field.getName())) return Stream.empty();
+            // the source header prefix (default __dlq.errors.), the optional detail headers and reasons, and share-group.
+            if (List.of("localUser", "logoutUrl", "kafka", "sourceHeaderPrefix", "errorHeaderPrefix", "reasons", "valueFormat", "shareGroup").contains(field.getName())) return Stream.empty();
             if (field.getType().isRecord()) return fields(field.getType(), key + ".");
             if (field.getName().equals("dlqs")) return fields(DlqProperties.Dlq.class, key + "[0].");
             return Stream.of(key);

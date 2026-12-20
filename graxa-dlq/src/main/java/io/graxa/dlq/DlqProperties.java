@@ -122,11 +122,13 @@ public record DlqProperties(
      * One dead-letter topic. Only the source headers ({@code __dlq.errors.topic}, partition, offset)
      * are needed: a Kafka share group (Queues for Kafka) DLQ has nothing else. errorHeaderPrefix and
      * reasons describe optional extra details, such as graxa-convert's {@code __dlq.graxa.errors.*}.
+     * shareGroup: the broker wrote it for a share group, so the original is read from the source
+     * topic (the broker drops its headers, and copies key and value only if configured to).
      */
     public record Dlq(@NotBlank String topic, @Pattern(regexp = ".*\\S.*") String errorHeaderPrefix,
                       @NotNull List<@NotBlank String> reasons,
                       ValueFormat valueFormat, @NotNull @UniqueElements List<@NotBlank String> allowedTargets,
-                      @NotBlank String sourceHeaderPrefix) {
+                      @NotBlank String sourceHeaderPrefix, boolean shareGroup) {
         /**
          * Source topic, partition, offset, group and delivery count: the header names of Kafka's
          * share group (Queues for Kafka) dead-letter queues, which graxa-convert also writes.
@@ -143,7 +145,7 @@ public record DlqProperties(
 
         public Dlq(String topic, String errorHeaderPrefix, List<String> reasons,
                    ValueFormat valueFormat, List<String> allowedTargets) {
-            this(topic, errorHeaderPrefix, reasons, valueFormat, allowedTargets, null);
+            this(topic, errorHeaderPrefix, reasons, valueFormat, allowedTargets, null, false);
         }
     }
 

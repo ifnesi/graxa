@@ -1,6 +1,7 @@
 package io.graxa.dlq;
 
 import jakarta.annotation.PreDestroy;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
@@ -29,7 +30,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 class RedriveService {
     enum Outcome { OK, SKIPPED, FAILED, UNKNOWN }
     record Result(Outcome outcome, String reason) {}
-    private record Selected(DlqMessage message, AuditRecord previous) {}
+    /** {@code body}: what a re-drive sends, the DLQ record or, for a share group DLQ, the original. */
+    private record Selected(DlqMessage message, AuditRecord previous, ConsumerRecord<byte[], byte[]> body) {}
 
     private static final Logger log = LoggerFactory.getLogger(RedriveService.class);
     private final DlqProperties config;
@@ -76,8 +78,8 @@ class RedriveService {
             throw new IllegalArgumentException("Selection exceeds the page size");
         if (selected.isEmpty() || new HashSet<>(selected).size() != selected.size())
             throw new IllegalArgumentException("Select distinct DLQ records");
-        if (config.dlqs().stream().noneMatch(d -> d.topic().equals(topic)))
-            throw new IllegalArgumentException("Unconfigured DLQ");
+        var dlq = config.dlqs().stream().filter(d -> d.topic().equals(topic)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unconfigured DLQ"));
 
         var results = new LinkedHashMap<Location, Result>();
         var eligible = new ArrayList<Selected>();
@@ -108,8 +110,21 @@ class RedriveService {
                 var message = records.get(location);
                 var previous = audit.find(topic, location.partition(), location.offset());
                 String reason = skipReason(action, check, topic, location, message, previous, again);
-                if (reason == null) eligible.add(new Selected(message, previous == null ? AuditRecord.initial(message) : previous));
+                if (reason == null) eligible.add(new Selected(message,
+                        previous == null ? AuditRecord.initial(message) : previous, message.record()));
                 else results.put(location, new Result(Outcome.SKIPPED, reason));
+            }
+            if (action == REDRIVE && dlq.shareGroup() && !eligible.isEmpty()) {
+                var originals = browser.originals(eligible.stream().map(Selected::message).toList());
+                var found = new ArrayList<Selected>();
+                for (var s : eligible) {
+                    var original = originals.get(s.message().location());
+                    if (original != null) found.add(new Selected(s.message(), s.previous(), original));
+                    else results.put(s.message().location(),
+                            new Result(Outcome.SKIPPED, check.originalUnreadable(s.message())));
+                }
+                eligible.clear();
+                eligible.addAll(found);
             }
             if (!eligible.isEmpty()) {
                 operation = "Write";
@@ -150,34 +165,34 @@ class RedriveService {
         if (action == ARCHIVE) return archived ? "Already archived" : null;
         if (action == UNARCHIVE) return archived ? null : "Not archived";
         if (archived) return MainLayout.ARCHIVED_BLOCK;
-        return switch (check.status(message.dlq(), message.source(), previous != null && previous.redriven())) {
+        return switch (check.status(message, previous != null && previous.redriven())) {
             case READY -> null;
             case REDRIVEN -> again ? null : "Already re-driven by " + previous.redrivenBy() + " at " + previous.redrivenAt();
             case NO_SOURCE -> message.noSourceReason();
             case NOT_ALLOWED -> "Not in the allow-list: " + message.source();
             case TOPIC_MISSING -> "Topic " + message.source() + " doesn't exist";
             case NO_WRITE_ACCESS -> "no write access to " + message.source() + " (changed since the page was loaded)";
+            case INVALID_SOURCE, NO_READ_ACCESS, ORIGINAL_EXPIRED -> check.originalUnreadable(message);
             case CHECKING -> check.incompleteReason();
         };
     }
 
     private List<AuditRecord> sendCopies(List<Selected> eligible, String user, Instant now)
             throws ExecutionException, InterruptedException {
-        var sends = eligible.stream().map(m -> producer.send(copy(m.message(), now))).toList();
+        var sends = eligible.stream().map(m -> producer.send(copy(m.message(), m.body(), now))).toList();
         var rows = new ArrayList<AuditRecord>();
         for (int i = 0; i < sends.size(); i++)
             rows.add(eligible.get(i).previous().withRedrive(sends.get(i).get(), user, now));
         return rows;
     }
 
-    /** The DLQ record's key, value and headers, without the DLQ's source and error headers, back to its source topic. */
-    static ProducerRecord<byte[], byte[]> copy(DlqMessage message, Instant now) {
+    /** {@code body}'s key, value and headers, without the DLQ's source and error headers, back to the source topic. */
+    static ProducerRecord<byte[], byte[]> copy(DlqMessage message, ConsumerRecord<byte[], byte[]> body, Instant now) {
         var headers = new RecordHeaders();
-        message.record().headers().forEach(h -> {
+        body.headers().forEach(h -> {
             if (!message.errorHeader(h.key())) headers.add(h);
         });
-        return new ProducerRecord<>(message.source(), null, now.toEpochMilli(),
-                message.record().key(), message.record().value(), headers);
+        return new ProducerRecord<>(message.source(), null, now.toEpochMilli(), body.key(), body.value(), headers);
     }
 
     private void initializeProducer() {

@@ -17,6 +17,11 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
         }
     }
 
+    /** Where the record that failed is: its source topic, partition and offset. */
+    record SourceRef(String topic, Location location) {
+        @Override public String toString() { return topic + " · " + location.partition() + " · " + location.offset(); }
+    }
+
     Location location() { return new Location(record.partition(), record.offset()); }
     String id() { return AuditRecord.id(record.topic(), record.partition(), record.offset()); }
     /** Source topic, from the {@code source-header-prefix} headers ({@code __dlq.errors.topic}). */
@@ -26,6 +31,24 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
         return "No " + dlq.sourceHeaderPrefix() + "topic header, so the topic it came from (where a re-drive goes) is unknown";
     }
     String sourceHeader(String name) { return header(dlq.sourceHeaderPrefix() + name); }
+    /** Exactly one topic, partition and offset header, with non-negative numbers; otherwise null, never a guess. */
+    SourceRef sourceRef() {
+        String topic = single("topic");
+        String partition = single("partition");
+        String offset = single("offset");
+        if (topic == null || partition == null || offset == null) return null;
+        try {
+            return new SourceRef(topic, new Location(Integer.parseInt(partition), Long.parseLong(offset)));
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+    private String single(String name) {
+        var all = record.headers().headers(dlq.sourceHeaderPrefix() + name).iterator();
+        if (!all.hasNext()) return null;
+        var value = all.next().value();
+        return all.hasNext() ? null : text(value);
+    }
     /** graxa's reason code, else the share group broker's text ({@code __dlq.errors.message}). */
     String reason() {
         String code = error("reason");

@@ -7,6 +7,7 @@ import com.vaadin.flow.component.checkbox.Checkbox;
 import com.vaadin.flow.component.details.Details;
 import com.vaadin.flow.component.html.*;
 import com.vaadin.flow.component.notification.Notification;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.Header;
 
 import java.time.Instant;
@@ -25,7 +26,9 @@ class MessageDrawer extends Div {
         renderSummary.run();
     }
 
-    MessageDrawer(MainLayout app, DlqMessage message, AuditRecord audit, String topic, Availability availability) {
+    /** {@code original}: for a share group DLQ, the record read from the source topic (null if it can't be). */
+    MessageDrawer(MainLayout app, DlqMessage message, AuditRecord audit, String topic, Availability availability,
+                  ConsumerRecord<byte[], byte[]> original) {
         addClassName("message-drawer");
         var close = new Button("Close", e -> app.closeDrawer());
         escape = close.addClickShortcut(Key.ESCAPE);
@@ -33,7 +36,7 @@ class MessageDrawer extends Div {
         title.addClassName("drawer-title");
         facts.addClassName("facts");
         add(title, new H4("Summary"), facts);
-        renderSummary = () -> summary(app, message, audit);
+        renderSummary = () -> summary(app, message, audit, original);
         updateTimes();
         if (message == null) {
             add(MainLayout.banner(switch (availability) {
@@ -47,7 +50,8 @@ class MessageDrawer extends Div {
         var status = app.status(message, check, audit);
         if (!status.selectable() && !message.dlq().allowedTargets().isEmpty()) add(MainLayout.banner(status.detail()));
         var drive = new Button("Re-drive this message", e -> app.confirm(List.of(message)));
-        drive.setEnabled(status.selectable() && app.usable(check));
+        boolean shareGroup = message.dlq().shareGroup();
+        drive.setEnabled(status.selectable() && app.usable(check) && (original != null || !shareGroup));
         drive.addClassName("primary");
         boolean archived = audit != null && audit.archived();
         var change = new Button(archived ? "Unarchive" : "Archive",
@@ -65,14 +69,18 @@ class MessageDrawer extends Div {
             if (trace != null) add(new Details("Stack trace", new Pre(trace)));
         }
         add(new Hr(), new H4("Message"));
-        content(message, app.config.ui());
+        var body = shareGroup ? original : message.record();
+        if (shareGroup) add(new Span(original == null ? check.originalUnreadable(message) : "Original from " + message.sourceRef()));
+        if (body != null) content(body.value(), message.dlq().valueFormat(), app.config.ui());
         add(new Hr(), new H4("Headers"));
         for (String group : List.of("Error", "Producer")) {
             var table = new Div();
             table.addClassName("headers");
             table.getElement().setAttribute("role", "table");
             table.getElement().setAttribute("aria-label", group + " headers");
-            for (Header header : message.record().headers()) {
+            // The original's own headers, which a re-drive sends; the broker drops them from a share group DLQ record.
+            var headers = group.equals("Producer") && original != null ? original.headers() : message.record().headers();
+            for (Header header : headers) {
                 String section = message.errorHeader(header.key()) ? "Error" : "Producer";
                 if (section.equals(group)) {
                     String text = DlqMessage.text(header.value());
@@ -91,7 +99,7 @@ class MessageDrawer extends Div {
         }
     }
 
-    private void summary(MainLayout app, DlqMessage message, AuditRecord audit) {
+    private void summary(MainLayout app, DlqMessage message, AuditRecord audit, ConsumerRecord<byte[], byte[]> original) {
         if (audit != null) {
             fact("Last action", audit.action() + " · " + audit.actionBy() + " · " + app.time(audit.actionAt()));
             if (audit.archived()) {
@@ -114,13 +122,14 @@ class MessageDrawer extends Div {
         }
         fact("DLQ record", message.id());
         fact("Failure time", app.time(Instant.ofEpochMilli(message.record().timestamp())));
-        String original = message.error("original.timestamp");
-        if (original != null) {
-            try { original = app.time(Instant.ofEpochMilli(Long.parseLong(original))); }
-            catch (NumberFormatException ignored) { original = "Invalid timestamp"; }
+        String time = message.error("original.timestamp");
+        if (original != null) time = app.time(Instant.ofEpochMilli(original.timestamp()));
+        else if (time != null) {
+            try { time = app.time(Instant.ofEpochMilli(Long.parseLong(time))); }
+            catch (NumberFormatException ignored) { time = "Invalid timestamp"; }
         }
-        fact("Original time", original);
-        fact("Key", DlqMessage.text(message.record().key()));
+        fact("Original time", time);
+        fact("Key", DlqMessage.text((original != null ? original : message.record()).key()));
         fact("Reason", message.reason());
         fact("Source", MessagesView.sourceLocation(message));
         fact("Group", message.sourceHeader("group"));
@@ -141,9 +150,8 @@ class MessageDrawer extends Div {
         return button;
     }
 
-    private void content(DlqMessage message, DlqProperties.Ui ui) {
-        var formatted = MessageFormatter.format(message.record().value(), message.dlq().valueFormat(),
-                ui.prettyPrintLimit().toBytes());
+    private void content(byte[] value, DlqProperties.ValueFormat format, DlqProperties.Ui ui) {
+        var formatted = MessageFormatter.format(value, format, ui.prettyPrintLimit().toBytes());
         var pretty = new Checkbox("Pretty");
         pretty.setValue(formatted.pretty() != null);
         pretty.setEnabled(formatted.pretty() != null);

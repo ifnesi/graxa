@@ -2,11 +2,14 @@ package io.graxa.dlq;
 
 import org.apache.kafka.clients.admin.*;
 import org.apache.kafka.clients.admin.ListOffsetsResult.ListOffsetsResultInfo;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.*;
 import org.apache.kafka.common.acl.AclOperation;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
+import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.common.record.TimestampType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -19,6 +22,7 @@ import java.util.concurrent.ExecutionException;
 
 import static io.graxa.dlq.AccessService.Availability.*;
 import static io.graxa.dlq.AccessService.Status.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.kafka.common.acl.AclOperation.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
@@ -37,6 +41,35 @@ class AccessServiceTest {
     private KafkaFuture<TopicDescription> topic(String name, AclOperation... operations) {
         var partition = new TopicPartitionInfo(0, null, List.of(), List.of());
         return KafkaFuture.completedFuture(new TopicDescription(name, false, List.of(partition), Set.of(operations)));
+    }
+
+    @Test void shareGroupNeedsAValidReferenceReadAccessAndARetainedOriginal() {
+        var share = new DlqProperties.Dlq("dead", null, List.of(), DlqProperties.ValueFormat.TEXT,
+                dlq.allowedTargets(), null, true);
+        when(config.dlqs()).thenReturn(List.of(share));
+        access = new AccessService(admin, config, Clock.fixed(now, ZoneOffset.UTC), reader);
+        var snapshot = access.refresh();
+        assertThat(snapshot.status(message(share, "in"), false)).isEqualTo(NO_READ_ACCESS);
+        assertThat(snapshot.originalUnreadable(message(share, "in"))).startsWith("No Read access to in");
+        descriptions.put("in", topic("in", READ, WRITE));
+        snapshot = access.refresh();
+        assertThat(snapshot.status(message(share, "in"), false)).isEqualTo(READY);   // offset 7, floor 5
+        floor = 8;
+        snapshot = access.refresh();
+        assertThat(snapshot.status(message(share, "in"), false)).isEqualTo(ORIGINAL_EXPIRED);
+        var invalid = message(share, "in");
+        invalid.record().headers().remove("__dlq.errors.offset");
+        assertThat(snapshot.status(invalid, false)).isEqualTo(INVALID_SOURCE);
+        assertThat(snapshot.originalUnreadable(invalid)).startsWith("Invalid source reference");
+    }
+
+    /** A DLQ record that names {@code source} as the topic it came from, at partition 0, offset 7. */
+    static DlqMessage message(DlqProperties.Dlq dlq, String source) {
+        var headers = new RecordHeaders();
+        if (source != null) headers.add("__dlq.errors.topic", source.getBytes(UTF_8))
+                .add("__dlq.errors.partition", "0".getBytes(UTF_8)).add("__dlq.errors.offset", "7".getBytes(UTF_8));
+        return new DlqMessage(dlq, new ConsumerRecord<>("dead", 0, 0, 0L, TimestampType.CREATE_TIME, 0, 0,
+                null, null, headers, Optional.empty()));
     }
 
     @SuppressWarnings("unchecked")
@@ -82,15 +115,15 @@ class AccessServiceTest {
 
     @Test void startupRequiresBothChecks() {
         assertThat(access.ready()).isFalse();
-        assertThat(access.snapshot().status(dlq, "in", false)).isEqualTo(CHECKING);
+        assertThat(access.snapshot().status(message(dlq, "in"), false)).isEqualTo(CHECKING);
         when(reader.loaded()).thenReturn(false);
         access.start();
         verify(admin).listOffsets(anyMap());
         assertThat(access.ready()).isFalse();
-        assertThat(access.snapshot().status(dlq, "denied", false)).isEqualTo(CHECKING);
+        assertThat(access.snapshot().status(message(dlq, "denied"), false)).isEqualTo(CHECKING);
         when(reader.loaded()).thenReturn(true);
         assertThat(access.ready()).isTrue();
-        assertThat(access.snapshot().status(dlq, "denied", false)).isEqualTo(NO_WRITE_ACCESS);
+        assertThat(access.snapshot().status(message(dlq, "denied"), false)).isEqualTo(NO_WRITE_ACCESS);
     }
 
     @Test @ExtendWith(OutputCaptureExtension.class)
@@ -102,7 +135,7 @@ class AccessServiceTest {
         assertThat(after.failedAt()).isEqualTo(now);
         assertThat(after.topics()).isEqualTo(before.topics());
         assertThat(after.floors()).isEqualTo(before.floors());
-        assertThat(after.status(dlq, "in", false)).isEqualTo(READY);
+        assertThat(after.status(message(dlq, "in"), false)).isEqualTo(READY);
         assertThat(output.getAll()).containsOnlyOnce("Access check failed for in (TimeoutException)");
     }
 
@@ -110,7 +143,7 @@ class AccessServiceTest {
         doThrow(new TimeoutException()).when(admin).listOffsets(anyMap());
         access.start();
         assertThat(access.ready()).isFalse();
-        assertThat(access.snapshot().status(dlq, "in", false)).isEqualTo(CHECKING);
+        assertThat(access.snapshot().status(message(dlq, "in"), false)).isEqualTo(CHECKING);
     }
 
     @Test void offsetTimeoutRetainsPermissionAndFloors() {
@@ -122,7 +155,7 @@ class AccessServiceTest {
         doReturn(failed).when(admin).listOffsets(anyMap());
         var snapshot = access.refresh();
         assertThat(snapshot.failedAt()).isEqualTo(now);
-        assertThat(snapshot.status(dlq, "in", false)).isEqualTo(READY);
+        assertThat(snapshot.status(message(dlq, "in"), false)).isEqualTo(READY);
         assertThat(snapshot.availability("in", 0, 5)).isEqualTo(AVAILABLE);
     }
 
@@ -145,13 +178,13 @@ class AccessServiceTest {
         assertThat(snapshot.checkedAt()).isEqualTo(now);
         assertThat(snapshot.auditUsable("log")).isTrue();
         assertThat(snapshot.permission("dead").read()).isTrue();
-        assertThat(snapshot.status(dlq, null, true)).isEqualTo(NO_SOURCE);
-        assertThat(snapshot.status(dlq, "unlisted", true)).isEqualTo(NOT_ALLOWED);
-        assertThat(snapshot.status(dlq, "missing", true)).isEqualTo(TOPIC_MISSING);
-        assertThat(snapshot.status(dlq, "denied", true)).isEqualTo(NO_WRITE_ACCESS);
-        assertThat(snapshot.status(dlq, "readonly", true)).isEqualTo(NO_WRITE_ACCESS);
-        assertThat(snapshot.status(dlq, "in", true)).isEqualTo(REDRIVEN);
-        assertThat(snapshot.status(dlq, "in", false)).isEqualTo(READY);
+        assertThat(snapshot.status(message(dlq, null), true)).isEqualTo(NO_SOURCE);
+        assertThat(snapshot.status(message(dlq, "unlisted"), true)).isEqualTo(NOT_ALLOWED);
+        assertThat(snapshot.status(message(dlq, "missing"), true)).isEqualTo(TOPIC_MISSING);
+        assertThat(snapshot.status(message(dlq, "denied"), true)).isEqualTo(NO_WRITE_ACCESS);
+        assertThat(snapshot.status(message(dlq, "readonly"), true)).isEqualTo(NO_WRITE_ACCESS);
+        assertThat(snapshot.status(message(dlq, "in"), true)).isEqualTo(REDRIVEN);
+        assertThat(snapshot.status(message(dlq, "in"), false)).isEqualTo(READY);
         descriptions.put("log", topic("log", READ));
         descriptions.put("dead", topic("dead", DESCRIBE));
         var changed = access.refresh();
@@ -171,7 +204,7 @@ class AccessServiceTest {
         access.refresh();
         access.refresh();
         assertThat(access.snapshot().availability("in", 0, 5)).isEqualTo(EXPIRED);
-        assertThat(access.snapshot().status(dlq, "in", false)).isEqualTo(NO_WRITE_ACCESS);
+        assertThat(access.snapshot().status(message(dlq, "in"), false)).isEqualTo(NO_WRITE_ACCESS);
         assertThat(output.getAll()).containsOnlyOnce("Access in WRITE denied");
         verify(admin, times(3)).listOffsets(anyMap());
     }
@@ -254,7 +287,7 @@ class AccessServiceTest {
                 .thenThrow(new TopicAuthorizationException(Set.of("in")));
         var result = access.refresh();
         assertThat(result.failedTopics()).isEmpty();
-        assertThat(result.status(dlq, "in", false)).isEqualTo(NO_WRITE_ACCESS);
+        assertThat(result.status(message(dlq, "in"), false)).isEqualTo(NO_WRITE_ACCESS);
         assertThat(result.availability("in", 0, 10)).isEqualTo(NO_ACCESS);
         assertThat(result.availability("dead", 0, 7)).isEqualTo(EXPIRED);
     }

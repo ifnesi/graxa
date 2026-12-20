@@ -19,6 +19,7 @@ import com.vaadin.flow.router.Route;
 import com.vaadin.flow.shared.Registration;
 import com.vaadin.flow.theme.lumo.Lumo;
 
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.boot.info.BuildProperties;
 
 import java.time.Clock;
@@ -266,6 +267,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         var availability = check.availability(topic, location.partition(), location.offset());
         if (!check.permission(topic).read()) availability = NO_ACCESS;
         DlqMessage message = null;
+        ConsumerRecord<byte[], byte[]> original = null;
         if (availability == AVAILABLE) {
             try {
                 message = browser.read(topic, location).orElse(null);
@@ -273,9 +275,17 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
                 Notification.show("Cannot read " + topic + ". Access is re-checked automatically: try again shortly.");
                 return;
             }
+            if (message != null && message.dlq().shareGroup()) {
+                try {
+                    original = browser.originals(List.of(message)).get(location);
+                } catch (RuntimeException failure) {
+                    Notification.show("Cannot read the original from " + message.source() + ". Try again shortly.");
+                    return;
+                }
+            }
         }
         var row = audit.find(topic, location.partition(), location.offset());
-        split.setDetail(new MessageDrawer(this, message, row == null ? fallback : row, topic, availability));
+        split.setDetail(new MessageDrawer(this, message, row == null ? fallback : row, topic, availability, original));
     }
 
     void confirm(List<DlqMessage> selected) {
@@ -342,7 +352,7 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         if (previous != null && previous.archived())
             return new Status("Archived", "muted", ARCHIVED_BLOCK, false);
         String source = message.source();
-        return switch (check.status(message.dlq(), source, previous != null && previous.redriven())) {
+        return switch (check.status(message, previous != null && previous.redriven())) {
             case READY -> new Status("Pending", "pending", "Pending", true);
             case REDRIVEN -> redriven(previous);
             case CHECKING -> new Status("Checking", "muted", check.incompleteReason(time(check.failedAt())), false);
@@ -352,6 +362,9 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
             case TOPIC_MISSING -> new Status("Topic missing", "warn", "Topic " + source + " doesn't exist", false);
             case NO_WRITE_ACCESS -> new Status("No write access", "error", "No write access to " + source
                     + ": ask an admin for a Write ACL for " + config.kafka().label(), false);
+            case INVALID_SOURCE -> new Status("Invalid source", "error", check.originalUnreadable(message), false);
+            case NO_READ_ACCESS -> new Status("No read access", "error", check.originalUnreadable(message), false);
+            case ORIGINAL_EXPIRED -> new Status("Original expired", "warn", check.originalUnreadable(message), false);
         };
     }
 

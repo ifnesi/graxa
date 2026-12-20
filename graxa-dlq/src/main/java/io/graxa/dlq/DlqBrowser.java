@@ -30,14 +30,15 @@ class DlqBrowser {
                 if (this == PENDING) return !archived && !redriven;
                 if (this == BLOCKED) return false;
             }
-            var state = check.status(message.dlq(), message.source(), redriven);
+            var state = check.status(message, redriven);
             return switch (this) {
                 case ALL -> true;
                 case ARCHIVED -> archived;
                 case REDRIVEN -> redriven;
                 case PENDING -> !archived && state == AccessService.Status.READY;
                 case BLOCKED -> switch (state) {
-                    case NO_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS -> true;
+                    case NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
+                         ORIGINAL_EXPIRED -> true;
                     default -> false;
                 };
             };
@@ -283,6 +284,35 @@ class DlqBrowser {
     Map<Location, DlqMessage> read(String topic, Collection<Location> locations) {
         var dlq = configured(topic);
         var found = new HashMap<Location, DlqMessage>();
+        exact(topic, locations).forEach((location, r) -> found.put(location, new DlqMessage(dlq, r)));
+        return found;
+    }
+
+    /**
+     * The originals of share group DLQ records, read from their source topics, by DLQ location. Only
+     * allowed targets with Read access are read, and only offsets the last access check saw as
+     * retained; anything not found is absent.
+     */
+    Map<Location, ConsumerRecord<byte[], byte[]>> originals(Collection<DlqMessage> messages) {
+        var check = access.snapshot();
+        // Source topic -> source location -> DLQ locations (the broker may write a duplicate DLQ record).
+        var wanted = new HashMap<String, Map<Location, List<Location>>>();
+        for (var message : messages) {
+            var ref = message.sourceRef();
+            if (!message.dlq().shareGroup() || ref == null || !message.dlq().allowedTargets().contains(ref.topic())
+                    || check.originalProblem(ref) != null) continue;
+            wanted.computeIfAbsent(ref.topic(), t -> new HashMap<>())
+                    .computeIfAbsent(ref.location(), l -> new ArrayList<>()).add(message.location());
+        }
+        var found = new HashMap<Location, ConsumerRecord<byte[], byte[]>>();
+        wanted.forEach((topic, locations) -> exact(topic, locations.keySet())
+                .forEach((location, r) -> locations.get(location).forEach(dlq -> found.put(dlq, r))));
+        return found;
+    }
+
+    /** The records at exactly these offsets of {@code topic}: never the next record after a gap. */
+    private Map<Location, ConsumerRecord<byte[], byte[]>> exact(String topic, Collection<Location> locations) {
+        var found = new HashMap<Location, ConsumerRecord<byte[], byte[]>>();
         var pending = new HashMap<TopicPartition, TreeSet<Long>>();
         for (var location : locations)
             pending.computeIfAbsent(new TopicPartition(topic, location.partition()), p -> new TreeSet<>())
@@ -309,7 +339,7 @@ class DlqBrowser {
                 for (var r : deadline.poll(consumer)) {
                     var offsets = pending.get(new TopicPartition(topic, r.partition()));
                     if (offsets.remove(r.offset()))
-                        found.put(new Location(r.partition(), r.offset()), new DlqMessage(dlq, r));
+                        found.put(new Location(r.partition(), r.offset()), r);
                 }
                 pending.keySet().forEach(p -> positions.put(p, consumer.position(p)));
             }

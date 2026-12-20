@@ -24,7 +24,8 @@ import static org.apache.kafka.common.acl.AclOperation.*;
 
 @Service
 class AccessService {
-    enum Status { CHECKING, NO_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, REDRIVEN, READY }
+    enum Status { CHECKING, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
+        ORIGINAL_EXPIRED, REDRIVEN, READY }
     enum Availability { AVAILABLE, EXPIRED, NO_ACCESS }
     record Permission(boolean missing, boolean describe, boolean read, boolean write) {
         boolean allows(AclOperation operation) {
@@ -55,13 +56,46 @@ class AccessService {
             return permission(topic).read() && permission(topic).write();
         }
 
-        Status status(DlqProperties.Dlq dlq, String source, boolean redriven) {
+        Status status(DlqMessage message, boolean redriven) {
+            var ref = message.dlq().shareGroup() ? message.sourceRef() : null;
+            if (message.dlq().shareGroup() && ref == null) return Status.INVALID_SOURCE;
+            String source = message.source();
             if (source == null) return Status.NO_SOURCE;
-            if (!dlq.allowedTargets().contains(source)) return Status.NOT_ALLOWED;
+            if (!message.dlq().allowedTargets().contains(source)) return Status.NOT_ALLOWED;
             if (!ready || !topics.containsKey(source)) return Status.CHECKING;
             if (permission(source).missing()) return Status.TOPIC_MISSING;
             if (!permission(source).write()) return Status.NO_WRITE_ACCESS;
+            var problem = ref != null ? originalProblem(ref) : null;
+            if (problem != null) return problem;
             return redriven ? Status.REDRIVEN : Status.READY;
+        }
+
+        /** What stops reading the original a (valid) share group source reference names, or null when it can be read. */
+        Status originalProblem(DlqMessage.SourceRef ref) {
+            if (!permission(ref.topic()).read()) return Status.NO_READ_ACCESS;
+            return switch (availability(ref.topic(), ref.location().partition(), ref.location().offset())) {
+                case AVAILABLE -> null;
+                case EXPIRED -> Status.ORIGINAL_EXPIRED;
+                case NO_ACCESS -> Status.INVALID_SOURCE;   // readable topic, but no such partition
+            };
+        }
+
+        /** Why the original of a share group DLQ record can't be read from its source topic. */
+        String originalUnreadable(DlqMessage message) {
+            var ref = message.sourceRef();
+            if (ref == null) return "Invalid source reference: needs exactly one " + message.dlq().sourceHeaderPrefix()
+                    + "topic, partition and offset header";
+            String topic = ref.topic();
+            if (!message.dlq().allowedTargets().contains(topic)) return "Not in the allow-list: " + topic;
+            if (!ready || !topics.containsKey(topic)) return incompleteReason();
+            if (permission(topic).missing()) return "Topic " + topic + " doesn't exist";
+            var problem = originalProblem(ref);
+            if (problem == null) return "No original at " + ref;
+            return switch (problem) {
+                case NO_READ_ACCESS -> "No Read access to " + topic + ": a share group DLQ re-drives the original from there";
+                case ORIGINAL_EXPIRED -> "The original is no longer in " + topic + " (expired by retention)";
+                default -> "Invalid source reference: " + topic + " has no partition " + ref.location().partition();
+            };
         }
 
         Availability availability(String topic, int partition, long offset) {
@@ -87,8 +121,15 @@ class AccessService {
         required.put(audit, Set.of(DESCRIBE, READ, WRITE));
         for (var dlq : config.dlqs()) {
             required.put(dlq.topic(), Set.of(DESCRIBE, READ));
-            for (String target : dlq.allowedTargets()) required.put(target, Set.of(DESCRIBE, WRITE));
+            var target = dlq.shareGroup() ? Set.of(DESCRIBE, READ, WRITE) : Set.of(DESCRIBE, WRITE);
+            for (String topic : dlq.allowedTargets()) required.merge(topic, target, AccessService::union);
         }
+    }
+
+    private static Set<AclOperation> union(Set<AclOperation> a, Set<AclOperation> b) {
+        var all = EnumSet.copyOf(a);
+        all.addAll(b);
+        return Set.copyOf(all);
     }
 
     boolean ready() { return snapshot().ready(); }

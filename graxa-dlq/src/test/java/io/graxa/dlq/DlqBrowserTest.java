@@ -78,6 +78,94 @@ class DlqBrowserTest {
                 TimestampType.CREATE_TIME, key.length, value.length, key, value, headers, Optional.empty()));
     }
 
+    /** A share group DLQ: the broker writes only the source headers (and copies key and value if configured to). */
+    static final DlqProperties.Dlq SHARE = new DlqProperties.Dlq("dead", null, List.of(),
+            DlqProperties.ValueFormat.TEXT, List.of("input", "locked"), null, true);
+
+    /** A header-only share group DLQ record at dead-0-{@code offset}, naming {@code source}-0-{@code sourceOffset}. */
+    static DlqMessage share(long offset, String source, long sourceOffset) {
+        var headers = new RecordHeaders().add("__dlq.errors.topic", source.getBytes(UTF_8))
+                .add("__dlq.errors.partition", "0".getBytes(UTF_8))
+                .add("__dlq.errors.offset", Long.toString(sourceOffset).getBytes(UTF_8));
+        return new DlqMessage(SHARE, new ConsumerRecord<>("dead", 0, offset, 10L, TimestampType.CREATE_TIME,
+                0, 0, null, null, headers, Optional.empty()));
+    }
+
+    static ConsumerRecord<byte[], byte[]> original(long offset) {
+        var value = ("order " + offset).getBytes(UTF_8);
+        return new ConsumerRecord<>("input", 0, offset, 5L, TimestampType.CREATE_TIME, 1, value.length,
+                "k".getBytes(UTF_8), value, new RecordHeaders().add("trace", "t".getBytes(UTF_8)), Optional.empty());
+    }
+
+    @Test void originalsReadOnlyRetainedOffsetsOfAllowedSourcesAndNeverTheNextRecord() {
+        var input = new TopicPartition("input", 0);
+        var c = new MockConsumer<byte[], byte[]>("earliest") {
+            @Override public void assign(Collection<TopicPartition> partitions) {
+                super.assign(partitions);
+                if (partitions.contains(input)) {
+                    addRecord(original(3));
+                    addRecord(original(5));
+                }
+            }
+        };
+        c.updateBeginningOffsets(Map.of(input, 3L));
+        c.updateEndOffsets(Map.of(input, 6L));
+        when(access.snapshot()).thenReturn(shareCheck());
+        var reader = new DlqBrowser(config, new ConsumerPool(1, () -> c), audit, access);
+        var found = share(0, "input", 3);
+        var duplicate = share(1, "input", 3);    // the broker may write a DLQ record twice
+        var gap = share(2, "input", 4);          // compacted or aborted: not the next record
+        var expired = share(3, "input", 1);      // below the retained floor: not read
+        var other = share(4, "other", 0);        // not an allowed target: not read
+        var locked = share(5, "locked", 0);      // retained, but no Read access: not read
+        var nowhere = share(6, "input", 3);      // no such partition: not read
+        nowhere.record().headers().remove("__dlq.errors.partition").add("__dlq.errors.partition", "9".getBytes(UTF_8));
+        var originals = reader.originals(List.of(found, duplicate, gap, expired, other, locked, nowhere));
+        assertThat(originals).containsOnlyKeys(found.location(), duplicate.location());
+        assertThat(originals.get(found.location()).offset()).isEqualTo(3);
+        assertThat(originals.get(duplicate.location())).isSameAs(originals.get(found.location()));
+    }
+
+    /** input: readable from offset 3; locked: Write only; other: readable but not an allowed target. */
+    private static AccessService.Snapshot shareCheck() {
+        var full = new AccessService.Permission(false, true, true, true);
+        return new AccessService.Snapshot(TO, null, Set.of(), true,
+                Map.of("input", full, "other", full, "locked", new AccessService.Permission(false, true, false, true)),
+                Map.of(new TopicPartition("input", 0), 3L, new TopicPartition("other", 0), 0L,
+                        new TopicPartition("locked", 0), 0L));
+    }
+
+    @Test void unreadableOriginalsAreBlockedNotPending() {
+        var check = shareCheck();
+        var nowhere = share(3, "input", 3);
+        nowhere.record().headers().remove("__dlq.errors.partition").add("__dlq.errors.partition", "9".getBytes(UTF_8));
+        var noTopic = share(4, "input", 3);
+        noTopic.record().headers().remove("__dlq.errors.topic");
+        for (var message : List.of(share(1, "input", 1), share(2, "locked", 0), nowhere, noTopic)) {
+            assertThat(DlqBrowser.StatusFilter.BLOCKED.matches(message, audit, check)).as(message.id()).isTrue();
+            assertThat(DlqBrowser.StatusFilter.PENDING.matches(message, audit, check)).as(message.id()).isFalse();
+        }
+        assertThat(DlqBrowser.StatusFilter.PENDING.matches(share(5, "input", 3), audit, check)).isTrue();
+        assertThat(check.status(nowhere, false)).isEqualTo(AccessService.Status.INVALID_SOURCE);
+        assertThat(check.originalUnreadable(nowhere)).isEqualTo("Invalid source reference: input has no partition 9");
+        assertThat(check.status(noTopic, false)).isEqualTo(AccessService.Status.INVALID_SOURCE);
+    }
+
+    @Test void sourceReferenceNeedsExactlyOneValidHeaderEach() {
+        assertThat(share(0, "input", 3).sourceRef()).hasToString("input · 0 · 3");
+        var duplicated = share(0, "input", 3);
+        duplicated.record().headers().add("__dlq.errors.offset", "4".getBytes(UTF_8));
+        assertThat(duplicated.sourceRef()).isNull();
+        for (String bad : List.of("-1", "x", "")) {
+            var invalid = share(0, "input", 3);
+            invalid.record().headers().remove("__dlq.errors.partition").add("__dlq.errors.partition", bad.getBytes(UTF_8));
+            assertThat(invalid.sourceRef()).as(bad).isNull();
+        }
+        var missing = share(0, "input", 3);
+        missing.record().headers().remove("__dlq.errors.offset");
+        assertThat(missing.sourceRef()).isNull();
+    }
+
     private MockConsumer<byte[], byte[]> consumer() {
         var c = new MockConsumer<byte[], byte[]>("earliest") {
             @Override public void assign(Collection<TopicPartition> partitions) {
