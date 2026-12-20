@@ -6,7 +6,7 @@ Graxa has three parts:
 
 | Component | What it does |
 |---|---|
-| [**graxa-convert**](graxa-convert/README.md) | A stateless Kafka Streams app. Reads XML from input topics and writes Avro to output topics, using the latest schema of each output subject as the contract. Routes by message content (first match wins), runs exactly-once, and sends anything it cannot convert to a DLQ **unchanged**, with its source in `__dlq.errors.*` headers (the names Kafka's share group dead-letter queues use) and a stable reason code and the field path in `__dlq.graxa.errors.*`. Includes offline tools to suggest a schema from samples or an XSD, validate routes and dry-run samples. |
+| [**graxa-convert**](graxa-convert/README.md) | A stateless Kafka Streams app. Reads XML from input topics and writes Avro to output topics, using the latest schema of each output subject as the contract. Routes by message content (first match wins), runs exactly-once, and sends anything it cannot convert to a DLQ **unchanged**, with its source in `__dlq.errors.*` headers (the names Kafka's share group dead-letter queues use), the error (with the field path, when known) in `__dlq.errors.message`, and a stable reason code in `__dlq.graxa.errors.reason`. Includes offline tools to suggest a schema from samples or an XSD, validate routes and dry-run samples. |
 | [**graxa-smt**](graxa-smt/README.md) | A Kafka Connect transform (SMT) with the same conversion core: XML to a `Struct` typed by an XSD, or to schemaless JSON, inside any source or sink connector. Failures follow Connect's `errors.*` settings; on a sink with a dead letter queue topic and its context headers enabled, they land in Connect's DLQ, which graxa-dlq also browses and re-drives. |
 | [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app to browse dead-letter topics, filter by reason, source and time, and re-drive the original bytes to approved topics, with an audit trail of who did what. Works with any DLQ whose records carry `__dlq.errors.*` source headers, including share group (Queues for Kafka) DLQs. |
 
@@ -18,7 +18,7 @@ samples or XSD), register it, and add a few lines to [`routes.yaml`](examples/ro
 
 The Gx DLQ Manager in the [demo](#quick-start): a failed record found, inspected, re-driven and audited (105 s):
 
-![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the unchanged copy is back on the XML topic, fails again and lands as a new DLQ record, the first one shows Re-drives 1, and every action shows in History and in the graxa.dlq-audit topic](docs/graxa-dlq-demo.gif)
+![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the unchanged copy is back on the XML topic, fails again and lands as a new DLQ record, the first one shows Re-drives 1, History shows the latest action per DLQ record, and the graxa.dlq-audit topic records each one](docs/graxa-dlq-demo.gif)
 
 ## Documentation
 
@@ -34,7 +34,7 @@ The Gx DLQ Manager in the [demo](#quick-start): a failed record found, inspected
 | Browse, re-drive, archive and audit DLQ messages | [graxa-dlq/README.md](graxa-dlq/README.md) |
 | Re-drive a share group's (Queues for Kafka) dead-letter queue | [queues-for-kafka/README.md](queues-for-kafka/README.md) (a separate demo) |
 | Sign people in and out of the Gx DLQ Manager (OIDC via a login proxy) | [graxa-dlq README · Authentication](graxa-dlq/README.md#authentication) |
-| Connect either app to a secured Kafka or Schema Registry | [docs/connecting.md](docs/connecting.md) |
+| Connect either app to a secured Kafka, and graxa-convert to Schema Registry | [docs/connecting.md](docs/connecting.md) |
 | Install on Kubernetes or OpenShift with Helm (login proxy, Ingress or Route included) | [charts/graxa/README.md](charts/graxa/README.md) |
 | Get editor completion and validation for routes | [graxa-convert/routes.schema.json](graxa-convert/routes.schema.json) (JSON Schema) |
 
@@ -177,8 +177,9 @@ samples before anything touches a cluster. A quick tour of all three:
 
 ## Connecting to your cluster
 
-Both apps pass Kafka and Schema Registry client properties to the clients **unchanged**, so
-every mechanism they support works, on Confluent Platform, Confluent Cloud or Apache Kafka.
+Both apps pass your Kafka client properties (and graxa-convert its Schema Registry properties)
+to the clients, applying their own processing settings, so every authentication mechanism the
+clients support works, on Confluent Platform, Confluent Cloud or Apache Kafka.
 Settings, secrets and examples for each mechanism: [docs/connecting.md](docs/connecting.md).
 
 People sign in to graxa-dlq through any OIDC provider (Keycloak, Entra ID, Okta, Google…)
@@ -219,13 +220,16 @@ graxa-convert/   the converter (Kafka Streams) and its offline tools (scripts/)
 graxa-dlq/       the Gx DLQ Manager (Spring Boot + Vaadin)
 graxa-smt/       the Kafka Connect transform (SMT) and its plugin zip
 charts/graxa/    Helm chart for both apps
-docs/            connecting.md (client settings for both apps), logo, favicon, screenshots
+docs/            connecting.md (client settings for both apps), logo, favicon, diagrams, demo GIFs
 examples/        realistic example messages, XSDs, Avro schemas and routes; connect/ for the Connect demo
 deploy/          Kustomize base for graxa-convert
 queues-for-kafka/ the Queues for Kafka demo (share group DLQ and the Gx DLQ Manager), its own compose
 ```
 
-Build and test everything: `./gradlew test` (JDK 21).
+Build and run the unit tests: `./gradlew test` (JDK 21). `./gradlew check` also runs graxa-smt's
+Schema Registry tests, and `-PbrokerTest=true` the DLQ Manager's share group test, both against
+the Compose broker and Schema Registry (`docker compose up -d broker schema-registry`). The share
+group test finalizes `share.version=2` on that broker.
 
 ## Roadmap
 

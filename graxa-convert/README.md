@@ -233,14 +233,16 @@ for DLQ headers and framing). Set `GRAXA_PRODUCER_MAX_REQUEST_SIZE` in bytes to 
 
 Fix the cause first. [graxa-dlq](../graxa-dlq/README.md) lets you select committed DLQ
 records and re-send their unchanged key and value to the input topic. It removes the old
-error headers and adds none; History and the audit topic record each re-drive. If the XML itself needs correcting, the producer must send a corrected
-message. To enable re-drive, list the XML input topics in its `dlqs[].allowed-targets` and
-give its principal Write on them.
+error headers and adds none; the audit topic records each re-drive, and History shows the latest
+action per DLQ record. If the XML
+itself needs correcting, the producer must send a corrected message. To enable re-drive, list
+the XML input topics in its `dlqs[].allowed-targets` and give its principal Write on them.
 
 ## Connecting and settings
 
 Kafka and Schema Registry settings come from `GRAXA_KAFKA_*` / `GRAXA_SR_*` variables or
-properties files, passed to the clients unchanged: every mechanism they support works. Examples
+properties files. The app passes them to the clients, applying its own processing
+settings, so every authentication mechanism they support works. Examples
 for SASL/PLAIN, SCRAM, OAuth, mTLS and Confluent Cloud: [docs/connecting.md](../docs/connecting.md).
 
 ### Other settings

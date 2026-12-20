@@ -8,9 +8,11 @@ for invalid source data, ask the producer to send corrected data.
 
 It was built for [graxa-convert](../graxa-convert/README.md)'s dead-letter queue, but the
 header prefixes, reason codes and value format are configured per DLQ, so it can manage
-any DLQ whose records carry the source topic, partition and offset in headers.
+any DLQ whose records carry the source topic, partition and offset in headers, such as
+Kafka Connect's and those of [Kafka share groups](#share-group-dlqs-queues-for-kafka)
+(Queues for Kafka).
 
-![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the unchanged copy is back on the XML topic, fails again and lands as a new DLQ record, the first one shows Re-drives 1, and every action shows in History and in the graxa.dlq-audit topic](../docs/graxa-dlq-demo.gif)
+![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq with reason headers; the Gx DLQ Manager filters by reason and source, opens the record (error, original XML, headers) and re-drives it; the unchanged copy is back on the XML topic, fails again and lands as a new DLQ record, the first one shows Re-drives 1, History shows the latest action per DLQ record, and the graxa.dlq-audit topic records each one](../docs/graxa-dlq-demo.gif)
 
 How a failed message reaches the DLQ and comes back:
 
@@ -20,11 +22,11 @@ How a failed message reaches the DLQ and comes back:
 
 | Term | Meaning |
 |---|---|
-| Source | The topic, partition and offset a DLQ record came from, read from its `__dlq.errors.*` headers |
-| Re-drive | Send a DLQ record's key and value, unchanged, back to its source topic |
+| Source | The topic, partition and offset a DLQ record came from, read from its source headers (`__dlq.errors.*` by default) |
+| Re-drive | Send a DLQ record's key and value, unchanged, back to its source topic. For a share group DLQ, the original record read from the source topic. |
 | Archive | Mark a DLQ record as handled, with an optional note. Archived records cannot be re-driven until unarchived. |
 | Pending | Not archived and ready to re-drive: not re-driven and not blocked. With re-drive off, simply neither archived nor re-driven. |
-| Blocked | Cannot be re-driven: no source header, a source outside the allow-list, a missing topic or no Write access |
+| Blocked | Cannot be re-driven now; the status says why ([every cause](#filters-and-searching)) |
 | Re-drives | How many times this exact DLQ record was re-driven |
 | Deliveries | `__dlq.errors.delivery.count`: deliveries of the one failed record before it was dead-lettered |
 | Audit topic | `graxa.dlq-audit`: every re-drive and archive, with who and when. The app keeps no other state. |
@@ -39,7 +41,8 @@ How a failed message reaches the DLQ and comes back:
 | Know exactly what a re-drive sends | [Browsing and re-drive](#browsing-and-re-drive) |
 | Understand Deliveries and Re-drives | [Deliveries and Re-drives](#deliveries-and-re-drives) |
 | Fix a graxa-convert failure | [Fixing a failed graxa-convert message](#fixing-a-failed-graxa-convert-message) |
-| Use it with another DLQ, such as a share group's | [Which headers the app reads](#which-headers-the-app-reads) |
+| Re-drive a share group's (Queues for Kafka) DLQ | [Share group DLQs](#share-group-dlqs-queues-for-kafka) |
+| Use it with another DLQ, such as Kafka Connect's | [Which headers the app reads](#which-headers-the-app-reads) |
 | Configure, build or deploy it | [Configuration](#configuration), [Building the image](#building-the-image), [Deploying](#deploying) |
 
 ## Quick start
@@ -175,7 +178,8 @@ no login, so leave it unset there.
 ### The app towards Kafka
 
 Kafka client settings come from `GRAXA_KAFKA_*` variables or a properties file named by
-`GRAXA_KAFKA_CONFIG_FILE`, passed to the client unchanged: every mechanism it supports works.
+`GRAXA_KAFKA_CONFIG_FILE`. The app passes them to the client, applying its own settings below, so
+every authentication mechanism it supports works.
 Examples for SASL/PLAIN, SCRAM, OAuth, mTLS and Confluent Cloud, and how to keep secrets in
 config providers: [docs/connecting.md](../docs/connecting.md). No Schema Registry settings are
 needed.
@@ -202,8 +206,9 @@ Update the ACLs and configuration together when a route changes.
 Only graxa-dlq should be able to write the audit topic: other principals with Write on a
 wildcard could forge history.
 
-**Only the dead-letter writer may write a DLQ topic**: graxa-convert's principal, or Kafka
-itself for a share group DLQ. The app trusts `__dlq.errors.topic` to say where a message came
+**Only the dead-letter writer may write a DLQ topic**: graxa-convert's principal, the Connect
+worker's for a Connect DLQ, or Kafka itself for a share group DLQ. The app trusts the source
+headers (such as `__dlq.errors.topic`) to say where a message came
 from and cannot check it: the source record may be long gone (retention, compaction), and a
 made-up record can name any real offset. Anyone else with Write on a DLQ could plant a
 message there and have an operator re-drive it into an allowed input topic. Grant Write on
@@ -224,7 +229,8 @@ kafka-acls --bootstrap-server "$B" --command-config admin.properties --add --all
 ```
 
 To allow re-drive to another topic, add it to the DLQ's `allowed-targets` **and** give the
-app Write on it. The page shows **No write access** until both are in place.
+app Write on it (and Read, for a share group DLQ). Until then the page shows **Not allowed**
+(not in the list) or **No write access** / **No read access** (missing ACL).
 
 ## Using the screens
 
@@ -258,7 +264,8 @@ app Write on it. The page shows **No write access** until both are in place.
   starts at `ui.default-range`.
 - **Status** defaults to **All**. **Pending** excludes archived, re-driven and blocked rows.
   **Blocked** includes missing source headers, sources outside the allow-list, missing
-  topics and denied writes. **Archived**, **Re-driven** and **Blocked** may overlap. Status
+  topics and denied writes, and for a share group DLQ invalid source references, denied reads
+  and expired originals. **Archived**, **Re-driven** and **Blocked** may overlap. Status
   follows the selection box, and is applied during scanning alongside Reason, so the scan
   limit still applies even if no rows match.
 - Changing a dropdown or completing a date and time searches from the first page. Set dates
@@ -330,7 +337,7 @@ grouped headers as text.
 ### Archive and re-drive
 
 Confirmation and result dialogs identify each message by key, DLQ topic, partition and
-offset. **Select all on page** includes greyed-out blocked rows. Archive, Unarchive and
+offset; a share group DLQ record without a key shows its valid source in place of the key. **Select all on page** includes greyed-out blocked rows. Archive, Unarchive and
 Re-drive are also available in the message drawer, and all use the same page-size limit.
 
 - **Archive** counts all selected rows. Confirm with an optional plain-text note of up to
@@ -407,15 +414,19 @@ actions are disabled for every DLQ. The results distinguish skipped records from
 transaction failures. Eligible records and their audit entries share one
 transaction. A failed send, including a late authorization denial, aborts it.
 
-The destination is the source input topic recorded in the error headers, subject
+The destination is the source input topic recorded in the source headers, subject
 to the configured allow-list. The key and value bytes are unchanged: the app never
 decodes them, so Avro, Protobuf or JSON Schema records (with their Schema Registry
 framing), plain JSON, text or any other bytes go back exactly as they were, and it needs
-no Schema Registry access. A message without the `__dlq.errors.topic` header shows
-**Unknown source** and cannot be re-driven: nothing says which topic it came from. Kafka selects
+no Schema Registry access. A message without the source `topic` header (`__dlq.errors.topic`
+by default) shows **Unknown source** and cannot be re-driven: nothing says which topic it came
+from. A share group DLQ needs exactly one valid source `topic`, `partition` and `offset`
+header, and shows **Invalid source** otherwise, including a missing topic header. Kafka selects
 the partition. The timestamp is the current time. The app keeps producer headers and
 removes the source and error headers (`source-header-prefix`, `error-header-prefix`). It adds
-no headers of its own: who re-drove what, and when, is in History and the audit topic.
+no headers of its own: who re-drove what, and when, is in History and the audit topic. For a
+share group DLQ the key, value and headers come from the original in the source topic
+([Share group DLQs](#share-group-dlqs-queues-for-kafka)).
 
 ### Deliveries and Re-drives
 
@@ -453,6 +464,51 @@ Good to know:
 - **The Reason filter** lists `dlqs[].reasons` from the config. When graxa-convert gets a new
   reason code, add it there.
 
+## Share group DLQs (Queues for Kafka)
+
+A share group (Queues for Kafka, KIP-932) can send the records its consumers reject, or that
+fail their final delivery, to a dead-letter queue (KIP-1191). Configure the DLQ with a topic, an
+allow-list and `share-group: true`:
+
+```yaml
+graxa-dlq:
+  dlqs:
+    - topic: dlq.orders
+      allowed-targets: [orders]
+      share-group: true
+```
+
+The broker writes six UTF-8 headers to each record it dead-letters: `__dlq.errors.topic`,
+`partition` and `offset` (the record that failed), `group`, `delivery.count` and `message`.
+It drops the original's headers, and copies its key and value only with
+`errors.deadletterqueue.copy.record.enable=true`. So with `share-group: true` the app shows and
+re-drives the **original**, read from the source topic at that offset, and needs Read on each
+allowed target as well as Write ([Kafka permissions](#kafka-permissions)). A record with an
+invalid source reference, no Read access or an expired original is shown with the reason and
+skipped by a re-drive. An original that is gone although its offset is still retained (for
+example compacted away) looks eligible until the re-drive reads it: then it is skipped as not
+found, and an error while reading gives **Failed**.
+
+The **Reason** column shows the broker's `__dlq.errors.message` (`Offset rejected by client.` or
+`Offset delivery count exceeded the threshold.`). List those two in `reasons` to filter on them;
+with no `reasons` the Reason filter is hidden. The message details show the share group and its
+delivery count. The broker writes the DLQ record without the original's key (unless it copies the
+record), so the grid hides **Key** and **Key contains**: **Source** names each original, and the
+confirmation and result dialogs show a keyless record's valid source next to its DLQ position. The message details show the
+original's key, and History shows it once the record is re-driven (an entry for a header-only
+record that was only archived has no key).
+
+Things to know about share group DLQs:
+
+- **Originals expire with the source topic.** Once retention has removed the original from the
+  source topic, its DLQ record can no longer be re-driven, even if the broker copied the value.
+- **Rare duplicates.** The broker may write the same failure to the DLQ twice (KIP-1191). Both
+  records show the same original; re-drive one and archive the other.
+
+Try it: [queues-for-kafka/](../queues-for-kafka/README.md) runs a share group with a DLQ and this
+app in Docker; its [Notes](../queues-for-kafka/README.md#notes) list the broker and group settings
+a share group DLQ needs.
+
 ## Audit and history
 
 The audit topic (`graxa.dlq-audit` by default) needs one
@@ -486,8 +542,7 @@ write only to the existing audit topic and require no additional ACLs. Each
 action logs the user, count and DLQ offsets without the message or note.
 Unarchive clears the archive fields and keeps re-drive details. Archiving keeps
 earlier re-drive details. The server also refuses to re-drive an archived record
-(`Archived: unarchive it before re-driving`), even if the page is stale. History keeps one row per record, so a later
-action replaces the previous action shown there.
+(`Archived: unarchive it before re-driving`), even if the page is stale.
 
 Every minute (`access.refresh-interval`, in the background, once for the whole app), the app checks the configured
 topics and requests the earliest retained offsets for DLQs and targets in one batch. History compares each offset
@@ -505,7 +560,8 @@ environment variables using Spring's relaxed names (`GRAXA_DLQ_UI_PAGE_SIZE=50`,
 connection settings never go in this file ([The app towards Kafka](#the-app-towards-kafka)).
 
 Each DLQ has its own header prefixes, reasons, display format and allowed input
-topics ([Which headers the app reads](#which-headers-the-app-reads)). Keep the allow-list equal to the `from` topics of the converter's `routes.yaml`.
+topics ([Which headers the app reads](#which-headers-the-app-reads)). For graxa-convert's DLQ,
+keep the allow-list equal to the `from` topics of its `routes.yaml`.
 An empty list permits no re-drives. The audit topic, DLQs and allowed targets must be
 disjoint. Selection covers one page per action (`ui.page-size`).
 
@@ -513,48 +569,16 @@ disjoint. Selection covers one page per action (`ui.page-size`).
 
 | Setting | Default | Headers | Needed |
 | --- | --- | --- | --- |
-| `source-header-prefix` | `__dlq.errors.` | `topic`, `partition`, `offset`: where the record came from and where a re-drive goes; `group` and `delivery.count` shown in the message details; `message`, the Reason when there is no `reason` header and the error text when there is no `exception.message` | `topic` |
+| `source-header-prefix` | `__dlq.errors.` | `topic`, `partition`, `offset`: where the record came from and where a re-drive goes; `group` and `delivery.count` shown in the message details; `message`, the Reason when there is no `reason` header and the error text when there is no `exception.message` | `topic`; a share group DLQ also `partition` and `offset` |
 | `error-header-prefix` | none | `reason`, `target.topic`, `original.timestamp` (graxa-convert); `exception.message`, `exception.stacktrace` (Kafka Connect) | no |
 | `reasons` | empty | values of the **Reason** filter | no |
 
-The source names are those of Kafka's share group dead-letter queues (Queues for Kafka),
-which graxa-convert also writes. So the app can manage a share group DLQ, whose
-records carry nothing else, with a topic, an allow-list and `share-group: true`:
-
-```yaml
-graxa-dlq:
-  dlqs:
-    - topic: dlq.orders
-      allowed-targets: [orders]
-      share-group: true
-```
-
-The broker writes six UTF-8 headers to each record it dead-letters: `__dlq.errors.topic`,
-`partition` and `offset` (the record that failed), `group`, `delivery.count` and `message`.
-It drops the original's headers, and copies its key and value only with
-`errors.deadletterqueue.copy.record.enable=true`. So with `share-group: true` the app shows and
-re-drives the **original**, read from the source topic at `__dlq.errors.topic`, `partition` and
-`offset`, and needs Read on each allowed target as well as Write. A record whose original can't
-be read (an invalid source reference, no Read access, expired by retention or not found) is
-shown with the reason and skipped by a re-drive.
-
-The **Reason** column shows the broker's `__dlq.errors.message` (`Offset rejected by client.` or
-`Offset delivery count exceeded the threshold.`). List those two in `reasons` to filter on them;
-with no `reasons` the Reason filter is hidden. The message details show the share group and its
-delivery count. The broker writes the DLQ record without the original's key (unless it copies the
-record), so the grid hides **Key** and **Key contains**: **Source** names each original, and so do
-the confirmation and result dialogs. The message details show the original's key, and History
-shows it once the record is re-driven (an entry for a header-only record that was only archived
-has no key).
-
-Things to know about share group DLQs:
-
-- **Originals expire with the source topic.** Once retention has removed the original from the
-  source topic, its DLQ record can no longer be re-driven, even if the broker copied the value.
-- **Rare duplicates.** The broker may write the same failure to the DLQ twice (KIP-1191). Both
-  records show the same original; re-drive one and archive the other.
-- **Try it:** [queues-for-kafka/](../queues-for-kafka/README.md) runs a share group with a DLQ and
-  this app in Docker.
+The source names are those of Kafka's share group dead-letter queues, which graxa-convert
+also writes: see [Share group DLQs (Queues for Kafka)](#share-group-dlqs-queues-for-kafka). For
+Kafka Connect's DLQ, set both prefixes to `__connect.errors.`, as the `connect.dlq` entry in
+[scripts/application-local.yaml](scripts/application-local.yaml) does, and enable
+`errors.deadletterqueue.context.headers.enable` on the connector, as
+[http-logistics.json](../examples/connect/connectors/http-logistics.json) does.
 
 ### Limits in the supplied configuration
 
