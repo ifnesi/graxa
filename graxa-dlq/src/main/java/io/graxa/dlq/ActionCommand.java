@@ -11,7 +11,7 @@ import java.util.*;
 import static io.graxa.dlq.DlqMessage.Location;
 
 /**
- * {@code graxa-dlq.sh redrive} and {@code archive}: the web UI's actions on the DLQ records named by
+ * {@code graxa-dlq.sh redrive}, {@code archive} and {@code unarchive}: the web UI's actions on the DLQ records named by
  * {@code --offsets}, through {@link RedriveService}. A dry run unless {@code --execute}.
  */
 final class ActionCommand {
@@ -27,10 +27,13 @@ final class ActionCommand {
             """, CliSession.runner(ActionCommand::redrive));
 
     static final Cli.Command ARCHIVE = new Cli.Command("archive",
-            "Archive DLQ records, or unarchive them with --undo, as the web UI does. A dry run unless --execute.", ACT + """
+            "Archive DLQ records, as the web UI does. A dry run unless --execute.", ACT + """
               --note <text>              why (up to ui.archive-note-limit characters)
-              --undo                     unarchive instead
             """, CliSession.runner(ActionCommand::archive));
+
+    static final Cli.Command UNARCHIVE = new Cli.Command("unarchive",
+            "Unarchive DLQ records (re-drive details are kept), as the web UI does. A dry run unless --execute.", ACT,
+            CliSession.runner(ActionCommand::unarchive));
 
     private ActionCommand() {}
 
@@ -39,19 +42,28 @@ final class ActionCommand {
     }
 
     static int archive(CliSession session, Cli.Options options, PrintStream out, PrintStream err) {
-        return run(session, options, options.flag("undo") ? Action.UNARCHIVE : Action.ARCHIVE, out, err);
+        return run(session, options, Action.ARCHIVE, out, err);
+    }
+
+    static int unarchive(CliSession session, Cli.Options options, PrintStream out, PrintStream err) {
+        return run(session, options, Action.UNARCHIVE, out, err);
     }
 
     private static int run(CliSession session, Cli.Options options, Action action, PrintStream out, PrintStream err) {
         var offsets = offsets(options.value("offsets"));
         boolean execute = options.flag("execute"), again = options.flag("again");
         String note = options.value("note");
-        if (note != null && action == Action.UNARCHIVE) throw new Cli.UsageException("--note cannot be combined with --undo");
         if (execute && options.value("config") == null)
             throw new Cli.UsageException("--execute needs --config: the web app's application.yaml, so every writer"
                     + " to the audit uses its transactional ID");
-        String user = Objects.requireNonNullElse(options.value("user"), "cli:" + System.getProperty("user.name"));
-        if (user.isBlank()) throw new Cli.UsageException("--user: a name");
+        String user = options.value("user");
+        if (user == null && execute) {   // a dry run records no one
+            String os = System.getProperty("user.name");   // "?" in a container whose user has no name
+            if (os == null || os.isBlank() || os.equals("?"))
+                throw new Cli.UsageException("--execute needs --user here: the OS user has no name");
+            user = "cli:" + os;
+        }
+        if (user != null && user.isBlank()) throw new Cli.UsageException("--user: a name");
         var service = session.redrive();
         String topic = session.dlq.topic();
 

@@ -31,7 +31,8 @@ class CliTest {
 
     @Test void helpGoesToStdoutAndMistakesExitTwoOnStderr() {
         assertThat(run("--help")).isEqualTo(Cli.OK);
-        assertThat(out.toString(UTF_8)).startsWith("Usage: graxa-dlq.sh <command>");
+        assertThat(out.toString(UTF_8)).startsWith("Gx DLQ Manager " + Cli.version() + ", command line\n\nUsage: graxa-dlq.sh <command>");
+        assertThat(Cli.version()).matches("v\\d+\\.\\d+\\.\\d+.*");
         assertThat(run()).isEqualTo(Cli.USAGE);
         assertThat(run("nope")).isEqualTo(Cli.USAGE);
         assertThat(err.toString(UTF_8)).contains("Unknown command: nope");

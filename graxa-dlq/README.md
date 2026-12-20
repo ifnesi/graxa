@@ -43,6 +43,7 @@ How a failed message reaches the DLQ and comes back:
 | Fix a graxa-convert failure | [Fixing a failed graxa-convert message](#fixing-a-failed-graxa-convert-message) |
 | Re-drive a share group's (Queues for Kafka) DLQ | [Share group DLQs](#share-group-dlqs-queues-for-kafka) |
 | Use it with another DLQ, such as Kafka Connect's | [Which headers the app reads](#which-headers-the-app-reads) |
+| Work from a shell, a script or CI | [Command line](#command-line) |
 | Configure, build or deploy it | [Configuration](#configuration), [Building the image](#building-the-image), [Deploying](#deploying) |
 
 ## Quick start
@@ -206,8 +207,9 @@ Update the ACLs and configuration together when a route changes.
 | Transactional ID prefix (`graxa-dlq` by default) | Write and Describe |
 | Cluster | IdempotentWrite |
 
-Only graxa-dlq should be able to write the audit topic: other principals with Write on a
-wildcard could forge history.
+Only graxa-dlq, and the people allowed to run [`graxa-dlq.sh`](#command-line) `redrive`,
+`archive` or `unarchive` with `--execute`, should be able to write the audit topic: other principals with Write
+on a wildcard could forge history.
 
 **Only the dead-letter writer may write a DLQ topic**: graxa-convert's principal, the Connect
 worker's for a Connect DLQ, or Kafka itself for a share group DLQ. The app trusts the source
@@ -552,6 +554,73 @@ topics and requests the earliest retained offsets for DLQs and targets in one ba
 with its partition's cached floor, without reading target messages. Below the
 floor means expired. A missing floor or a target removed from the allow-list
 means no access. Availability is an estimate until the next refresh.
+
+## Command line
+
+`graxa-dlq.sh` does what the page does from a shell, a script or a CI job: list messages and
+History, re-drive, archive and unarchive. It runs the app's own code from the same jar (no web
+server, no login proxy), and Kafka's authentication and ACLs are its only access control.
+
+![Gx DLQ Manager command line demo: graxa-dlq.sh --help lists five commands; in the Queues for Kafka demo a chef rejects one order and releases another until the delivery limit, so the broker dead-letters both; messages lists both DLQ records with the broker's reason and the web UI's status, then filters them by reason; redrive is a dry run; archive marks one record with a note, as alice; redrive --execute re-drives the other and skips the archived one; the chef gets the order again; history shows the archive and the re-drive, who did them and where Kafka wrote the copy](../docs/qfk-cli-demo.gif)
+
+```bash
+graxa-dlq.sh <command> [options]    # scripts/graxa-dlq.sh here; on PATH in the image
+graxa-dlq.sh <command> --help       # the command's options
+```
+
+| Command | What it does |
+| --- | --- |
+| `messages` | A DLQ's records in time order, with the page's status, reason, source and re-drives. Filters: `--last 15m` or `--from` / `--to`, `--status pending\|archived\|redriven\|blocked`, `--reason`, `--source-topic`, `--key` (not for a share group DLQ); `--max` |
+| `history` | The latest action per DLQ record, newest first. Filters: the time window, `--user`, `--target-topic`, `--action redrive\|archive\|unarchive`; `--max` |
+| `redrive` | Re-drives the records named by `--offsets 0:12,0:15` (find them with `messages`); `--again` includes records re-driven before |
+| `archive` | Archives the records named by `--offsets`, with an optional `--note` |
+| `unarchive` | Unarchives the records named by `--offsets`: clears the archive flag and note, keeps the re-drive details |
+
+- **A dry run by default.** `redrive`, `archive` and `unarchive` print what they would do to each record, and
+  why one would be skipped, and write nothing. `--execute` acts, in batches of `ui.page-size`,
+  each one transaction. The first batch with a failed or unknown record ends the run, and the
+  records after it are listed as not attempted. Rerunning without `--again` skips the records
+  already re-driven, as long as their audit entries are retained; archived ones are always skipped.
+- **Output:** a table on stdout, or `--json` for JSON Lines. `messages --json` gives each record's
+  key, value and headers (UTF-8 text, else `base64:`), its status, the audit entry and, for a
+  share group DLQ, the original. Notes, warnings and the summary go to stderr.
+- **Kafka:** `--command-config <file>` (client properties, as for `GRAXA_KAFKA_CONFIG_FILE`),
+  else the `GRAXA_KAFKA_*` variables; `--bootstrap-server` overrides `bootstrap.servers`.
+- **Settings:** `--config <file>`, the web app's `application.yaml`, over the defaults;
+  `--dlq <topic>` when it configures several DLQs. Environment variables override both, as for
+  the app.
+- **Writing needs the app's settings.** `--execute` requires `--config`, so the command line
+  writes the app's audit topic with its `transactional-id`. Each writer fences the other before
+  it reads the audit ([The app towards Kafka](#the-app-towards-kafka)), so neither overwrites the
+  other; an action on the page at the same moment may fail once with "Another graxa-dlq writer
+  is active; retry".
+- **Who acted:** the audit and History show `cli:<OS user>`, or `--user <name>`. The name is not
+  checked. Where the OS user has no name (a container's), `--execute` needs `--user`.
+- **Permissions** are your Kafka principal's: `messages` needs Read on the DLQ and the audit topic,
+  `history` Read on the audit topic, and a dry run only Read. `--execute` also needs Write on the
+  audit topic and the transactional ID, and `redrive` the target ACLs the app needs
+  ([Kafka permissions](#kafka-permissions)). Whoever can write the audit topic can write
+  anything there, so grant that only to people trusted to act as the app.
+
+Exit codes: **0** done, including records skipped for another reason than a permission; **1** a
+record failed or its outcome is unknown (check `history` before acting again: `--again` could
+re-drive a copy that was already committed); **2** a usage or configuration error, or a record
+skipped or failed for a missing permission, in a dry run too; **3** Kafka unreachable or another
+failure.
+
+```bash
+export GRAXA_KAFKA_CONFIG_FILE=client.properties   # or --command-config client.properties
+graxa-dlq.sh messages --config app.yaml --status pending --last 1h
+graxa-dlq.sh redrive  --config app.yaml --offsets 0:12,0:15                       # dry run
+graxa-dlq.sh redrive  --config app.yaml --offsets 0:12,0:15 --execute --user alice
+graxa-dlq.sh archive  --config app.yaml --offsets 0:16 --note "sent twice" --execute
+graxa-dlq.sh unarchive --config app.yaml --offsets 0:16 --execute
+graxa-dlq.sh history  --config app.yaml --action redrive --json
+```
+
+In the Docker Compose demo, the app's container has it: `docker compose exec graxa-dlq
+graxa-dlq.sh messages --config /config/application.yaml --dlq graxa.dlq` (its configuration has
+two DLQs).
 
 ## Configuration
 

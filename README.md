@@ -32,6 +32,7 @@ The Gx DLQ Manager in the [demo](#quick-start): a failed record found, inspected
 | Know why a message landed in the DLQ and what to change | [CONFIG.md · DLQ reasons](graxa-convert/CONFIG.md#dlq-reasons) |
 | Convert XML inside a Kafka Connect connector (source or sink) | [graxa-smt/README.md](graxa-smt/README.md) |
 | Browse, re-drive, archive and audit DLQ messages | [graxa-dlq/README.md](graxa-dlq/README.md) |
+| Do the same from a shell, a script or CI | [graxa-dlq README · Command line](graxa-dlq/README.md#command-line) |
 | Re-drive a share group's (Queues for Kafka) dead-letter queue | [queues-for-kafka/README.md](queues-for-kafka/README.md) (a separate demo) |
 | Sign people in and out of the Gx DLQ Manager (OIDC via a login proxy) | [graxa-dlq README · Authentication](graxa-dlq/README.md#authentication) |
 | Connect either app to a secured Kafka, and graxa-convert to Schema Registry | [docs/connecting.md](docs/connecting.md) |
@@ -199,6 +200,9 @@ no login: it uses a fixed user, `local-tester`.
     -f charts/graxa/examples/oidc-ingress.yaml --set-file convert.routes=my-routes.yaml
   ```
 
+- **Command line**: `graxa-dlq.sh` lists, re-drives and archives DLQ messages from a shell or a
+  CI job, with the Gx DLQ Manager's own code and your Kafka credentials. It ships in the
+  `graxa-dlq` image, on `PATH`. See [graxa-dlq README · Command line](graxa-dlq/README.md#command-line).
 - **Kustomize**: a plain base for graxa-convert in [`deploy/k8s/graxa-convert`](deploy/k8s/graxa-convert).
 - **Docker Compose**: [`docker-compose.yml`](docker-compose.yml) (local test against Confluent Platform).
 - **Images**: `ghcr.io/ifnesi/graxa-convert` and `ghcr.io/ifnesi/graxa-dlq` (linux/amd64 and arm64),

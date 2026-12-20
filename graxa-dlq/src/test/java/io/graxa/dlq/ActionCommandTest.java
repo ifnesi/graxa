@@ -35,7 +35,8 @@ class ActionCommandTest {
         var stdout = new PrintStream(out, true, UTF_8);
         var stderr = new PrintStream(err, true, UTF_8);
         return command == ActionCommand.REDRIVE ? ActionCommand.redrive(session, options, stdout, stderr)
-                : ActionCommand.archive(session, options, stdout, stderr);
+                : command == ActionCommand.ARCHIVE ? ActionCommand.archive(session, options, stdout, stderr)
+                : ActionCommand.unarchive(session, options, stdout, stderr);
     }
 
     private static Location at(long offset) { return new Location(0, offset); }
@@ -56,10 +57,9 @@ class ActionCommandTest {
 
     @Test void executeStopsAtTheFirstFailedBatchAndSaysWhatWasNotAttempted() {
         var failed = new Result(Outcome.FAILED, "Re-drive failed (KafkaException)", Kind.ERROR);
-        when(redrive.redrive("dead", List.of(at(1), at(2)), false, "cli:" + System.getProperty("user.name")))
-                .thenReturn(Map.of(at(1), OK, at(2), OK));
+        when(redrive.redrive("dead", List.of(at(1), at(2)), false, "ops")).thenReturn(Map.of(at(1), OK, at(2), OK));
         when(redrive.redrive(eq("dead"), eq(List.of(at(3), at(4))), eq(false), any())).thenReturn(Map.of(at(3), failed, at(4), failed));
-        assertThat(run(ActionCommand.REDRIVE, "--offsets", "0:1,0:2,0:3,0:4,0:5", "--execute", "--config", "app.yaml"))
+        assertThat(run(ActionCommand.REDRIVE, "--offsets", "0:1,0:2,0:3,0:4,0:5", "--user", "ops", "--execute", "--config", "app.yaml"))
                 .isEqualTo(Cli.FAILED);
         assertThat(out.toString(UTF_8)).contains("0:3               failed         Re-drive failed (KafkaException)",
                 "0:5               not attempted  -");
@@ -94,12 +94,12 @@ class ActionCommandTest {
 
         err.reset();
         when(redrive.preview(Action.UNARCHIVE, "dead", List.of(at(1)), false, null)).thenReturn(Map.of(at(1), OK));
-        assertThat(run(ActionCommand.ARCHIVE, "--offsets", "0:1", "--undo")).isEqualTo(Cli.OK);
+        assertThat(run(ActionCommand.UNARCHIVE, "--offsets", "0:1")).isEqualTo(Cli.OK);
         assertThat(err.toString(UTF_8)).isEqualTo("Dry run: 1 would unarchive. Add --execute to act.\n");
 
         err.reset();
         when(redrive.archive("dead", List.of(at(1)), false, "ops", null)).thenReturn(Map.of(at(1), OK));
-        assertThat(run(ActionCommand.ARCHIVE, "--offsets", "0:1", "--undo", "--user", "ops", "--execute", "--config", "app.yaml"))
+        assertThat(run(ActionCommand.UNARCHIVE, "--offsets", "0:1", "--user", "ops", "--execute", "--config", "app.yaml"))
                 .isEqualTo(Cli.OK);
         assertThat(err.toString(UTF_8)).isEqualTo("1 unarchived.\n");
         verify(redrive).archive("dead", List.of(at(1)), false, "ops", null);
@@ -124,10 +124,25 @@ class ActionCommandTest {
         when(redrive.preview(any(), any(), any(), anyBoolean(), any())).thenThrow(new IllegalArgumentException("Archive note exceeds 500 characters"));
         for (var wrong : List.of(new String[]{}, new String[]{"--offsets", "0:1,0:1"}, new String[]{"--offsets", "0:x"},
                 new String[]{"--offsets", "0:1,"}, new String[]{"--offsets", "-1:3"}, new String[]{"--offsets", "1"},
-                new String[]{"--offsets", "0:1", "--execute"}, new String[]{"--offsets", "0:1", "--undo", "--note", "n"},
+                new String[]{"--offsets", "0:1", "--execute"}, new String[]{"--offsets", "0:1", "--undo"},
                 new String[]{"--offsets", "0:1", "--user", " "}, new String[]{"--offsets", "0:1", "--note", "long"}))
             assertThatThrownBy(() -> run(ActionCommand.ARCHIVE, wrong)).as(String.join(" ", wrong)).isInstanceOf(Cli.UsageException.class);
+        var os = System.getProperty("user.name");
+        try {
+            System.setProperty("user.name", "carol");   // without --user, the audit names the OS user
+            doReturn(Map.of(at(1), OK)).when(redrive).redrive("dead", List.of(at(1)), false, "cli:carol");
+            assertThat(run(ActionCommand.REDRIVE, "--offsets", "0:1", "--execute", "--config", "app.yaml")).isEqualTo(Cli.OK);
+            System.setProperty("user.name", "?");   // a container user without a name
+            assertThatThrownBy(() -> run(ActionCommand.REDRIVE, "--offsets", "0:1", "--execute", "--config", "app.yaml"))
+                    .isInstanceOf(Cli.UsageException.class).hasMessage("--execute needs --user here: the OS user has no name");
+            doReturn(Map.of(at(1), OK)).when(redrive).preview(Action.REDRIVE, "dead", List.of(at(1)), false, null);
+            assertThat(run(ActionCommand.REDRIVE, "--offsets", "0:1")).isEqualTo(Cli.OK);   // a dry run needs no user
+        } finally {
+            System.setProperty("user.name", os);
+        }
         assertThatThrownBy(() -> run(ActionCommand.REDRIVE, "--offsets", "0:1", "--note", "n"))
+                .isInstanceOf(Cli.UsageException.class).hasMessage("Unknown option: --note");
+        assertThatThrownBy(() -> run(ActionCommand.UNARCHIVE, "--offsets", "0:1", "--note", "n"))
                 .isInstanceOf(Cli.UsageException.class).hasMessage("Unknown option: --note");
     }
 }

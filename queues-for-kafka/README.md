@@ -51,6 +51,28 @@ docker compose exec qfk-demo waiter         # terminal 3
 To stop, `docker compose down`. That also deletes every topic and the History: the broker keeps
 its data inside its container.
 
+## From the command line
+
+The same story with `graxa-dlq.sh`, the DLQ Manager's command line, which is on `PATH` in its
+container. It uses the app's code and configuration, so the page and History see what it does.
+
+![Gx DLQ Manager command line demo: graxa-dlq.sh --help lists five commands; Chef-1 rejects one order and releases another until the delivery limit, so the broker dead-letters both; messages lists both DLQ records with the broker's reason and the web UI's status, then filters them by reason; redrive is a dry run; archive marks one record with a note, as alice; redrive --execute re-drives the other and skips the archived one; Chef-1 gets the order again with delivery 1; history shows the archive and the re-drive, who did them and where Kafka wrote the copy](../docs/qfk-cli-demo.gif)
+
+After steps 1 to 3 above, in a fourth terminal in this folder:
+
+```bash
+docker compose exec qfk-dlq-manager bash   # or prefix each command with: docker compose exec qfk-dlq-manager
+export C=/config/application.yaml
+graxa-dlq.sh messages --config $C --last 15m          # both records, with their partition:offset
+graxa-dlq.sh redrive --config $C --offsets 0:0,0:1    # a dry run: what would happen
+graxa-dlq.sh archive --config $C --offsets 0:1 --note "kitchen closed" --user alice --execute
+graxa-dlq.sh redrive --config $C --offsets 0:0,0:1 --user alice --execute
+graxa-dlq.sh history --config $C
+```
+
+The container's user has no name, so `--execute` needs `--user`. Every command has `--help`;
+see [graxa-dlq README · Command line](../graxa-dlq/README.md#command-line).
+
 ## Notes
 
 - **Share groups need `share.version=2`** on the cluster for dead-letter queues; `qfk-setup`

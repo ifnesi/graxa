@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 
 import org.apache.kafka.common.errors.AuthorizationException;
 
+import java.io.IOException;
 import java.io.PrintStream;
 import java.time.*;
 import java.time.format.DateTimeParseException;
@@ -43,7 +44,7 @@ public final class Cli {
     }
 
     static final List<Command> COMMANDS = List.of(MessagesCommand.COMMAND, HistoryCommand.COMMAND,
-            ActionCommand.REDRIVE, ActionCommand.ARCHIVE);
+            ActionCommand.REDRIVE, ActionCommand.ARCHIVE, ActionCommand.UNARCHIVE);
 
     /** The time window options of a listing: see {@link Window}. */
     static final String WINDOW = """
@@ -111,7 +112,7 @@ public final class Cli {
     }
 
     static String usage() {
-        var text = new StringBuilder("""
+        var text = new StringBuilder("Gx DLQ Manager " + version() + ", command line\n\n").append("""
                 Usage: graxa-dlq.sh <command> [options]
 
                 Commands:
@@ -121,6 +122,19 @@ public final class Cli {
 
                 Run graxa-dlq.sh <command> --help for its options.
                 """).toString();
+    }
+
+    /** The jar's version (META-INF/build-info.properties, as the web UI shows it), else "dev". */
+    static String version() {
+        try (var in = Cli.class.getResourceAsStream("/META-INF/build-info.properties")) {
+            if (in == null) return "dev";
+            var build = new Properties();
+            build.load(in);
+            String version = build.getProperty("build.version");
+            return version == null ? "dev" : "v" + version;
+        } catch (IOException unreadable) {
+            return "dev";
+        }
     }
 
     static String usage(Command command) {

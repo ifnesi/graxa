@@ -203,9 +203,9 @@ class ShareGroupBrokerTest {
             int redrives;
             try {
                 assertThat(web.archive(dlqTopic, List.of(location), true, "web", "hold")).containsEntry(location, ok);
-                assertThat(cli(yaml, "redrive", "--offsets", offsets, "--again", "--execute")).contains("skipped", Statuses.ARCHIVED_BLOCK);
+                assertThat(cli(yaml, "redrive", "--offsets", offsets, "--again", "--user", "tester", "--execute")).contains("skipped", Statuses.ARCHIVED_BLOCK);
                 assertThat(web.archive(dlqTopic, List.of(location), false, "web", null)).containsEntry(location, ok);
-                assertThat(cli(yaml, "redrive", "--offsets", offsets, "--execute")).contains("re-driven");
+                assertThat(cli(yaml, "redrive", "--offsets", offsets, "--user", "tester", "--execute")).contains("re-driven");
                 assertThat(web.archive(dlqTopic, List.of(location), true, "web", "done")).containsEntry(location, ok);
                 var held = audit.find(dlqTopic, location.partition(), location.offset());
                 assertThat(held.archived()).isTrue();
@@ -222,7 +222,7 @@ class ShareGroupBrokerTest {
                     });
                     var redriving = both.submit(() -> {
                         start.await();
-                        return run(yaml, "redrive", "--offsets", offsets, "--again", "--execute", "--json");
+                        return run(yaml, "redrive", "--offsets", offsets, "--again", "--user", "tester", "--execute", "--json");
                     });
                     start.countDown();
                     byWeb = archiving.get();
