@@ -182,7 +182,7 @@ class RedriveService {
         var sends = eligible.stream().map(m -> producer.send(copy(m.message(), m.body(), now))).toList();
         var rows = new ArrayList<AuditRecord>();
         for (int i = 0; i < sends.size(); i++)
-            rows.add(eligible.get(i).previous().withRedrive(sends.get(i).get(), user, now));
+            rows.add(eligible.get(i).previous().withRedrive(sends.get(i).get(), eligible.get(i).body().key(), user, now));
         return rows;
     }
 

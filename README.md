@@ -32,6 +32,7 @@ The Gx DLQ Manager in the [demo](#quick-start): a failed record found, inspected
 | Know why a message landed in the DLQ and what to change | [CONFIG.md · DLQ reasons](graxa-convert/CONFIG.md#dlq-reasons) |
 | Convert XML inside a Kafka Connect connector (source or sink) | [graxa-smt/README.md](graxa-smt/README.md) |
 | Browse, re-drive, archive and audit DLQ messages | [graxa-dlq/README.md](graxa-dlq/README.md) |
+| Re-drive a share group's (Queues for Kafka) dead-letter queue | [queues-for-kafka/README.md](queues-for-kafka/README.md) (a separate demo) |
 | Sign people in and out of the Gx DLQ Manager (OIDC via a login proxy) | [graxa-dlq README · Authentication](graxa-dlq/README.md#authentication) |
 | Connect either app to a secured Kafka or Schema Registry | [docs/connecting.md](docs/connecting.md) |
 | Install on Kubernetes or OpenShift with Helm (login proxy, Ingress or Route included) | [charts/graxa/README.md](charts/graxa/README.md) |
@@ -119,6 +120,10 @@ feed, valid and deliberately broken alike, through both ways of converting it:
 Watch the topics in Control Center; browse and re-drive both DLQs in the Gx DLQ Manager. Pause the flow
 with `docker compose stop graxa-feeder` (`FEED_INTERVAL=1 docker compose up -d` changes the pace, in seconds); start
 from scratch with `docker compose down -v`, then `docker compose up -d --build`.
+
+**Queues for Kafka demo.** [queues-for-kafka/](queues-for-kafka/README.md) is a separate stack: a
+waiter and chefs on a Kafka share group, whose rejected orders land in the group's dead-letter
+queue, browsed and re-driven in the Gx DLQ Manager.
 
 ## Offline tools: from XML to a schema and routes
 
@@ -217,6 +222,7 @@ charts/graxa/    Helm chart for both apps
 docs/            connecting.md (client settings for both apps), logo, favicon, screenshots
 examples/        realistic example messages, XSDs, Avro schemas and routes; connect/ for the Connect demo
 deploy/          Kustomize base for graxa-convert
+queues-for-kafka/ the Queues for Kafka demo (share group DLQ and the Gx DLQ Manager), its own compose
 ```
 
 Build and test everything: `./gradlew test` (JDK 21).

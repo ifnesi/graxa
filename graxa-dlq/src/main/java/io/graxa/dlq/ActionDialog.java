@@ -23,6 +23,9 @@ abstract class ActionDialog extends Dialog {
 
     static String identify(DlqMessage message) {
         String key = DlqMessage.text(message.record().key());
+        var ref = message.dlq().shareGroup() ? message.sourceRef() : null;
+        // A header-only share group record: name the original it stands for.
+        if (key == null && ref != null) return ref + " · " + message.id();
         return (key == null ? "(no key)" : key.isEmpty() ? "(empty key)" : key) + " · " + message.id();
     }
 

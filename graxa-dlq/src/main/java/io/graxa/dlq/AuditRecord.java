@@ -48,8 +48,9 @@ public record AuditRecord(String dlqTopic, int dlqPartition, long dlqOffset, Str
                 archive ? Action.ARCHIVE : Action.UNARCHIVE, user, now);
     }
 
-    AuditRecord withRedrive(RecordMetadata target, String user, Instant now) {
-        return new AuditRecord(dlqTopic, dlqPartition, dlqOffset, key, reason,
+    /** {@code sentKey}: the key the re-drive sent, the original's for a share group DLQ. */
+    AuditRecord withRedrive(RecordMetadata target, byte[] sentKey, String user, Instant now) {
+        return new AuditRecord(dlqTopic, dlqPartition, dlqOffset, encodeKey(sentKey), reason,
                 target.topic(), target.partition(), target.offset(), Math.incrementExact(redrives), user, now,
                 archivedBy, archivedAt, archiveNote, Action.REDRIVE, user, now);
     }

@@ -852,7 +852,11 @@ class MainLayoutTest {
     @Test void shareGroupDrawerShowsTheOriginalOrWhyItCannot() {
         when(config.dlqs()).thenReturn(List.of(SHARE));
         reload();
+        assertThat(this.<DlqMessage>activeGrid().getColumnByKey("key").isVisible()).isFalse();
+        assertThat(find(app, TextField.class)).filteredOn(f -> "Key contains".equals(f.getLabel()))
+                .hasSize(1).allSatisfy(f -> assertThat(f.isVisible()).isFalse());
         var message = share(1, "input", 3);
+        assertThat(ActionDialog.identify(message)).isEqualTo("input · 0 · 3 · dead:0:1");
         when(browser.read("dead", message.location())).thenReturn(Optional.of(message));
         when(browser.originals(List.of(message))).thenReturn(Map.of(message.location(), original(3)));
         app.open(message.location(), null);

@@ -27,6 +27,8 @@ jobs:
             exit 1
           fi
       - run: ./gradlew --no-daemon check -PbrokerTest=true
+      - name: Validate the Queues for Kafka demo's compose file
+        run: docker compose -f queues-for-kafka/docker-compose.yml config --quiet
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

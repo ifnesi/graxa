@@ -1,0 +1,72 @@
+package io.graxa.qfk;
+
+import org.apache.kafka.clients.consumer.AcknowledgeType;
+import org.apache.kafka.clients.consumer.KafkaShareConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Scanner;
+
+/**
+ * A member of the chefs' share group: it takes one order at a time and asks you what to do with it.
+ * Run two chefs to see each order go to only one of them.
+ */
+public final class Chef {
+    private Chef() {}
+
+    /** Asks until the answer is A, R or E; null when the input ends. */
+    private static AcknowledgeType ask(Scanner input) {
+        while (true) {
+            System.out.print("[A]ccept, [R]eject or R[e]lease? ");
+            if (!input.hasNextLine()) return null;
+            switch (input.nextLine().trim().toUpperCase(Locale.ROOT)) {
+                case "A" -> { return AcknowledgeType.ACCEPT; }
+                case "R" -> { return AcknowledgeType.REJECT; }
+                case "E" -> { return AcknowledgeType.RELEASE; }
+                default -> System.out.println("Type A, R or E.");
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        String name = args.length > 0 ? args[0] : "Chef";
+        Map<String, Object> settings = Map.of(
+                "bootstrap.servers", Kitchen.bootstrap(),
+                "group.id", Kitchen.CHEFS,
+                "share.acknowledgement.mode", "explicit",
+                "max.poll.records", 1);
+        try (var consumer = new KafkaShareConsumer<>(settings, new StringDeserializer(), new StringDeserializer());
+             var input = new Scanner(System.in)) {
+            consumer.subscribe(List.of(Kitchen.ORDERS));
+            System.out.printf("%s takes orders from %s (share group %s).%n%n", name, Kitchen.ORDERS, Kitchen.CHEFS);
+            while (true) {
+                var records = consumer.poll(Duration.ofSeconds(1));
+                if (records.isEmpty()) continue;
+                // max.poll.records=1: one order per poll.
+                var order = records.iterator().next();
+                System.out.printf("%s got %s (partition %d, offset %d, delivery %d)%n", name, order.value(),
+                        order.partition(), order.offset(), order.deliveryCount().orElse((short) 0));
+                var answer = ask(input);
+                if (answer == null) return;
+                consumer.acknowledge(order, answer);
+                // A slow answer can outlive the record lock: the order then went back to the queue.
+                var errors = consumer.commitSync().values().stream().flatMap(Optional::stream).toList();
+                if (!errors.isEmpty()) {
+                    System.out.printf("Not saved: %s. If the lock expired, the order is back in the queue.%n%n",
+                            errors.getFirst().getMessage());
+                    continue;
+                }
+                System.out.println(switch (answer) {
+                    case REJECT -> "Rejected: the broker sends it to the dead-letter queue.";
+                    case RELEASE -> "Released: back in the queue for any chef (the broker dead-letters it at the delivery limit).";
+                    default -> "Accepted: being prepared.";
+                });
+                System.out.println();
+            }
+        }
+    }
+}

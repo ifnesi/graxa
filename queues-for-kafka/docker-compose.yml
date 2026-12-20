@@ -1,0 +1,91 @@
+# Queues for Kafka (share groups, KIP-932) with a dead-letter queue (KIP-1191) and the Gx DLQ Manager.
+# From this folder: docker compose up -d --build. Walkthrough: README.md. Stop and delete everything: docker compose down.
+name: graxa-qfk
+
+services:
+  qfk-broker:
+    image: confluentinc/cp-server:${CP_VERSION:-8.4.0}
+    hostname: qfk-broker
+    container_name: qfk-broker
+    ports:
+      - "9192:9192"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@qfk-broker:29093'
+      KAFKA_LISTENERS: 'PLAINTEXT://qfk-broker:29092,CONTROLLER://qfk-broker:29093,PLAINTEXT_HOST://0.0.0.0:9192'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://qfk-broker:29092,PLAINTEXT_HOST://localhost:9192'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_LOG_DIRS: '/tmp/kraft-combined-logs'
+      CLUSTER_ID: 'cWZrLWRlbW8tY2x1c3Rlcg'
+      # One broker: every internal topic with one replica, including the share group state.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_CONFLUENT_LICENSE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_CONFLUENT_BALANCER_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      CONFLUENT_METRICS_ENABLE: 'false'
+      # qfk-setup creates every topic.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "qfk-broker:29092", "--list"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  # One-shot: share groups on, the topics, and the chefs' group with its dead-letter queue.
+  qfk-setup:
+    image: confluentinc/cp-server:${CP_VERSION:-8.4.0}
+    container_name: qfk-setup
+    depends_on:
+      qfk-broker:
+        condition: service_healthy
+    entrypoint: ["bash", "-ec"]
+    command:
+      - |
+        b=qfk-broker:29092
+        kafka-features --bootstrap-server $$b upgrade --feature share.version=2
+        create() { kafka-topics --bootstrap-server $$b --create --if-not-exists --replication-factor 1 "$$@"; }
+        create --topic qfk.orders --partitions 3
+        # The broker writes a share group's DLQ only to a topic named dlq.* that allows it.
+        create --topic dlq.qfk.orders --partitions 1 --config errors.deadletterqueue.group.enable=true
+        create --topic qfk.dlq-audit --partitions 1 --config cleanup.policy=compact,delete --config retention.ms=1209600000
+        kafka-configs --bootstrap-server $$b --alter --entity-type groups --entity-name qfk-chefs --add-config \
+          errors.deadletterqueue.topic.name=dlq.qfk.orders,share.delivery.count.limit=3,share.auto.offset.reset=earliest,share.isolation.level=read_committed,share.record.lock.duration.ms=60000
+
+  # The waiter and chef CLI: docker compose exec qfk-demo waiter / chef <name>.
+  qfk-demo:
+    build: ./demo
+    image: graxa-qfk-demo:local
+    container_name: qfk-demo
+    depends_on:
+      qfk-setup:
+        condition: service_completed_successfully
+    environment:
+      BOOTSTRAP: qfk-broker:29092
+
+  qfk-dlq-manager:
+    build:
+      context: ..
+      dockerfile: graxa-dlq/Dockerfile
+    image: graxa-dlq:local
+    container_name: qfk-dlq-manager
+    depends_on:
+      qfk-setup:
+        condition: service_completed_successfully
+    restart: on-failure
+    ports:
+      - "127.0.0.1:8180:8080"   # UI: http://localhost:8180
+    volumes:
+      # Local single-user demo: fixed user "local-tester" (no login, so no Sign out button).
+      - ./application.yaml:/config/application.yaml:ro
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      SERVER_ADDRESS: 0.0.0.0             # no authenticating proxy in this demo: never do this in production
+      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
+      GRAXA_KAFKA_BOOTSTRAP_SERVERS: qfk-broker:29092

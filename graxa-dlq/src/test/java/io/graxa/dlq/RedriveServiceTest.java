@@ -183,6 +183,8 @@ class RedriveServiceTest {
         assertThat(sent.value()).isEqualTo(original.value());
         assertThat(sent.headers()).extracting(Header::key).containsExactly("trace");
         assertThat(attempted).containsExactly("input", "audit");
+        assertThat(AuditRecord.parse(producer.history().getLast().value()).key())
+                .as("History shows the original's key, not the header-only record's").isEqualTo("k");
     }
 
     @Test void shareGroupOriginalReadFailureFailsTheBatch() {

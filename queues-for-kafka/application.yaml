@@ -1,0 +1,21 @@
+# The Gx DLQ Manager for the Queues for Kafka demo (docker-compose.yml, qfk-dlq-manager): only what
+# differs from the image's defaults (graxa-dlq/config/application.yaml). The `local` profile
+# replaces the login proxy with a fixed user.
+graxa-dlq:
+  kafka:
+    principal: ANONYMOUS                    # PLAINTEXT listener: no authenticated principal
+  audit:
+    topic: qfk.dlq-audit
+  transactional-id: graxa-dlq-qfk
+  identity:
+    local-user: local-tester
+  branding:
+    cluster-label: qfk-demo
+  dlqs:
+    # The chefs' share group DLQ: the broker writes only the __dlq.errors.* headers, so the
+    # app shows and re-drives the original order, read from qfk.orders.
+    - topic: dlq.qfk.orders
+      share-group: true
+      reasons: ["Offset rejected by client.", "Offset delivery count exceeded the threshold."]
+      value-format: text
+      allowed-targets: [qfk.orders]

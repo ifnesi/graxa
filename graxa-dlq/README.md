@@ -194,7 +194,7 @@ Update the ACLs and configuration together when a route changes.
 | Resource | Required permission |
 | --- | --- |
 | Each configured DLQ | Read and Describe |
-| Each allowed input topic | Write and Describe |
+| Each allowed input topic | Write and Describe, plus Read for a `share-group: true` DLQ (the app reads the original there) |
 | Audit topic | Read, Write and Describe |
 | Transactional ID prefix (`graxa-dlq` by default) | Write and Describe |
 | Cluster | IdempotentWrite |
@@ -219,7 +219,8 @@ kafka-acls --bootstrap-server "$B" --command-config admin.properties --add --all
   --operation Write --operation Describe --transactional-id graxa-dlq --resource-pattern-type prefixed
 kafka-acls --bootstrap-server "$B" --command-config admin.properties --add --allow-principal $P \
   --operation IdempotentWrite --cluster
-# Re-drive targets: Write and Describe on each converter input topic.
+# Re-drive targets: Write and Describe on each converter input topic
+# (plus Read for a share-group DLQ: the app reads each original there).
 ```
 
 To allow re-drive to another topic, add it to the DLQ's `allowed-targets` **and** give the
@@ -478,7 +479,7 @@ removes an entry. Keep `audit.retention` equal to the audit topic's `retention.m
 and at least as long as the longest DLQ retention. The in-memory map also evicts
 old entries by latest action time because Kafka retention sends no tombstones.
 Audit retention therefore also bounds archive flags. Once the entry expires,
-the message loses its archive and re-drive history.
+the message loses its archived status, its Re-drives count and its History row.
 
 Archive and Unarchive share the re-drive lock and transactional producer. They
 write only to the existing audit topic and require no additional ACLs. Each
@@ -528,7 +529,9 @@ graxa-dlq:
       share-group: true
 ```
 
-The broker drops the original's headers, and copies its key and value only with
+The broker writes six UTF-8 headers to each record it dead-letters: `__dlq.errors.topic`,
+`partition` and `offset` (the record that failed), `group`, `delivery.count` and `message`.
+It drops the original's headers, and copies its key and value only with
 `errors.deadletterqueue.copy.record.enable=true`. So with `share-group: true` the app shows and
 re-drives the **original**, read from the source topic at `__dlq.errors.topic`, `partition` and
 `offset`, and needs Read on each allowed target as well as Write. A record whose original can't
@@ -538,7 +541,20 @@ shown with the reason and skipped by a re-drive.
 The **Reason** column shows the broker's `__dlq.errors.message` (`Offset rejected by client.` or
 `Offset delivery count exceeded the threshold.`). List those two in `reasons` to filter on them;
 with no `reasons` the Reason filter is hidden. The message details show the share group and its
-delivery count.
+delivery count. The broker writes the DLQ record without the original's key (unless it copies the
+record), so the grid hides **Key** and **Key contains**: **Source** names each original, and so do
+the confirmation and result dialogs. The message details show the original's key, and History
+shows it once the record is re-driven (an entry for a header-only record that was only archived
+has no key).
+
+Things to know about share group DLQs:
+
+- **Originals expire with the source topic.** Once retention has removed the original from the
+  source topic, its DLQ record can no longer be re-driven, even if the broker copied the value.
+- **Rare duplicates.** The broker may write the same failure to the DLQ twice (KIP-1191). Both
+  records show the same original; re-drive one and archive the other.
+- **Try it:** [queues-for-kafka/](../queues-for-kafka/README.md) runs a share group with a DLQ and
+  this app in Docker.
 
 ### Limits in the supplied configuration
 
