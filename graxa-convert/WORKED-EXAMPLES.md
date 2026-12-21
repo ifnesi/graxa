@@ -495,7 +495,9 @@ the single split route into the app config.
 By default the output keeps the input record's Kafka key. Here the key is built from
 two XML values instead: the carrier's SCAC and the shipment ID, joined with `|`. Each
 value is trimmed for the key. The Avro field keeps the text as sent. A missing or
-repeated key value sends the original message to the DLQ with the input key.
+repeated key value sends the message to the DLQ: by default a record of headers only that
+names the original (its topic, partition and offset); with `dlqCopyRecord: true`, a copy
+with the original's key and value.
 
 **`routes.yaml`**
 

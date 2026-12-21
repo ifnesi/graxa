@@ -358,9 +358,10 @@ count line (for example `97 re-driven · 2 skipped · 1 failed`), a sortable **O
 with its **Reason** (**OK** for a success), and the download icon for the table as CSV. **Select all on page** includes greyed-out blocked rows. Archive, Unarchive and
 Re-drive are also available in the message drawer, and all use the same page-size limit.
 
-- **Archive** counts all selected rows. Confirm with an optional plain-text note of up to
-  500 characters; a live counter and field error flag oversized notes and prevent
-  confirmation until corrected. Already archived rows keep their note.
+- **Archive** counts all selected rows. Confirm with an optional plain-text note, limited to
+  [`ui.archive-note-limit`](#limits-in-the-supplied-configuration) characters (500 by
+  default). The field shows a counter and stops at the limit: a longer pasted note is cut.
+  The server also rejects a longer note. Already archived rows keep their note.
 - **Unarchive** counts only archived rows and asks for confirmation.
 - **Re-drive** counts eligible rows that have never been re-driven. If only repeats are
   eligible, the button changes to **Re-drive again** with the repeat count; you must still

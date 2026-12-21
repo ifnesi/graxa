@@ -49,9 +49,13 @@ Use `ConvertXml$Key` when the XML is in the key.
 
 The record is named after the selected element (the last step of `record.path`, or the root). Typed mode
 uses `suggest-schema --xsd --required-from-xsd` with wildcard elements as arrays. The document's root
-element must match the XSD root by local name (the namespace isn't compared). A bad XSD, root or setting
-fails the task at start (`ConfigException`). On a good start the worker log shows the mode, the record
-name, the derived schema's fingerprint and the XSD's warnings.
+element must match the XSD root by local name (the namespace isn't compared). Connect rejects invalid
+setting syntax when the connector configuration is submitted (HTTP 400 from the REST API, so no task is
+created), including an invalid `record.path`, `unknown.fields` or `xsd.file` value. Problems found while
+loading the XSD (a missing file, a remote include), resolving its root or building the conversion schema,
+and `xsd.root` or `unknown.fields` without `xsd.file`, fail the task at start with `ConfigException`. On a
+good start the worker log shows the mode, the record name, the derived schema's fingerprint and the
+XSD's warnings.
 
 ## What it accepts and what it changes
 
@@ -115,6 +119,10 @@ A record the SMT can't convert raises `DataException("<REASON>: <message>")`, ha
 When bad source data must be kept and re-driven: land the raw XML in a topic first, then convert it with
 the SMT on a sink. Failures to **deliver** to the target system are the sink connector's own (some report
 them to Connect's DLQ, others have their own settings).
+
+The same input can reach the DLQ twice: a record that fails the task under `errors.tolerance=none` is
+processed again after the restart. With `errors.deadletterqueue.context.headers.enable=true`, its
+`__connect.errors.topic`, `.partition` and `.offset` headers identify it.
 
 **Sensitive data:** error messages can quote parts of the XML (up to 100 characters per value, parser
 messages possibly more). They reach the worker log and, on sinks, the DLQ's
