@@ -6,11 +6,12 @@ issue, an operator retries the original bytes and sees who sent them and where K
 wrote them. Every action is recorded in an audit topic. The app cannot edit messages:
 for invalid source data, ask the producer to send corrected data.
 
-It was built for [graxa-convert](../graxa-convert/README.md)'s dead-letter queue, but the
-header prefixes, reason codes and value format are configured per DLQ, so it can manage
-any DLQ whose records carry the source topic, partition and offset in headers, such as
-Kafka Connect's and those of [Kafka share groups](#share-group-dlqs-queues-for-kafka)
-(Queues for Kafka).
+It was built for [graxa-convert](../graxa-convert/README.md)'s dead-letter queue, and reads
+the DLQ records of [Kafka share groups](#share-group-dlqs-queues-for-kafka) (Queues for Kafka),
+[Kafka Connect](#kafka-connect-dlqs) and [Kafka Streams](#kafka-streams-dlqs) too. It tells
+each record's writer from its own headers, so one DLQ topic may hold records of several writers
+([DLQ headers](#dlq-headers)); another writer that names the source topic, partition and offset
+in headers can be configured.
 
 ![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq as headers naming the input record and the reason; the Gx DLQ Manager filters by reason and source, opens the record (error, the original XML read from its input topic, headers) and re-drives it; the original is back on the XML topic, fails again and lands as a new DLQ record, the first one shows Re-drives 1, History shows the latest action per DLQ record, and the graxa.dlq-audit topic records each one](../docs/graxa-dlq-demo.gif)
 
@@ -22,13 +23,14 @@ How a failed message reaches the DLQ and comes back:
 
 | Term | Meaning |
 |---|---|
-| Source | The topic, partition and offset a DLQ record came from, read from its source headers (`__dlq.errors.*` by default) |
+| Writer | Who wrote a DLQ record: graxa, Queues for Kafka, Connect, Kafka Streams or Other, from its headers ([DLQ headers](#dlq-headers)) |
+| Source | The topic, partition and offset a DLQ record came from, read from its writer's source headers |
 | Re-drive | Send a DLQ record's key and value, unchanged, back to its source topic. For a [record of headers only](#records-of-headers-only) (a share group's, or graxa-convert's by default), the original record read from the source topic. |
 | Archive | Mark a DLQ record as handled, with an optional note. Archived records cannot be re-driven until unarchived. |
 | Pending | Not archived and ready to re-drive: not re-driven and not blocked. With re-drive off, simply neither archived nor re-driven. |
 | Blocked | Cannot be re-driven now; the status says why ([every cause](#filters-and-searching)) |
 | Re-drives | How many times this exact DLQ record was re-driven |
-| Deliveries | `__dlq.errors.delivery.count`: deliveries of the one failed record before it was dead-lettered |
+| Deliveries | `__dlq.errors.delivery.count` (share groups only): deliveries of the one failed record before it was dead-lettered |
 | Audit topic | `graxa.dlq-audit`: every re-drive and archive, with who and when. The app keeps no other state. |
 
 ## Where to look
@@ -42,8 +44,10 @@ How a failed message reaches the DLQ and comes back:
 | Understand Deliveries and Re-drives | [Deliveries and Re-drives](#deliveries-and-re-drives) |
 | Fix a graxa-convert failure | [Fixing a failed graxa-convert message](#fixing-a-failed-graxa-convert-message) |
 | Re-drive a DLQ record that holds only headers | [Records of headers only](#records-of-headers-only) |
+| Know which DLQ records it reads, and their headers | [DLQ headers](#dlq-headers) |
 | Re-drive a share group's (Queues for Kafka) DLQ | [Share group DLQs](#share-group-dlqs-queues-for-kafka) |
-| Use it with another DLQ, such as Kafka Connect's | [Which headers the app reads](#which-headers-the-app-reads) |
+| Re-drive Kafka Connect's or Kafka Streams' DLQ | [Kafka Connect DLQs](#kafka-connect-dlqs), [Kafka Streams DLQs](#kafka-streams-dlqs) |
+| Upgrade from 0.2 | [Upgrading from 0.2](#upgrading-from-02) |
 | Work from a shell, a script or CI | [Command line](#command-line) |
 | Configure, build or deploy it | [Configuration](#configuration), [Building the image](#building-the-image), [Deploying](#deploying) |
 
@@ -203,7 +207,7 @@ Update the ACLs and configuration together when a route changes.
 | Resource | Required permission |
 | --- | --- |
 | Each configured DLQ | Read and Describe |
-| Each allowed input topic | Write and Describe, plus Read where a DLQ holds [records of headers only](#records-of-headers-only) (a share group's, graxa-convert's by default): the app reads each original there |
+| Each allowed input topic | Write and Describe to re-drive there, and Read to re-drive a record [re-driven from its original](#records-of-headers-only) (a share group's, graxa-convert's of headers only): the app reads the original there. Without Read only those records are blocked (**No read access**); copies still go. Grant all three: any DLQ topic may hold such records |
 | Audit topic | Read, Write and Describe |
 | Transactional ID prefix (`graxa-dlq` by default) | Write and Describe |
 | Cluster | IdempotentWrite |
@@ -213,8 +217,8 @@ Only graxa-dlq, and the people allowed to run [`graxa-dlq.sh`](#command-line) `r
 on a wildcard could forge history.
 
 **Only the dead-letter writer may write a DLQ topic**: graxa-convert's principal, the Connect
-worker's for a Connect DLQ, or Kafka itself for a share group DLQ. The app trusts the source
-headers (such as `__dlq.errors.topic`) to say where a message came
+worker's for a Connect DLQ, the Kafka Streams app's for its own DLQ, or Kafka itself for a
+share group DLQ. The app trusts the source headers (such as `__graxa.errors.topic`) to say where a message came
 from and cannot check it: the source record may be long gone (retention, compaction), and a
 made-up record can name any real offset. Anyone else with Write on a DLQ could plant a
 message there and have an operator re-drive it into an allowed input topic. Grant Write on
@@ -230,13 +234,14 @@ kafka-acls --bootstrap-server "$B" --command-config admin.properties --add --all
   --operation Write --operation Describe --transactional-id graxa-dlq --resource-pattern-type prefixed
 kafka-acls --bootstrap-server "$B" --command-config admin.properties --add --allow-principal $P \
   --operation IdempotentWrite --cluster
-# Re-drive targets: Write and Describe on each converter input topic
-# (plus Read for records of headers only: the app reads each original there).
+# Re-drive targets: Read, Write and Describe on each converter input topic
+# (Read: for records re-driven from their original, read there).
 ```
 
 To allow re-drive to another topic, add it to the DLQ's `allowed-targets` **and** give the
-app Write on it (and Read, for records of headers only). Until then the page shows **Not allowed**
-(not in the list) or **No write access** / **No read access** (missing ACL).
+app Read and Write on it. Until then the page shows **Not allowed**
+(not in the list), **No write access** (missing Write) or, for a record re-driven from its
+original, **No read access** (missing Read).
 
 ## Using the screens
 
@@ -259,10 +264,11 @@ app Write on it (and Read, for records of headers only). Until then the page sho
 ### Filters and searching
 
 - **DLQ topic** switches queues by topic name.
-- **Source topic** lists names seen in the configured source header (for example
-  `__dlq.errors.topic`) as you scan pages of this DLQ. You can also enter a name directly.
+- **Source topic** lists names seen in the records' source `topic` header (for example
+  `__graxa.errors.topic`) as you scan pages of this DLQ. You can also enter a name directly.
   The list is independent of re-drive permissions.
-- **Reason** offers the DLQ's `reasons` setting.
+- **Reason** offers the DLQ's `reasons` setting, matched exactly against each record's reason
+  (graxa's code, the broker's message): hidden when the list is empty.
 - **Range** before From/To picks a rolling window: **Last 15 min**, **1 h**, **6 h**,
   **24 h**, **7 days** or **30 days**. With a window chosen, every search, refresh and
   auto-refresh moves both From and To to the current time. Editing From or To by hand
@@ -270,13 +276,13 @@ app Write on it (and Read, for records of headers only). Until then the page sho
   current time. Range is shared by both tabs and remembered in this browser; a new browser
   starts at `ui.default-range`.
 - **Status** defaults to **All**. **Pending** excludes archived, re-driven and blocked rows.
-  **Blocked** includes missing source headers, sources outside the allow-list, missing
+  **Blocked** includes records with several writers' headers or none, missing source headers, sources outside the allow-list, missing
   topics and denied writes, invalid graxa DLQ headers, and for records of headers only invalid
   source references, denied reads and expired originals. **Archived**, **Re-driven** and **Blocked** may overlap. Status
   follows the selection box, and is applied during scanning alongside Reason, so the scan
   limit still applies even if no rows match.
 - Changing a dropdown or completing a date and time searches from the first page. Set dates
-  in the displayed time zone. **Key contains**, **User** and **Target topic** search one
+  in the displayed time zone. **Key contains** (the DLQ record's own key), **User** and **Target topic** search one
   second after you stop typing, or immediately on Enter.
 - Each new search moves **To** to the current time until you edit it. Your chosen end time
   then stays fixed across searches and tab changes.
@@ -306,6 +312,9 @@ alive.
 
 - Messages shows the newest failure first on each page; History shows the newest action
   first. Scroll the History table horizontally to see all columns on narrower screens.
+- **Key** in Messages is the DLQ record's own key, `-` for none (a record of headers only has
+  none; its message details show the original's). **Writer** says who wrote the record
+  ([DLQ headers](#dlq-headers)).
 - Click a column heading to sort the current page ascending, then descending. A third click
   clears the saved sort and restores the default order. Each tab remembers its own sort
   across searches, refreshes, tab changes and reloads. Pagination still follows the original
@@ -352,8 +361,8 @@ grouped headers as text.
 ### Archive and re-drive
 
 Confirmation and result dialogs list the selected messages in a table that scrolls between the
-summary and the buttons. **Message** is the key; a record of headers only shows its valid source
-in place of the key. **DLQ record** is the DLQ topic, partition and offset. The results add a
+summary and the buttons. **Key** is the DLQ record's own key (`-` for none). **DLQ record** is
+the DLQ topic, partition and offset. The results add a
 count line (for example `97 re-driven · 2 skipped · 1 failed`), a sortable **Outcome** column
 with its **Reason** (**OK** for a success), and the download icon for the table as CSV. **Select all on page** includes greyed-out blocked rows. Archive, Unarchive and
 Re-drive are also available in the message drawer, and all use the same page-size limit.
@@ -439,13 +448,15 @@ The destination is the source input topic recorded in the source headers, subjec
 to the configured allow-list. The key and value bytes are unchanged: the app never
 decodes them, so Avro, Protobuf or JSON Schema records (with their Schema Registry
 framing), plain JSON, text or any other bytes go back exactly as they were, and it needs
-no Schema Registry access. A message without the source `topic` header (`__dlq.errors.topic`
-by default) shows **Unknown source** and cannot be re-driven: nothing says which topic it came
-from. A record of headers only needs exactly one valid source `topic`, `partition` and `offset`
-header, and shows **Invalid source** otherwise, including a missing topic header. Kafka selects
-the partition. The timestamp is the current time. The app keeps producer headers and
-removes the source and error headers (`source-header-prefix`, `error-header-prefix`). It adds
-no headers of its own: who re-drove what, and when, is in History and the audit topic. For a
+no Schema Registry access. A message without exactly one source `topic` header (for example
+`__graxa.errors.topic`) shows **Unknown source** and cannot be re-driven: nothing says which
+topic it came from. A record with several writers' headers (**Several DLQ writers**) or none
+(**No DLQ headers**) can be browsed and archived, never re-driven. A record of headers only
+needs exactly one valid source `topic`, `partition` and `offset` header, and shows **Invalid
+source** otherwise. Kafka selects the partition. The timestamp is the current time. The app
+keeps producer headers and removes every DLQ header, whatever the record's writer: those under
+`__graxa.errors.`, `__dlq.errors.`, `__connect.errors.`, `__streams.errors.` and the DLQ's own
+`source-header-prefix` and `error-header-prefix`. It adds no headers of its own: who re-drove what, and when, is in History and the audit topic. For a
 record of headers only the key, value and headers come from the original in the source topic
 ([Records of headers only](#records-of-headers-only)).
 
@@ -453,16 +464,55 @@ record of headers only the key, value and headers come from the original in the 
 
 | Shown as | Source | Counts |
 |---|---|---|
-| **Deliveries** | `__dlq.errors.delivery.count` | Deliveries of the one record (offset) that failed, before it was dead-lettered. A share group redelivers the same offset up to its limit; graxa-convert does not retry, so it is always 1. A re-drive writes a new record, which starts again. |
+| **Deliveries** | `__dlq.errors.delivery.count` | Deliveries of the one record (offset) that failed, before it was dead-lettered. A share group redelivers the same offset up to its limit. Other writers don't write it (graxa-convert does not retry). A re-drive writes a new record, which starts again. |
 | **Re-drives** | the audit | Successful re-drives of this DLQ record, starting at zero. Archive-only entries show 0. |
 
 Like a share group, graxa does not count failures across re-drives: a re-driven copy that
 fails again is a new DLQ record with its own Deliveries and Re-drives.
 
+## DLQ headers
+
+Each DLQ record names the record that failed in headers, under its writer's prefix. The app
+reads the writer from each record, so one DLQ topic may hold records of several writers:
+
+| Writer | Prefix | Reason | Error text | Re-driven from |
+|---|---|---|---|---|
+| graxa (graxa-convert) | `__graxa.errors.` | `reason` (a [code](../graxa-convert/CONFIG.md#dlq-reasons)) | `message` | the copy, or the original for a [record of headers only](#records-of-headers-only) |
+| Queues for Kafka (the broker, KIP-1191) | `__dlq.errors.` | `message` | `message` | the original ([Share group DLQs](#share-group-dlqs-queues-for-kafka)) |
+| Connect (KIP-298) | `__connect.errors.` | none | `exception.message`, `exception.stacktrace` | the copy ([Kafka Connect DLQs](#kafka-connect-dlqs)) |
+| Kafka Streams (KIP-1034) | `__streams.errors.` | none | `message`, `stacktrace` | the copy ([Kafka Streams DLQs](#kafka-streams-dlqs)) |
+| Other | the DLQ's `source-header-prefix` | `reason` under `error-header-prefix` | `exception.message`, else `message`; `exception.stacktrace`, else `stacktrace`, under `error-header-prefix` | the copy |
+
+- Every writer's source headers are `topic`, `partition` and `offset`. A re-drive needs exactly
+  one `topic` header; a record of headers only also exactly one `partition` and `offset`.
+- **Several DLQ writers:** a record with headers of two writers or more (for example a graxa
+  record that a Connect sink dead-lettered again) can't say where it came from. **No DLQ
+  headers:** a record with none, such as a Connect record without context headers. Both can be
+  browsed and archived, never re-driven.
+- **Other writers:** set `source-header-prefix` (required) and `error-header-prefix` (optional,
+  may be the same) on the DLQ. Neither may be blank or overlap the four built-in prefixes, and
+  `error-header-prefix` needs `source-header-prefix`: otherwise the app does not start. Leave
+  both out for the built-in writers.
+- `reasons` lists the **Reason** filter's values, matched exactly; graxa's codes and the
+  broker's messages may share one list.
+
+### Upgrading from 0.2
+
+graxa-convert 0.2 wrote `__dlq.errors.*` and `__dlq.graxa.errors.*`. The 0.3 app reads such a
+record as a Queues for Kafka record: no reason code, and re-driven from its original in the
+source topic (Read needed, the original retained). Re-drive or archive the old records before
+upgrading, or point graxa-convert 0.3 at a new DLQ topic. In the config:
+
+- remove `share-group` (ignored now);
+- remove `source-header-prefix` and `error-header-prefix` from every DLQ of the built-in writers,
+  including 0.2's `error-header-prefix: "__dlq.graxa.errors."` (alone it stops the start);
+- remove `graxa-dlq.kafka.principal` (or `GRAXA_DLQ_KAFKA_PRINCIPAL`): it stops the start;
+- grant Read on every allowed target ([Kafka permissions](#kafka-permissions)).
+
 ## Fixing a failed graxa-convert message
 
 Every record in graxa-convert's DLQ carries the reason it was rejected
-(`__dlq.graxa.errors.reason`, the **Reason** filter). Re-drive sends the **same bytes** back to
+(`__graxa.errors.reason`, the **Reason** filter). Re-drive sends the **same bytes** back to
 the original input topic, so it only helps after the cause is fixed. The general flow:
 find the messages (filter by reason and time) → open one and read the error → fix the
 **producer**, the **route** or the **schema** → re-drive a few → check the output → re-drive
@@ -480,7 +530,7 @@ Good to know:
 - **A `default` case** in a split route sends unknown values to a default topic instead of
   `SELECTOR_UNKNOWN`, so fewer DLQ records.
 - **Re-drive targets** are the converter's **input** (`from`) topics: keep this DLQ's
-  `allowed-targets` equal to them, plus a Write ACL for the app on each. A re-driven
+  `allowed-targets` equal to them, plus Read and Write ACLs for the app on each. A re-driven
   message is routed again, so a fixed route sends it to the right place.
 - **The Reason filter** lists `dlqs[].reasons` from the config. When graxa-convert gets a new
   reason code, add it there.
@@ -493,26 +543,27 @@ value or producer headers: only the headers that name the input record
 re-drives the **original**, read from the source topic at that offset, and needs Read on each
 allowed target as well as Write ([Kafka permissions](#kafka-permissions)).
 
-**Which DLQs are graxa-convert's:** a DLQ with `source-header-prefix: __dlq.errors.` (the
-default) that is not `share-group: true`. On it, graxa's headers (`__dlq.graxa.errors.*`) are
-read by their names even without `error-header-prefix`, and a re-drive never sends them. A
-record with no key and no value holds headers only: a re-drive sends the original from the
-source topic, if it carries the input timestamp in `__dlq.graxa.errors.original.timestamp`
+**Which records are re-driven from their original:** every share group record, since the
+broker never copies the producer's headers, even when it copies the key and value
+([Share group DLQs](#share-group-dlqs-queues-for-kafka)); and a graxa-convert record
+(`__graxa.errors.*`) with no key and no value, a record of headers only. A re-drive sends the graxa record's original from
+the source topic if it carries the input timestamp in `__graxa.errors.original.timestamp`
 (exactly one valid header, else **Invalid DLQ headers**: blocked, archiving still works). Any
-other record is a copy (`dlqCopyRecord: true`), re-driven as it is. There is no header that
-says which kind a record is (a share group's DLQ has none either), so a copy of an input with no
-key and no value is treated as headers only: the same bytes are re-driven from the input, which
-needs Read there and the input retained. A Connect DLQ (`__connect.errors.`) always holds copies. Since a graxa DLQ can hold both
-kinds, the grid hides **Key** and **Key contains** for it as for a share group's: **Source**
-names each original, and the message details show its key. Counting and browsing never read
-the source topics; the details, `messages --json` and a re-drive do.
+other graxa record is a copy (`dlqCopyRecord: true`), re-driven as it is. There is no header
+that says which kind a record is, so a copy of an input with no key and no value is treated as
+headers only: the same bytes are re-driven from the input, which needs Read there and the input
+retained. Kafka Connect's, Kafka Streams' and other writers' records are always copies. A record
+of headers only (and a share group record the broker didn't copy) has no key of its own: **Key**
+shows `-`, **Source** names its original, and the message details show the original's key. Counting and browsing never read the source
+topics; the details, `messages --json` and a re-drive do.
 
 A record whose original can't be used is shown with the reason, and a re-drive skips only that
 record: **No read access**, **Original expired** (below the source's retained offsets),
 **Invalid source** (a missing, repeated or malformed reference), not found at a retained offset
 (for example compacted away), or **Not the original** (a graxa record whose original has
 another timestamp: the topic was recreated and the offset reused). An error while reading a
-source topic fails the whole re-drive, copies included.
+source topic fails only the records whose original is there, with that error (`graxa-dlq.sh`
+exits with its code); the other records of the same batch, copies included, still go.
 
 Things to know:
 
@@ -523,33 +574,31 @@ Things to know:
 ## Share group DLQs (Queues for Kafka)
 
 A share group (Queues for Kafka, KIP-932) can send the records its consumers reject, or that
-fail their final delivery, to a dead-letter queue (KIP-1191). Configure the DLQ with a topic, an
-allow-list and `share-group: true`:
+fail their final delivery, to a dead-letter queue (KIP-1191). Configure the DLQ with a topic
+and an allow-list; the app knows the broker's records by their `__dlq.errors.*` headers:
 
 ```yaml
 graxa-dlq:
   dlqs:
     - topic: dlq.orders
       allowed-targets: [orders]
-      share-group: true
 ```
 
 The broker writes six UTF-8 headers to each record it dead-letters: `__dlq.errors.topic`,
 `partition` and `offset` (the record that failed), `group`, `delivery.count` and `message`.
 It drops the original's headers, and copies its key and value only with
-`errors.deadletterqueue.copy.record.enable=true`. So with `share-group: true` every record is
-treated as [headers only](#records-of-headers-only): the app shows and re-drives the
+`errors.deadletterqueue.copy.record.enable=true`. So every share group record is treated as
+[headers only](#records-of-headers-only): the app shows and re-drives the
 **original**. A share group's record carries no input timestamp, so it has no "Not the
 original" check.
 
 The **Reason** column shows the broker's `__dlq.errors.message` (`Offset rejected by client.` or
 `Offset delivery count exceeded the threshold.`). List those two in `reasons` to filter on them;
 with no `reasons` the Reason filter is hidden. The message details show the share group and its
-delivery count. The broker writes the DLQ record without the original's key (unless it copies the
-record), so the grid hides **Key** and **Key contains**: **Source** names each original, and the
-confirmation and result dialogs show a keyless record's valid source in the **Message** column. The message details show the
-original's key, and History shows it once the record is re-driven (an entry for a header-only
-record that was only archived has no key).
+delivery count. The broker writes the DLQ record without the original's key unless it copies
+the record, so **Key** shows `-` for most: **Source** names each original. The message details
+show the original's key, and History shows it once the record is re-driven (an entry for a
+header-only record that was only archived has no key).
 
 Things to know about share group DLQs:
 
@@ -561,6 +610,39 @@ Things to know about share group DLQs:
 Try it: [queues-for-kafka/](../queues-for-kafka/README.md) runs a share group with a DLQ and this
 app in Docker; its [Notes](../queues-for-kafka/README.md#notes) list the broker and group settings
 a share group DLQ needs.
+
+## Kafka Connect DLQs
+
+A sink connector sends records it can't process to a DLQ with:
+
+```properties
+errors.tolerance=all
+errors.deadletterqueue.topic.name=connect.dlq
+errors.deadletterqueue.context.headers.enable=true
+# Only on a single-broker cluster
+errors.deadletterqueue.topic.replication.factor=1
+```
+
+The context headers (`__connect.errors.*`) are what the app reads: without them a record has
+**No DLQ headers** and can't be re-driven. Connect writes a full copy of the record, which the
+app re-drives as it is, without the context headers. The drawer shows the exception message and
+stack trace; Connect writes no reason code.
+
+- **What reaches the DLQ:** converter and transform failures (graxa-smt's included), and the
+  connector's own failures only where it reports them to Connect. Source connectors have no DLQ.
+- **Duplicates:** after a task restart Connect may dead-letter the same record again. Re-drive
+  one and archive the other.
+- [examples/connect/connectors/http-logistics.json](../examples/connect/connectors/http-logistics.json)
+  is configured this way, and the `connect.dlq` entry of
+  [scripts/application-local.yaml](scripts/application-local.yaml) reads its DLQ.
+
+## Kafka Streams DLQs
+
+A Kafka Streams app (KIP-1034) sends the records its exception handlers fail to
+the topic in `errors.dead.letter.queue.topic.name`. Each is a copy of the record with
+`__streams.errors.*` headers: `topic`, `partition`, `offset`, `exception`, `message` and
+`stacktrace`. The app re-drives the copy as it is, without those headers; there is no reason
+code. graxa-convert writes its own `__graxa.errors.*` records instead.
 
 ## Audit and history
 
@@ -625,7 +707,7 @@ graxa-dlq.sh <command> --help       # one command's options
 
 | Command | What it does |
 | --- | --- |
-| `messages` | A DLQ's records in time order, with the page's status, reason, source and re-drives. Filters: `--last 15m` or `--from` / `--to`, `--status pending\|archived\|redriven\|blocked`, `--reason`, `--source-topic`, `--key` (not for a share group or graxa DLQ); `--max` |
+| `messages` | A DLQ's records in time order, with the page's status, key, writer, reason, source and re-drives. Filters: `--last 15m` or `--from` / `--to`, `--status pending\|archived\|redriven\|blocked`, `--reason`, `--source-topic`, `--key` (the DLQ record's key); `--max` |
 | `history` | The latest action per DLQ record, newest first. Filters: the time window, `--user`, `--target-topic`, `--action redrive\|archive\|unarchive`; `--max` |
 | `redrive` | Re-drives the records named by `--offsets 0:12,0:15` (find them with `messages`); `--again` includes records re-driven before |
 | `archive` | Archives the records named by `--offsets`, with an optional `--note` |
@@ -637,7 +719,7 @@ graxa-dlq.sh <command> --help       # one command's options
   records after it are listed as not attempted. Rerunning without `--again` skips the records
   already re-driven, as long as their audit entries are retained; archived ones are always skipped.
 - **Output:** a table on stdout, or `--json` for JSON Lines. `messages --json` gives each record's
-  key, value and headers (UTF-8 text, else `base64:`), its status, the audit entry and, for a
+  key, value and headers (UTF-8 text, else `base64:`), its writer, status, the audit entry and, for a
   record of headers only, the original or why it is unavailable. Notes, warnings and the summary go to stderr.
 - **Kafka:** `--command-config <file>`, client properties as for Kafka's tools
   (`bootstrap.servers`, credentials; [config providers](../docs/connecting.md) work, so secrets
@@ -656,7 +738,8 @@ graxa-dlq.sh <command> --help       # one command's options
 - **Who acted:** the audit and History show `cli:<OS user>`, or `--user <name>`. The name is not
   checked. Where the OS user has no name (a container's), `--execute` needs `--user`.
 - **Permissions** are your Kafka principal's: `messages` needs Read on the DLQ and the audit topic,
-  `history` Read on the audit topic, and a dry run only Read. `--execute` also needs Write on the
+  `history` Read on the audit topic, and a dry run only Read (it still reports each record as
+  the target ACLs would treat it). `--execute` also needs Write on the
   audit topic and the transactional ID, and `redrive` the target ACLs the app needs
   ([Kafka permissions](#kafka-permissions)). Whoever can write the audit topic can write
   anything there, so grant that only to people trusted to act as the app.
@@ -690,26 +773,11 @@ environment variables using Spring's relaxed names (`GRAXA_DLQ_UI_PAGE_SIZE=50`,
 (`SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/config/` is set in the image). Kafka
 connection settings never go in this file ([The app towards Kafka](#the-app-towards-kafka)).
 
-Each DLQ has its own header prefixes, reasons, display format and allowed input
-topics ([Which headers the app reads](#which-headers-the-app-reads)). For graxa-convert's DLQ,
+Each DLQ has its own reasons, display format and allowed input topics, and the header
+prefixes of one other writer if needed ([DLQ headers](#dlq-headers)). For graxa-convert's DLQ,
 keep the allow-list equal to the `from` topics of its `routes.yaml`.
 An empty list permits no re-drives. The audit topic, DLQs and allowed targets must be
 disjoint. Selection covers one page per action (`ui.page-size`).
-
-### Which headers the app reads
-
-| Setting | Default | Headers | Needed |
-| --- | --- | --- | --- |
-| `source-header-prefix` | `__dlq.errors.` | `topic`, `partition`, `offset`: where the record came from and where a re-drive goes; `group` and `delivery.count` shown in the message details; `message`, the Reason when there is no `reason` header and the error text when there is no `exception.message` | `topic`; a [record of headers only](#records-of-headers-only) also `partition` and `offset` |
-| `error-header-prefix` | none | `reason`, `target.topic`, `original.timestamp` (graxa-convert; on a [graxa DLQ](#records-of-headers-only) always read as `__dlq.graxa.errors.*`, whatever this says); `exception.message`, `exception.stacktrace` (Kafka Connect) | a graxa record of headers only needs `__dlq.graxa.errors.original.timestamp` |
-| `reasons` | empty | values of the **Reason** filter | no |
-
-The source names are those of Kafka's share group dead-letter queues, which graxa-convert
-also writes: see [Share group DLQs (Queues for Kafka)](#share-group-dlqs-queues-for-kafka). For
-Kafka Connect's DLQ, set both prefixes to `__connect.errors.`, as the `connect.dlq` entry in
-[scripts/application-local.yaml](scripts/application-local.yaml) does, and enable
-`errors.deadletterqueue.context.headers.enable` on the connector, as
-[http-logistics.json](../examples/connect/connectors/http-logistics.json) does.
 
 ### Searching a busy DLQ
 
@@ -728,10 +796,12 @@ the count) and `graxa-dlq.sh messages` (on stderr) say so.
   tolerance is not counted. A record written late but stamped less than the tolerance before
   the records around it is counted. A window that follows the current time (a **Last ...**
   range, an untouched **To**, `--last`, or no `--to`) is never bounded.
-- **Set it only where the writer stamps records about when it writes them:** graxa-convert
-  stamps the failure time, and a share group's broker the time it dead-letters the record.
-- **Never for Kafka Connect's DLQ:** Connect keeps the original record's timestamp, so a
-  backlog or a replay dead-letters records stamped any time before.
+- **Set it only where every writer on the topic stamps records about when it writes them:**
+  graxa-convert stamps the failure time, and a share group's broker the time it dead-letters
+  the record.
+- **Never on a topic holding Kafka Connect's, Kafka Streams' or other writers' records** (or
+  records with no DLQ headers): they can keep the original record's timestamp, so a backlog or
+  a replay dead-letters records stamped any time before.
 - Unset (the default) reads to the end, exactly. `0` is a bound: no record may be older than
   the one before it. A negative value stops the start.
 

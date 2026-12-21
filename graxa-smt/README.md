@@ -113,7 +113,7 @@ A record the SMT can't convert raises `DataException("<REASON>: <message>")`, ha
 
 | Connector | `errors.tolerance=none` (default) | `errors.tolerance=all` |
 |---|---|---|
-| **Sink** | the task fails | the record is skipped (logged with `errors.log.enable=true`). With `errors.deadletterqueue.topic.name` set, it also goes to that dead letter queue, unchanged; with `errors.deadletterqueue.context.headers.enable=true` it carries `__connect.errors.*` headers (the message starts with the reason). The Gx DLQ Manager needs both settings to browse and re-drive it |
+| **Sink** | the task fails | the record is skipped (logged with `errors.log.enable=true`). With `errors.deadletterqueue.topic.name` set, it also goes to that dead letter queue, unchanged; with `errors.deadletterqueue.context.headers.enable=true` it carries `__connect.errors.*` headers (the message starts with the reason). The Gx DLQ Manager needs both settings to re-drive it ([Kafka Connect DLQs](https://github.com/ifnesi/graxa/blob/main/graxa-dlq/README.md#kafka-connect-dlqs)) |
 | **Source** | the task fails | the record is skipped (logged with `errors.log.enable=true`); Connect has no source DLQ. What happens to the source item (file, row, message) is the connector's business |
 
 When bad source data must be kept and re-driven: land the raw XML in a topic first, then convert it with

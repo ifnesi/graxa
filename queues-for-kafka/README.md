@@ -96,9 +96,9 @@ how it went. See
 - **The broker writes only six context headers by default** (`__dlq.errors.*`: source topic,
   partition and offset, group, delivery count and message). With
   `errors.deadletterqueue.copy.record.enable=true` it also copies the key and value, but never
-  the original headers. Either way the DLQ Manager (`share-group: true` in
-  [application.yaml](application.yaml)) reads the original from the source topic, so it needs
-  Read there, and an original past the source topic's retention can no longer be re-driven.
+  the original headers. Either way the DLQ Manager knows the broker's records by their
+  `__dlq.errors.*` headers and reads the original from the source topic, so it needs Read there,
+  and an original past the source topic's retention can no longer be re-driven.
 - **The chefs read committed records only** (`share.isolation.level=read_committed`): a re-drive
   is a Kafka transaction, so its orders appear once it commits.
 - **A slow chef loses the order.** A chef holds an order for up to one minute from when it got
@@ -108,5 +108,6 @@ how it went. See
   but on the last delivery it can also ignore it without an error. So the chef estimates the
   lock's end from when the poll returned (the lock starts a little earlier): after that, it
   reports the broker's error ("Not saved") or warns that the answer may not have been saved.
-- **The grid has no Key column** for this DLQ: the broker writes no key. The Source column names
-  each order; the message details show its key, and History once it is re-driven.
+- **The Key column shows `-`** for this DLQ: the broker writes no key unless it copies the record.
+  The Source column names each order; the message details show its key, and History once it is
+  re-driven.
