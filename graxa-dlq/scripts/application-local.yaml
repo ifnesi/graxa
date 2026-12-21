@@ -47,10 +47,11 @@ graxa-dlq:
       value-format: auto
       timestamp-tolerance: 5m               # graxa-convert stamps the failure time
       allowed-targets: [logistics.shipment-events.xml, payments.credit-transfers.xml]
-    # Kafka Connect's DLQ (the http-logistics sink in docker-compose.yml): Connect's own headers, no reason
-    # codes (the reason starts the exception message, shown in the message details).
+    # Kafka Connect's DLQ (the http-logistics sink in docker-compose.yml): Connect's own headers.
+    # graxa-smt's failures show its code as the Reason (graxa-smt README, "Errors").
     - topic: connect.dlq
-      reasons: []
+      reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID, SHAPE_INVALID,
+                UNKNOWN_FIELDS, OUTPUT_TOO_LARGE]
       value-format: auto
       # No timestamp-tolerance: Connect keeps the original record's time, so a backlog or a replay
       # dead-letters records stamped any time before.

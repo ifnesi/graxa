@@ -479,7 +479,7 @@ reads the writer from each record, so one DLQ topic may hold records of several 
 |---|---|---|---|---|
 | graxa (graxa-convert) | `__graxa.errors.` | `reason` (a [code](../graxa-convert/CONFIG.md#dlq-reasons)) | `message` | the copy, or the original for a [record of headers only](#records-of-headers-only) |
 | Queues for Kafka (the broker, KIP-1191) | `__dlq.errors.` | `message` | `message` | the original ([Share group DLQs](#share-group-dlqs-queues-for-kafka)) |
-| Connect (KIP-298) | `__connect.errors.` | none | `exception.message`, `exception.stacktrace` | the copy ([Kafka Connect DLQs](#kafka-connect-dlqs)) |
+| Connect (KIP-298) | `__connect.errors.` | graxa-smt's code, from `exception.message` ([below](#kafka-connect-dlqs)); none for other failures | `exception.message`, `exception.stacktrace` | the copy ([Kafka Connect DLQs](#kafka-connect-dlqs)) |
 | Kafka Streams (KIP-1034) | `__streams.errors.` | none | `message`, `stacktrace` | the copy ([Kafka Streams DLQs](#kafka-streams-dlqs)) |
 | Other | the DLQ's `source-header-prefix` | `reason` under `error-header-prefix` | `exception.message`, else `message`; `exception.stacktrace`, else `stacktrace`, under `error-header-prefix` | the copy |
 
@@ -626,7 +626,15 @@ errors.deadletterqueue.topic.replication.factor=1
 The context headers (`__connect.errors.*`) are what the app reads: without them a record has
 **No DLQ headers** and can't be re-driven. Connect writes a full copy of the record, which the
 app re-drives as it is, without the context headers. The drawer shows the exception message and
-stack trace; Connect writes no reason code.
+stack trace.
+
+Connect writes no reason header. For a [graxa-smt](../graxa-smt/README.md#errors) failure the
+**Reason** is its code, which starts the exception message (`FIELD_MISSING: ...`): when the
+record failed in a transformation (`stage` `TRANSFORMATION`) with a `DataException` whose message
+starts with one of graxa-smt's seven codes and `": "`, thrown by graxa-smt itself (the first frame
+of its stack trace is `io.graxa.convert.ConvertXml.apply`). Any other Connect record has no
+reason. List the seven codes in the DLQ's `reasons` to filter on them, as
+[scripts/application-local.yaml](scripts/application-local.yaml) does.
 
 - **What reaches the DLQ:** converter and transform failures (graxa-smt's included), and the
   connector's own failures only where it reports them to Connect. Source connectors have no DLQ.

@@ -110,6 +110,7 @@ A record the SMT can't convert raises `DataException("<REASON>: <message>")`, ha
 `errors.*` settings like any transform failure. The reasons are graxa-convert's conversion reasons:
 `XML_MALFORMED`, `RECORD_PATH_NOT_FOUND`, `FIELD_MISSING`, `VALUE_INVALID`, `SHAPE_INVALID`,
 `UNKNOWN_FIELDS`, `OUTPUT_TOO_LARGE` ([CONFIG.md · DLQ reasons](https://github.com/ifnesi/graxa/blob/main/graxa-convert/CONFIG.md#dlq-reasons)).
+In Connect's DLQ the Gx DLQ Manager shows that code as the record's Reason, and filters on it.
 
 | Connector | `errors.tolerance=none` (default) | `errors.tolerance=all` |
 |---|---|---|

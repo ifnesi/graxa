@@ -183,6 +183,11 @@ class DlqBrowserTest {
         assertThat(originals.get(b.location()).record().value()).isEqualTo("o".getBytes(UTF_8));
     }
 
+    /** Whether a search for {@code reason} over all time finds {@code message}. */
+    static boolean matches(DlqMessage message, String reason) {
+        return new DlqBrowser.Search(Instant.EPOCH, Instant.ofEpochMilli(Long.MAX_VALUE), reason, null, null).matches(message);
+    }
+
     @Test void theReasonFilterMatchesEachWritersReasonExactly() {
         var graxa = message(0, 1, 20, "input");   // reason "bad"
         var queues = share(2, "input", 3);

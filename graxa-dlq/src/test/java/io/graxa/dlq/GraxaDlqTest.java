@@ -157,6 +157,70 @@ class GraxaDlqTest {
         assertThat(new DlqMessage(GRAXA, message.record()).writer()).as("the prefix is the entry's").isEqualTo(Writer.UNKNOWN);
     }
 
+    /** A Connect record as Connect writes it for a failed transform (the frames as in a real connect.dlq). */
+    private static DlqMessage smt(String stage, String exception, String message, String trace) {
+        var headers = new RecordHeaders().add("__connect.errors.topic", "input".getBytes(UTF_8));
+        if (stage != null) headers.add("__connect.errors.stage", stage.getBytes(UTF_8))
+                .add("__connect.errors.class.name", "org.apache.kafka.connect.runtime.TransformationStage".getBytes(UTF_8));
+        if (exception != null) headers.add("__connect.errors.exception.class.name", exception.getBytes(UTF_8));
+        if (message != null) headers.add("__connect.errors.exception.message", message.getBytes(UTF_8));
+        if (trace != null) headers.add("__connect.errors.exception.stacktrace", trace.getBytes(UTF_8));
+        return connect(headers);
+    }
+
+    private static final String DATA = "org.apache.kafka.connect.errors.DataException";
+    private static final String STAGE = "\tat org.apache.kafka.connect.runtime.TransformationStage.apply(TransformationStage.java:57)\n";
+
+    private static String trace(String message, String firstFrame) {
+        return DATA + ": " + message + "\n" + firstFrame + STAGE
+                + "Caused by: io.graxa.convert.ConversionException: x\n\tat io.graxa.convert.Converter.convert(Converter.java:1)\n";
+    }
+
+    @Test void graxaSmtsCodeIsAConnectRecordsReason() {
+        String smt = "\tat io.graxa.convert.ConvertXml.apply(ConvertXml.java:139)\n";
+        String missing = "FIELD_MISSING: ShipmentEvent.eventType: missing (element/attribute 'eventType')";
+        var record = smt("TRANSFORMATION", DATA, missing, trace(missing, smt));
+        assertThat(record.reason()).isEqualTo("FIELD_MISSING");
+        assertThat(DlqBrowserTest.matches(record, "FIELD_MISSING")).isTrue();
+        // The XML parser's own "at [row,col]" lines (a space, not a tab) are no frames.
+        String malformed = "XML_MALFORMED: XML parsing failed: Unexpected EOF\n at [row,col {unknown-source}]: [1,335]";
+        assertThat(smt("TRANSFORMATION", DATA, malformed, trace(malformed, smt)).reason()).isEqualTo("XML_MALFORMED");
+        assertThat(smt("TRANSFORMATION", DATA, missing,
+                trace(missing, "\tat plugin-loader//io.graxa.convert.ConvertXml.apply(ConvertXml.java:139)\n")).reason())
+                .as("a class loader's name before the class").isEqualTo("FIELD_MISSING");
+
+        // graxa-smt README, "Errors": spelled out, so a code dropped from the app's list fails here.
+        var codes = List.of("XML_MALFORMED", "RECORD_PATH_NOT_FOUND", "FIELD_MISSING", "VALUE_INVALID",
+                "SHAPE_INVALID", "UNKNOWN_FIELDS", "OUTPUT_TOO_LARGE");
+        assertThat(DlqMessage.SMT_REASONS).containsExactlyInAnyOrderElementsOf(codes);
+        for (String code : codes) {
+            String text = code + ": x";
+            assertThat(smt("TRANSFORMATION", DATA, text, trace(text, smt)).reason()).as(code).isEqualTo(code);
+        }
+        // The message is the heading, whatever it holds: "Caused by: " in an invalid value...
+        String value = "VALUE_INVALID: x: not a boolean (true/false/1/0): \"Caused by: x\"";
+        assertThat(smt("TRANSFORMATION", DATA, value, trace(value, smt)).reason()).isEqualTo("VALUE_INVALID");
+
+        String other = "\tat org.apache.kafka.connect.transforms.Cast.apply(Cast.java:1)\n";
+        // ...or a line that looks like graxa-smt's frame, before another transform's real one.
+        String framed = "VALUE_INVALID: x\n\tat io.graxa.convert.ConvertXml.apply(ConvertXml.java:139)";
+        assertThat(smt("TRANSFORMATION", DATA, framed, trace(framed, other)).reason()).isNull();
+        for (var none : List.of(
+                smt("TRANSFORMATION", DATA, missing, trace(missing, other)),                  // another transform
+                smt("TRANSFORMATION", DATA, missing, trace(missing, other + smt)),            // graxa-smt deeper down
+                smt("TRANSFORMATION", DATA, missing, trace(missing, "\tat example.\u0394.apply(X.java:1)\n" + smt)),
+                smt("TRANSFORMATION", DATA, missing, DATA + ": " + missing + "\n\tSuppressed: x\n\t" + smt),
+                smt("TRANSFORMATION", DATA, missing, DATA + ": " + missing + "\nCaused by: x\n" + smt),   // a cause's frame
+                smt("TRANSFORMATION", DATA, missing, null),                                   // no stack trace
+                smt("VALUE_CONVERTER", DATA, missing, trace(missing, smt)),                   // not a transform
+                smt(null, DATA, missing, trace(missing, smt)),                                // no stage
+                smt("TRANSFORMATION", "java.lang.IllegalStateException", missing, trace(missing, smt)),
+                smt("TRANSFORMATION", DATA, "SELECTOR_MISSING: x", trace("SELECTOR_MISSING: x", smt)),   // not graxa-smt's
+                smt("TRANSFORMATION", DATA, "FIELD_MISSING without a colon", trace("x", smt)),
+                smt("TRANSFORMATION", DATA, null, trace(missing, smt))))
+            assertThat(none.reason()).as(none.record().headers().toString()).isNull();
+    }
+
     @Test void connectRecordsAreAlwaysCopies() {
         // A tombstone from Connect is a copy: it never reads a source topic.
         var message = connect(new RecordHeaders().add("__connect.errors.topic", "input".getBytes(UTF_8))

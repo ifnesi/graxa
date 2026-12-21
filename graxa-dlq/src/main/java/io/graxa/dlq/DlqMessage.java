@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -43,6 +44,10 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
     /** The built-in writers' prefixes: a re-drive drops every header under them, whatever the record's writer. */
     static final List<String> RESERVED = Stream.of(Writer.values()).map(w -> w.prefix).filter(Objects::nonNull).toList();
     static final String ORIGINAL_TIMESTAMP = Writer.GRAXA.prefix + "original.timestamp";
+    /** graxa-smt's reasons, which start its DataException's message: "FIELD_MISSING: ...". */
+    static final Set<String> SMT_REASONS = Set.of("XML_MALFORMED", "RECORD_PATH_NOT_FOUND", "FIELD_MISSING",
+            "VALUE_INVALID", "SHAPE_INVALID", "UNKNOWN_FIELDS", "OUTPUT_TOO_LARGE");
+    private static final String DATA_EXCEPTION = "org.apache.kafka.connect.errors.DataException";
 
     record Location(int partition, long offset) {
         Location {
@@ -166,15 +171,46 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
         }
     }
 
-    /** graxa's reason code, the broker's text, or an other writer's {@code reason} under its error prefix. */
+    /** graxa's reason code, the broker's text, graxa-smt's code on a Connect record, or an other writer's {@code reason}. */
     String reason() {
         return switch (writer()) {
             case GRAXA -> sourceHeader("reason");
             case QUEUES -> sourceHeader("message");
             case OTHER -> error("reason");
-            case CONNECT, STREAMS, AMBIGUOUS, UNKNOWN -> null;
+            case CONNECT -> smtReason();
+            case STREAMS, AMBIGUOUS, UNKNOWN -> null;
         };
     }
+    /**
+     * graxa-smt's code on a Connect record, or null. Connect writes no reason, so the code is read
+     * from the exception message only when graxa-smt raised it: a transformation's DataException,
+     * whose message starts with one of its codes and ": ", thrown by ConvertXml.apply. The stack
+     * trace must start with the exception's own heading ("DataException: " and the whole message,
+     * which may span lines), and the very next line is its first frame: never a line of the
+     * message, a cause's or a suppressed exception's. (Connect names TransformationStage in
+     * class.name for every transform.)
+     */
+    private String smtReason() {
+        if (!"TRANSFORMATION".equals(sourceHeader("stage")) || !DATA_EXCEPTION.equals(sourceHeader("exception.class.name")))
+            return null;
+        String message = sourceHeader("exception.message");
+        int colon = message == null ? -1 : message.indexOf(": ");
+        if (colon < 0 || !SMT_REASONS.contains(message.substring(0, colon))) return null;
+        String trace = sourceHeader("exception.stacktrace");
+        String heading = DATA_EXCEPTION + ": " + message;
+        if (trace == null || !trace.startsWith(heading)) return null;
+        String rest = trace.substring(heading.length());
+        rest = rest.startsWith("\r\n") ? rest.substring(2) : rest.startsWith("\n") ? rest.substring(1) : null;
+        if (rest == null || !rest.startsWith("\tat ")) return null;
+        int paren = rest.indexOf('(');
+        int end = rest.indexOf('\n');
+        if (paren < 0 || end >= 0 && end < paren) return null;
+        // "[loader/][module@version/]class.method": the class and method after the last "/".
+        String method = rest.substring(4, paren);
+        return method.substring(method.lastIndexOf('/') + 1).equals("io.graxa.convert.ConvertXml.apply")
+                ? message.substring(0, colon) : null;
+    }
+
     /** The error text: the writer's message, or Connect's exception message. */
     String errorMessage() {
         return switch (writer()) {
