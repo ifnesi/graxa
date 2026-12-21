@@ -59,8 +59,9 @@ final class SchemaInference {
         if (root == null) root = new Field(name);
         if (!root.name.equals(name))
             throw new IllegalArgumentException("conflicting roots: " + root.name + " and " + name);
+        if (document.content() == null) throw new IllegalStateException("no XML content for the sample");
         samples++;
-        root.observe(node);
+        root.observe(List.of(node), List.of(document.content().at(path)), false);
     }
 
     private final class Field {
@@ -89,39 +90,71 @@ final class SchemaInference {
             if (decl != null) decl.children.forEach((key, child) -> children.put(key, new Field(key, child)));
         }
 
-        void observe(JsonNode node) {
+        /** The admitted occurrences of this field in one parent; only they count towards shape and presence. */
+        void observe(List<JsonNode> values, List<XmlContent.Node> contents, boolean array) {
             if (lastSample != samples) present++;
             lastSample = samples;
             parents++;
-            if (node.isArray()) {
-                repeated = true;
-                node.forEach(this::single);
-            } else single(node);
+            if (array) repeated = true;
+            for (int i = 0; i < values.size(); i++) single(values.get(i), contents.get(i));
         }
 
-        void single(JsonNode node) {
+        void single(JsonNode node, XmlContent.Node content) {
             occurrences++;
             if (node.isValueNode()) text(node);
             else node.properties().forEach(entry -> {
-                if (entry.getKey().isEmpty()) text(entry.getValue());
-                else {
-                    Field child = children.get(entry.getKey());
-                    if (child == null) {
-                        // Where the XSD is closed, an unexpected name stays unknown (drop, capture or strict).
-                        if (decl != null && !decl.open()) {
-                            undeclared.merge(entry.getKey(), 1, Integer::sum);
-                            return;
-                        }
-                        child = new Field(entry.getKey());
-                        children.put(entry.getKey(), child);
-                    }
-                    child.observe(entry.getValue());
+                String key = entry.getKey();
+                if (key.isEmpty()) {
+                    text(entry.getValue());
+                    return;
                 }
+                // Jackson folds an attribute and children of one local name into one array; XmlContent
+                // keeps each occurrence, attributes first, in the same order.
+                JsonNode value = entry.getValue();
+                List<JsonNode> values = new ArrayList<>();
+                if (value.isArray()) value.forEach(values::add);
+                else values.add(value);
+                List<XmlContent.Node> group = content == null ? null : content.group(key);
+                if (group != null && group.size() != values.size()) group = null;
+                // Under a declaration the kind decides; never guess it.
+                if (decl != null && group == null)
+                    throw new IllegalStateException("can't tell attributes from elements for " + name + "/" + key
+                            + ": the XML content doesn't match the parsed tree");
+                Field child = children.get(key);
+                List<JsonNode> admitted = new ArrayList<>();
+                List<XmlContent.Node> kinds = new ArrayList<>();
+                for (int i = 0; i < values.size(); i++) {
+                    XmlContent.Node occurrence = group == null ? null : group.get(i);
+                    if (admits(child, occurrence)) {
+                        admitted.add(values.get(i));
+                        kinds.add(occurrence);
+                    } else {
+                        // Not allowed here: it stays unknown (drop, capture or strict).
+                        undeclared.merge(occurrence != null && occurrence.attribute() ? "@" + key : key, 1, Integer::sum);
+                    }
+                }
+                if (admitted.isEmpty()) return;
+                if (child == null) {
+                    child = new Field(key);
+                    children.put(key, child);
+                }
+                child.observe(admitted, kinds, admitted.size() > 1);
             });
         }
 
+        /**
+         * Whether an occurrence may feed the field. A declaration counts for its own kind (attribute or
+         * element); anything else needs this element's wildcard of that kind.
+         */
+        private boolean admits(Field child, XmlContent.Node occurrence) {
+            if (decl == null) return true;   // known from samples only
+            boolean attribute = occurrence.attribute();
+            if (child != null && child.decl != null && child.decl.attribute == attribute) return true;
+            return attribute ? decl.openAttributes : decl.openElements;
+        }
+
         void text(JsonNode node) {
-            if (decl != null && decl.type == null && decl.textType == null && !decl.open()) {
+            if (decl != null && decl.type == null && decl.textType == null && !decl.openText) {
                 if (!node.isValueNode() || !node.asText().isBlank()) undeclared.merge("#text", 1, Integer::sum);
                 return;
             }
@@ -269,16 +302,15 @@ final class SchemaInference {
         ObjectNode record = instance.objectNode().put("type", "record").put("name", recordName);
         if (parent == root && parent.decl != null && parent.decl.doc != null) record.put("doc", parent.decl.doc);
         var fields = record.putArray("fields");
-        String where = parent == root ? "<root>" : path.substring(0, path.length() - 1);
-        parent.undeclared.forEach((xml, count) -> report.add("not in XSD " + where + " " + xml + " (" + count
-                + "x, left to unknown-fields)"));
+        reportUndeclared(parent, parent == root ? "<root>" : path.substring(0, path.length() - 1));
         for (Field child : parent.children.values()) {
             XsdModel.Node decl = child.decl;
             boolean complex = !child.children.isEmpty();
-            boolean declaredText = decl != null && decl.complex && (decl.textType != null || decl.open() && child.nonEmptyText > 0);
+            boolean declaredText = decl != null && decl.complex && (decl.textType != null || decl.openText && child.nonEmptyText > 0);
             if (!complex && decl != null && decl.complex && !declaredText) {
                 report.add("skipped " + path + child.name + ": the XSD declares no attributes, children or text"
                         + (decl.open() ? " and no sample filled its wildcard" : ""));
+                reportUndeclared(child, path + child.name);   // its own record isn't built: report here
                 continue;
             }
             String name = fieldName(camel(child.name), child.name, path);
@@ -302,6 +334,7 @@ final class SchemaInference {
             ObjectNode field = field(name, type, mandatory);
             if (decl != null && decl.doc != null) field.put("doc", decl.doc);
             fields.add(field);
+            if (!complex) reportUndeclared(child, path + name);   // a scalar builds no record to report it
         }
         boolean declaredText = parent.decl != null && parent.decl.textType != null;
         // <x/> beside <x a="1"/> is an empty record, not text: only real text makes a text field.
@@ -314,5 +347,10 @@ final class SchemaInference {
                     + (declaredText ? " (xsd)" : parent.details()));
         }
         return record;
+    }
+
+    private void reportUndeclared(Field field, String where) {
+        field.undeclared.forEach((xml, count) -> report.add("not in XSD " + where + " " + xml + " (" + count
+                + "x, left to unknown-fields)"));
     }
 }

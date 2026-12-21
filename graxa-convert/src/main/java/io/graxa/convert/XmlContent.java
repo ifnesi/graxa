@@ -109,6 +109,11 @@ final class XmlContent extends StreamReaderDelegate {
 
         Node(boolean attribute) { this.attribute = attribute; }
 
+        boolean attribute() { return attribute; }
+
+        /** The occurrences of a local name, attributes first, in the order of Jackson's combined array. */
+        List<Node> group(String name) { return children.get(name); }
+
         boolean attributesOnly() { return !hasElements && !children.isEmpty() && text.isEmpty(); }
 
         private Node add(String name, boolean attribute) {

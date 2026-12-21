@@ -131,7 +131,7 @@ class XsdSchemaTest {
         // temperature was admitted by the extensions wildcard; its xs:anyAttribute leaves it open.
         assertNotNull(optional(optional(event, "extensions"), "temperature").getField("vendor"));
         String report = read("report.txt");
-        assertTrue(report.contains("not in XSD location extra (1x, left to unknown-fields)"), report);
+        assertTrue(report.contains("not in XSD location @extra (1x, left to unknown-fields)"), report);
     }
 
     @Test void requiredFromXsdFollowsUseAndMinOccurs() throws Exception {

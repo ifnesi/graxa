@@ -23,7 +23,8 @@ import java.util.regex.Pattern;
  * {@code vessel}, {@code seal} and the other carrier extensions. Elements admitted that way do not expand their
  * own wildcards (that would recurse through the whole schema set); every unexpanded wildcard,
  * {@code processContents="skip"} and {@code xs:anyAttribute} leaves the element open, so names
- * seen in samples may be added there. A recursive type is cut where it repeats.
+ * seen in samples may be added there: child elements where an element wildcard allows them,
+ * attributes where an attribute wildcard does. A recursive type is cut where it repeats.
  */
 final class XsdModel {
     static final class Node {
@@ -33,7 +34,9 @@ final class XsdModel {
         String textType;           // own text beside attributes or children (simple or mixed content)
         boolean complex;           // has (or may have) attributes or children
         boolean repeated, required, wildcard;
-        boolean openElements, openAttributes;
+        // What samples may add: xs:any opens child elements, xs:anyAttribute attributes. Neither admits
+        // text in element-only content; only xs:anyType and a recursive cut leave text to samples.
+        boolean openElements, openAttributes, openText;
         String doc;
         final Map<String, Node> children = new LinkedHashMap<>();
 
@@ -142,14 +145,14 @@ final class XsdModel {
         var complex = (XSComplexTypeDefinition) type;
         node.complex = true;
         if (XMLConstants.W3C_XML_SCHEMA_NS_URI.equals(complex.getNamespace()) && "anyType".equals(complex.getName())) {
-            node.openElements = node.openAttributes = true;
+            node.openElements = node.openAttributes = node.openText = true;
             report.add("xsd " + location + ": xs:anyType, structure left to samples and unknown-fields");
             return node;
         }
         Object key = complex.getAnonymous() ? declaration : complex;
         if (stack.contains(key)) {
             report.add("xsd " + location + ": recursive type cut here (left to unknown-fields)");
-            node.openElements = node.openAttributes = true;
+            node.openElements = node.openAttributes = node.openText = true;
             return node;
         }
         stack.push(key);

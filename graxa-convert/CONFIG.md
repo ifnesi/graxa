@@ -697,16 +697,30 @@ would recurse through the whole schema set. How often each admitted element occu
 is unknown, hence `--wildcard-elements` and `--array-fields`.
 
 **Samples with an XSD.** Samples never change a declared type or remove a field.
-Where the XSD is open (an unexpanded `xs:any`, `processContents="skip"`,
-`xs:anyAttribute`, `xs:anyType`), names seen in samples are added with inferred
-types, such as a telematics vendor's `geofence` element or a `probeId` attribute on `temperature`. Where it is closed,
-an undeclared name is reported as `not in XSD ... left to unknown-fields`, and the
-route's `unknown-fields` mode decides. The report's `incompatible samples` lines
+Where the XSD is open, names seen in samples are added with inferred types, such as a
+telematics vendor's `geofence` element or a `probeId` attribute on `temperature`. Each
+wildcard opens only its own kind:
+
+| The XSD element has | Samples may add |
+|---|---|
+| an unexpanded `xs:any` (or `processContents="skip"`) | child elements |
+| `xs:anyAttribute` | attributes |
+| `xs:anyType`, or a recursive type cut | attributes, child elements and text |
+
+No wildcard admits text in element-only content; mixed and simple content declare their
+text. A declared name counts for its own kind: a declared attribute `vendor` doesn't
+admit a child `<vendor>`. Anything not admitted is reported as `not in XSD ... left to
+unknown-fields` (an attribute with `@`, text as `#text`), and the route's
+`unknown-fields` mode decides. The report's `incompatible samples` lines
 count samples the proposed schema would reject. Samples that repeat an element the
 XSD allows once make it an array, and the report says so.
 
 **Limits.** A recursive type is cut where it repeats (left to `unknown-fields`). An
-element with the name of an attribute of the same parent keeps the attribute.
+element with the name of an attribute of the same parent keeps the attribute. At run time
+the converter matches fields by local name, attribute or child: a child can fill a field
+inferred from an attribute of the same name (and the other way round) in another message,
+whatever `unknown-fields` says, and a message with both, for a field the schema holds once,
+fails with `SHAPE_INVALID`.
 Substitution groups are not expanded. Schema locations must be local files: the
 tool refuses `http:` and other URLs, so it never fetches a schema over the network.
 The XSD is a reference for the schema, not a validator: a message that converts is
