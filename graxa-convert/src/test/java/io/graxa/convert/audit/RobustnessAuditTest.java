@@ -56,7 +56,7 @@ class RobustnessAuditTest {
     }
 
     private static String reason(org.apache.kafka.streams.test.TestRecord<byte[], byte[]> r) {
-        return new String(r.headers().lastHeader("__dlq.graxa.errors.reason").value(), UTF_8);
+        return new String(r.headers().lastHeader("__graxa.errors.reason").value(), UTF_8);
     }
 
     private static XmlToAvro converter(String schema, String mode, int outputLimit) {

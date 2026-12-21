@@ -73,7 +73,7 @@ class TopologyRound2Test {
             send(key, XML.getBytes(UTF_8), headers);
             if (limit == exact) assertEquals(valueSize, topic("out").readRecord().value().length);
             else assertEquals("OUTPUT_TOO_LARGE", new String(topic("dead").readRecord().headers()
-                    .lastHeader("__dlq.graxa.errors.reason").value(), UTF_8));
+                    .lastHeader("__graxa.errors.reason").value(), UTF_8));
         }
     }
 
@@ -86,7 +86,7 @@ class TopologyRound2Test {
         send(binary, "<R><v>x</v></R>".getBytes(UTF_8), new RecordHeaders());
         var dead = topic("dead").readRecord();
         assertArrayEquals(binary, dead.key());
-        assertEquals("KEY_MISSING", new String(dead.headers().lastHeader("__dlq.graxa.errors.reason").value(), UTF_8));
+        assertEquals("KEY_MISSING", new String(dead.headers().lastHeader("__graxa.errors.reason").value(), UTF_8));
     }
 
     @Test void nullKeyAndTombstoneGoToTheDlqUnchanged() throws Exception {
@@ -123,6 +123,6 @@ class TopologyRound2Test {
         assertArrayEquals(key, dead.key());
         assertArrayEquals(value, dead.value());
         assertArrayEquals("abc".getBytes(UTF_8), dead.headers().lastHeader("trace").value());
-        assertEquals("out", new String(dead.headers().lastHeader("__dlq.graxa.errors.target.topic").value(), UTF_8));
+        assertEquals("out", new String(dead.headers().lastHeader("__graxa.errors.target.topic").value(), UTF_8));
     }
 }

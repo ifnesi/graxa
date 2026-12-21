@@ -344,7 +344,7 @@ class ExamplesEndToEndTest {
         var headers = record.headers();
         assertEquals("UNKNOWN_FIELDS", new String(headers.lastHeader(DeadLetter.PREFIX + "reason").value(), UTF_8));
         assertEquals("Unknown fields: extensions.remark, extensions.remark.@source, extensions.vessel.@callSign",
-                new String(headers.lastHeader(DeadLetter.SOURCE + "message").value(), UTF_8));
+                new String(headers.lastHeader(DeadLetter.PREFIX + "message").value(), UTF_8));
         assertTrue(dead.isEmpty());
         assertTrue(outputs.get(TO).isEmpty());
     }

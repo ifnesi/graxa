@@ -139,21 +139,22 @@ class AppTest {
         String prefix = DeadLetter.PREFIX;
         assertEquals(WALL_CLOCK.toEpochMilli(), record.timestamp());
         assertEquals(Long.toString(INPUT_TIME.toEpochMilli()), header(h, prefix + "original.timestamp"));
-        // Source location in the Queues for Kafka (share group DLQ) names
-        assertEquals(source, header(h, "__dlq.errors.topic"));
-        assertEquals("0", header(h, "__dlq.errors.partition"));
-        assertEquals(String.valueOf(offset), header(h, "__dlq.errors.offset"));
-        assertEquals(ROUTES.applicationId(), header(h, "__dlq.errors.group"));
-        assertEquals("1", header(h, "__dlq.errors.delivery.count"));
-        assertNull(h.lastHeader(prefix + "topic"));
+        // The source record, under graxa's own prefix
+        assertEquals(source, header(h, prefix + "topic"));
+        assertEquals("0", header(h, prefix + "partition"));
+        assertEquals(String.valueOf(offset), header(h, prefix + "offset"));
+        assertEquals(ROUTES.applicationId(), header(h, prefix + "group"));
+        assertNull(h.lastHeader(prefix + "delivery.count"));
         assertNull(h.lastHeader(prefix + "application.id"));
         assertEquals(reason, header(h, prefix + "reason"));
-        assertFalse(header(h, "__dlq.errors.message").isBlank());
+        assertFalse(header(h, prefix + "message").isBlank());
         // graxa adds only these: no exception class, stack trace, failure time or second message
         var graxa = new java.util.TreeSet<String>();
         h.forEach(header -> { if (header.key().startsWith(prefix)) graxa.add(header.key().substring(prefix.length())); });
-        assertEquals(target == null ? java.util.Set.of("original.timestamp", "reason")
-                : java.util.Set.of("original.timestamp", "reason", "target.topic"), graxa);
+        var expected = new java.util.TreeSet<>(java.util.Set.of("topic", "partition", "offset", "group", "message",
+                "original.timestamp", "reason"));
+        if (target != null) expected.add("target.topic");
+        assertEquals(expected, graxa);
         if (target != null) assertEquals(target, header(h, prefix + "target.topic"));
     }
 
@@ -187,7 +188,7 @@ class AppTest {
             var dead = outputs.get("dead").readRecord();
             assertArrayEquals(bytes, dead.value());
             assertEquals("XML_MALFORMED", header(dead.headers(), DeadLetter.PREFIX + "reason"));
-            assertTrue(header(dead.headers(), DeadLetter.SOURCE + "message").contains("UTF-8"));
+            assertTrue(header(dead.headers(), DeadLetter.PREFIX + "message").contains("UTF-8"));
         }
         good("direct", 2, "\uFEFF<?xml version='1.0' encoding='utf-8'?>" + xml, "orders", "id", "2");
     }
@@ -252,7 +253,7 @@ class AppTest {
         var record = outcome("dead", 2);
         assertEquals(xml, new String(record.value(), UTF_8));
         assertEquals("UNKNOWN_FIELDS", header(record.headers(), DeadLetter.PREFIX + "reason"));
-        assertEquals("Unknown fields: @x", header(record.headers(), DeadLetter.SOURCE + "message"));
+        assertEquals("Unknown fields: @x", header(record.headers(), DeadLetter.PREFIX + "message"));
         assertEquals("orders", header(record.headers(), DeadLetter.PREFIX + "target.topic"));
     }
 
@@ -403,9 +404,9 @@ class AppTest {
         assertNull(record.value());
         assertEquals(WALL_CLOCK.toEpochMilli(), record.timestamp());
         assertNull(record.headers().lastHeader("source"), "no input header");
-        assertTrue(java.util.Arrays.stream(record.headers().toArray()).allMatch(h -> h.key().startsWith("__dlq.")));
-        assertEquals("direct", header(record.headers(), "__dlq.errors.topic"));
-        assertEquals("0", header(record.headers(), "__dlq.errors.offset"));
+        assertTrue(java.util.Arrays.stream(record.headers().toArray()).allMatch(h -> h.key().startsWith(DeadLetter.PREFIX)));
+        assertEquals("direct", header(record.headers(), DeadLetter.PREFIX + "topic"));
+        assertEquals("0", header(record.headers(), DeadLetter.PREFIX + "offset"));
         assertEquals("XML_MALFORMED", header(record.headers(), DeadLetter.PREFIX + "reason"));
         assertEquals(Long.toString(INPUT_TIME.toEpochMilli()), header(record.headers(), DeadLetter.PREFIX + "original.timestamp"));
     }

@@ -171,20 +171,24 @@ class ConversionTest {
 
     @Test void boundsUtf8HeadersAndRemovesStaleTarget() throws Exception {
         String large = "a" + "🙂".repeat(3000);   // the ASCII prefix makes both limits fall inside a 4-byte character
+        // Every DLQ writer's headers on the input are dropped: graxa's, a share group's and Connect's.
         var original = new RecordHeaders().add(DeadLetter.PREFIX + "target.topic", new byte[1])
-                .add(DeadLetter.SOURCE + "topic", "stale".getBytes(UTF_8)).add("producer", "kept".getBytes(UTF_8));
+                .add(DeadLetter.PREFIX + "topic", "stale".getBytes(UTF_8)).add("__dlq.errors.topic", "q".getBytes(UTF_8))
+                .add("__connect.errors.topic", "c".getBytes(UTF_8)).add("producer", "kept".getBytes(UTF_8));
         var error = new ConversionException(SELECTOR_UNKNOWN, large);
         var result = new DeadLetter.Result(null, null, large.getBytes(UTF_8), error);
         var headers = DeadLetter.headers(original, result, large, "in", 0, 1, Long.MAX_VALUE);
         assertArrayEquals(Long.toString(Long.MAX_VALUE).getBytes(UTF_8),
                 headers.lastHeader(DeadLetter.PREFIX + "original.timestamp").value());
         assertNull(headers.lastHeader(DeadLetter.PREFIX + "target.topic"));
-        assertArrayEquals("in".getBytes(UTF_8), headers.lastHeader(DeadLetter.SOURCE + "topic").value());
-        assertEquals(1, java.util.stream.StreamSupport.stream(headers.headers(DeadLetter.SOURCE + "topic").spliterator(), false).count());
+        assertArrayEquals("in".getBytes(UTF_8), headers.lastHeader(DeadLetter.PREFIX + "topic").value());
+        assertEquals(1, java.util.stream.StreamSupport.stream(headers.headers(DeadLetter.PREFIX + "topic").spliterator(), false).count());
         assertArrayEquals("kept".getBytes(UTF_8), headers.lastHeader("producer").value());
+        assertNull(headers.lastHeader("__dlq.errors.topic"));
+        assertNull(headers.lastHeader("__connect.errors.topic"));
         for (var h : headers) UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(h.value()));   // valid UTF-8
-        assertEquals(1 + 255 * 4, headers.lastHeader(DeadLetter.SOURCE + "message").value().length);   // 1,024-byte limit
-        assertEquals(1 + 127 * 4, headers.lastHeader(DeadLetter.SOURCE + "group").value().length);     // 512-byte limit
+        assertEquals(1 + 255 * 4, headers.lastHeader(DeadLetter.PREFIX + "message").value().length);   // 1,024-byte limit
+        assertEquals(1 + 127 * 4, headers.lastHeader(DeadLetter.PREFIX + "group").value().length);     // 512-byte limit
     }
 
     @Test void rejectsMapWithAttributesAndText() {

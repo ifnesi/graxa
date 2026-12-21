@@ -36,7 +36,7 @@
 <polyline points="420,255 581,255" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
 <rect x="315.1" y="215" width="374.8" height="36" rx="4" fill="#ffffff" fill-opacity="0.92"/>
 <text x="502.5" y="228" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">3. headers naming the input record</text>
-<text x="502.5" y="243" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">+ __dlq.errors.* (source) + __dlq.graxa.errors.* (reason)</text>
+<text x="502.5" y="243" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">+ __graxa.errors.* (source, reason)</text>
 <polyline points="750,304 911,304" fill="none" stroke="#4b5563" stroke-width="1.6" marker-end="url(#head)"/>
 <rect x="661.1" y="279" width="342.8" height="21" rx="4" fill="#ffffff" fill-opacity="0.92"/>
 <text x="832.5" y="292" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#374151">4. sign in through the OIDC proxy (X-Forwarded-User)</text>

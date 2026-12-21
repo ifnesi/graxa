@@ -34,7 +34,7 @@ startup error, and the offline tools. For an overview of the converter start wit
 | Unknown fields | XML attributes or element values inside the selected record that conversion did not consume. |
 | `extras` | A conventional name for the optional map that captures unknown paths and string values. |
 | DLQ | The dead-letter queue. A Kafka topic with a record for each message that failed routing or conversion: headers naming the input record, or with `dlqCopyRecord: true` also its key, XML and headers. |
-| Reason code | A stable label in the `__dlq.graxa.errors.reason` header that explains a DLQ result. |
+| Reason code | A stable label in the `__graxa.errors.reason` header that explains a DLQ result. |
 
 ## How one message travels
 
@@ -307,10 +307,10 @@ the same property. Avoid that ambiguity when designing scalar fields.
 
 A message that fails goes to the DLQ (as a reference to the input record, or a copy with
 `dlqCopyRecord: true`), with its reason in
-`__dlq.graxa.errors.reason` and the field path in `__dlq.errors.message`
+`__graxa.errors.reason` and the field path in `__graxa.errors.message`
 ([all DLQ headers](README.md#dead-letter-queue)). In the Gx DLQ Manager, open **Messages**,
 pick the **DLQ topic**, filter **Reason** by the code below and open a row to see the error,
-the original XML and its headers (read from the input topic when the DLQ record holds only headers). `__dlq.graxa.errors.target.topic` shows the chosen
+the original XML and its headers (read from the input topic when the DLQ record holds only headers). `__graxa.errors.target.topic` shows the chosen
 destination when routing got that far.
 
 | Reason | Cause | Fix before re-drive | Worked example |

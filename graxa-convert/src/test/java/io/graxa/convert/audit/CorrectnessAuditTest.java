@@ -65,7 +65,7 @@ class CorrectnessAuditTest {
         String xml = "<Order><id>1 &bogus; </id></Order>";
         assertDoesNotThrow(() -> in.pipeInput("k", xml), "message must not kill the stream thread");
         var record = dead.readRecord();
-        assertEquals("XML_MALFORMED", new String(record.headers().lastHeader("__dlq.graxa.errors.reason").value(), UTF_8));
+        assertEquals("XML_MALFORMED", new String(record.headers().lastHeader("__graxa.errors.reason").value(), UTF_8));
     }
 
     // F: DLQ record = original XML + original headers + up to ~4 KB graxa headers. An input that

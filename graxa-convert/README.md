@@ -185,33 +185,32 @@ A message that can't be converted gets a record on `dlqTopic`. Like a share grou
 dead-letter queue (Queues for Kafka, KIP-1191), it holds by default **only headers**: no key,
 no value, none of the producer's headers. The headers name the input record (topic,
 partition, offset), which stays the one copy of the data. Set `dlqCopyRecord: true` in
-`routes.yaml` to also copy the message **exactly as it arrived**: same key (byte for byte,
-whatever its encoding), same XML value, same producer headers.
+`routes.yaml` to also copy the message as it arrived: same key (byte for byte, whatever its
+encoding), same XML value, same producer headers except any reserved DLQ headers (below).
 
-Where the record came from uses the names of Kafka's share group dead-letter queues
-(`__dlq.errors.*`), so one DLQ tool can handle both. graxa's own details go in
-`__dlq.graxa.errors.*`:
+Every header graxa adds is under its own prefix, `__graxa.errors.*`, as a share group's broker uses
+`__dlq.errors.*` and Kafka Connect `__connect.errors.*`, so a DLQ tool can tell the writers
+apart, even in one topic:
 
 | Header | Example | Meaning |
 |---|---|---|
-| `__dlq.errors.topic` | `logistics.shipment-events.xml` | topic the message came from |
-| `__dlq.errors.partition` | `0` | its partition |
-| `__dlq.errors.offset` | `1532` | its offset: the exact source record |
-| `__dlq.errors.group` | `graxa-convert` | consumer group that failed it: the `applicationId` |
-| `__dlq.errors.delivery.count` | `1` | deliveries of this record before dead-lettering: always 1, a conversion failure is final. A re-drive writes a new record, so it is 1 again |
-| `__dlq.errors.message` | `ShipmentEvent.shipmentId: missing (element/attribute 'shipmentId')` | what's wrong, with the field path (up to 1,024 UTF-8 bytes) |
-| `__dlq.graxa.errors.target.topic` | `logistics.shipment-departures` | selected destination, omitted before selection |
-| `__dlq.graxa.errors.reason` | `FIELD_MISSING` | stable failure code ([all reasons](CONFIG.md#dlq-reasons)) |
-| `__dlq.graxa.errors.original.timestamp` | `1797322364123` | input record timestamp (epoch milliseconds) |
+| `__graxa.errors.topic` | `logistics.shipment-events.xml` | topic the message came from |
+| `__graxa.errors.partition` | `0` | its partition |
+| `__graxa.errors.offset` | `1532` | its offset: the exact source record |
+| `__graxa.errors.group` | `graxa-convert` | consumer group that failed it: the `applicationId` |
+| `__graxa.errors.message` | `ShipmentEvent.shipmentId: missing (element/attribute 'shipmentId')` | what's wrong, with the field path (up to 1,024 UTF-8 bytes) |
+| `__graxa.errors.target.topic` | `logistics.shipment-departures` | selected destination, omitted before selection |
+| `__graxa.errors.reason` | `FIELD_MISSING` | stable failure code ([all reasons](CONFIG.md#dlq-reasons)) |
+| `__graxa.errors.original.timestamp` | `1797322364123` | input record timestamp (epoch milliseconds) |
 
-With the copy on, the app replaces the reserved `__dlq.errors.*` and `__dlq.graxa.errors.*`
-headers whenever it writes a record to the DLQ again, but a replayed message that now converts **keeps** any
-old error headers in its Avro output: remove them when you re-send a fixed message
-(graxa-dlq does). Raw invalid values in messages show at most 100 characters followed by an
-ellipsis when shortened; the message header allows 1,024 bytes and `__dlq.errors.group` 512.
+With the copy on, the app leaves out the input's reserved DLQ headers (`__graxa.errors.*`,
+`__dlq.errors.*`, `__connect.errors.*`) whenever it writes a record to the DLQ, but a replayed
+message that now converts **keeps** any old error headers in its Avro output: remove them when
+you re-send a fixed message (graxa-dlq does). Raw invalid values in messages show at most 100 characters followed by an
+ellipsis when shortened; the message header allows 1,024 bytes and `__graxa.errors.group` 512.
 
 The DLQ value is empty or the original XML, so the topic has no schema: one DLQ for all
-routes, told apart by `__dlq.errors.topic`. The DLQ record timestamp is the processing
+routes, told apart by `__graxa.errors.topic`. The DLQ record timestamp is the processing
 wall-clock time at failure. Without the copy, a DLQ record is only useful while its input
 record exists: keep the **input topics'** retention at least as long as the time you need to
 look at and re-drive failures. With the copy, give the DLQ that retention instead and restrict
@@ -243,7 +242,7 @@ for DLQ headers and framing). Set `GRAXA_PRODUCER_MAX_REQUEST_SIZE` in bytes to 
 
 Fix the cause first. [graxa-dlq](../graxa-dlq/README.md) lets you select committed DLQ
 records and re-send their unchanged key and value to the input topic. For a record of headers
-only, it reads the input record at `__dlq.errors.topic/partition/offset` and re-sends that,
+only, it reads the input record at `__graxa.errors.topic/partition/offset` and re-sends that,
 so its principal needs Read on the input topics too; once retention has removed the input,
 the DLQ record can only be archived. It removes the old
 error headers and adds none; the audit topic records each re-drive, and History shows the latest

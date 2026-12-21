@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
+import java.util.List;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -38,10 +39,10 @@ public final class DeadLetter implements Processor<byte[], DeadLetter.Result, by
     }
 
     private static final Logger log = LoggerFactory.getLogger(DeadLetter.class);
-    /** Where the record came from, named like Kafka's share group (Queues for Kafka) dead-letter queues. */
-    public static final String SOURCE = "__dlq.errors.";
-    /** graxa's own details: reason, destination, input timestamp. */
-    public static final String PREFIX = "__dlq.graxa.errors.";
+    /** graxa's DLQ headers: the source record, the reason, the destination, the input timestamp. */
+    public static final String PREFIX = "__graxa.errors.";
+    /** Every DLQ writer's reserved headers (graxa, a share group's broker, Kafka Connect): never copied. */
+    static final List<String> RESERVED = List.of(PREFIX, "__dlq.errors.", "__connect.errors.");
     private final String applicationId;
     private final boolean copyRecord;
     private ProcessorContext<byte[], byte[]> context;
@@ -72,15 +73,14 @@ public final class DeadLetter implements Processor<byte[], DeadLetter.Result, by
                            long originalTimestamp) {
         Headers h = new RecordHeaders();
         if (original != null) original.forEach(header -> {
-            if (!header.key().startsWith(PREFIX) && !header.key().startsWith(SOURCE)) h.add(header);
+            if (RESERVED.stream().noneMatch(header.key()::startsWith)) h.add(header);
         });
         ConversionException e = result.error();
-        h.add(SOURCE + "topic", topic.getBytes(UTF_8));
-        h.add(SOURCE + "partition", String.valueOf(partition).getBytes(UTF_8));
-        h.add(SOURCE + "offset", String.valueOf(offset).getBytes(UTF_8));
-        h.add(SOURCE + "group", truncate(app, GROUP_LIMIT));         // the Kafka Streams consumer group is the application.id
-        h.add(SOURCE + "delivery.count", "1".getBytes(UTF_8));       // a conversion failure is final: no redelivery
-        h.add(SOURCE + "message", truncate(e.getMessage(), MESSAGE_LIMIT));
+        h.add(PREFIX + "topic", topic.getBytes(UTF_8));
+        h.add(PREFIX + "partition", String.valueOf(partition).getBytes(UTF_8));
+        h.add(PREFIX + "offset", String.valueOf(offset).getBytes(UTF_8));
+        h.add(PREFIX + "group", truncate(app, GROUP_LIMIT));         // the Kafka Streams consumer group is the application.id
+        h.add(PREFIX + "message", truncate(e.getMessage(), MESSAGE_LIMIT));
         h.add(PREFIX + "reason", e.reason().name().getBytes(UTF_8));
         if (result.target() != null) h.add(PREFIX + "target.topic", result.target().getBytes(UTF_8));
         h.add(PREFIX + "original.timestamp", Long.toString(originalTimestamp).getBytes(UTF_8));
