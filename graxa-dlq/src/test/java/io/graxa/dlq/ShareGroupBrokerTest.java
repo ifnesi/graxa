@@ -92,9 +92,9 @@ class ShareGroupBrokerTest {
             assertThat(shown.get("headers").get(0).get("key").asString()).isEqualTo("trace");
             assertThat(shown.get("headers").get(0).get("value").asString()).isEqualTo("t-1");
 
-            // One DLQ topic, two writers: a graxa copy next to the broker's record, each read by its own headers.
+            // One DLQ topic, two writers: a graxa-convert copy next to the broker's record, each read by its own headers.
             var graxa = produceGraxaCopy(original.offset());
-            assertThat(cli(yaml, "messages")).contains("Queues for Kafka", "graxa", "XML_MALFORMED");
+            assertThat(cli(yaml, "messages")).contains("Queues for Kafka", "Kafka Streams", "XML_MALFORMED");
             assertThat(cli(yaml, "redrive", "--offsets", dead.partition() + ":" + dead.offset() + ",0:" + graxa,
                     "--user", "tester", "--execute").lines().filter(l -> l.contains("re-driven"))).hasSize(2);
             assertReDriven(original);
@@ -195,13 +195,14 @@ class ShareGroupBrokerTest {
         }
     }
 
-    /** A graxa-convert DLQ copy in this run's DLQ topic, naming the source record at {@code offset}; its DLQ offset. */
+    /** A graxa-convert DLQ copy (Kafka Streams') in this run's DLQ topic, naming the source record at {@code offset}; its DLQ offset. */
     private long produceGraxaCopy(long offset) throws Exception {
         try (var producer = new KafkaProducer<>(client, new ByteArraySerializer(), new ByteArraySerializer())) {
             var headers = new RecordHeaders().add("trace", "t-2".getBytes(UTF_8))
-                    .add("__graxa.errors.topic", source.getBytes(UTF_8)).add("__graxa.errors.partition", "0".getBytes(UTF_8))
-                    .add("__graxa.errors.offset", Long.toString(offset).getBytes(UTF_8))
-                    .add("__graxa.errors.reason", "XML_MALFORMED".getBytes(UTF_8));
+                    .add("__streams.errors.topic", source.getBytes(UTF_8)).add("__streams.errors.partition", "0".getBytes(UTF_8))
+                    .add("__streams.errors.offset", Long.toString(offset).getBytes(UTF_8))
+                    .add("__streams.errors.exception", "io.graxa.convert.ConversionException".getBytes(UTF_8))
+                    .add("__streams.errors.message", "XML_MALFORMED: x".getBytes(UTF_8));
             return producer.send(new ProducerRecord<>(dlqTopic, 0, "k-2".getBytes(UTF_8), "<broken".getBytes(UTF_8), headers))
                     .get().offset();
         }

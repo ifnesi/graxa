@@ -24,7 +24,7 @@ import static org.apache.kafka.common.acl.AclOperation.*;
 
 @Service
 class AccessService {
-    enum Status { CHECKING, NO_WRITER, INVALID_HEADERS, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
+    enum Status { CHECKING, NO_WRITER, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
         ORIGINAL_EXPIRED, REDRIVEN, READY }
     enum Availability { AVAILABLE, EXPIRED, NO_ACCESS }
     record Permission(boolean missing, boolean describe, boolean read, boolean write) {
@@ -58,7 +58,6 @@ class AccessService {
 
         Status status(DlqMessage message, boolean redriven) {
             if (message.sourcePrefix() == null) return Status.NO_WRITER;
-            if (message.invalidHeaders() != null) return Status.INVALID_HEADERS;
             // Deciding whether the original is needed comes first; a needed one with a bad reference fails closed.
             boolean needsOriginal = message.requiresOriginal();
             var ref = needsOriginal ? message.sourceRef() : null;
@@ -84,7 +83,7 @@ class AccessService {
             };
         }
 
-        /** Why the original of a DLQ record of headers only can't be read from its source topic. */
+        /** Why the original of a Queues for Kafka record can't be read from its source topic. */
         String originalUnreadable(DlqMessage message) {
             var ref = message.sourceRef();
             if (message.sourcePrefix() == null) return message.noSourceReason();
@@ -126,7 +125,7 @@ class AccessService {
         required.put(audit, Set.of(DESCRIBE, READ, WRITE));
         for (var dlq : config.dlqs()) {
             required.put(dlq.topic(), Set.of(DESCRIBE, READ));
-            // Read: any record may need its original from the source topic (Queues for Kafka, graxa headers only).
+            // Read: a Queues for Kafka record is re-driven from its original in the source topic.
             for (String topic : dlq.allowedTargets()) required.merge(topic, Set.of(DESCRIBE, READ, WRITE), AccessService::union);
         }
     }

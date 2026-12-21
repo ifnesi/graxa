@@ -47,7 +47,7 @@ class AccessServiceTest {
         var snapshot = access.refresh();
         assertThat(snapshot.status(queues("in"), false)).isEqualTo(NO_READ_ACCESS);
         assertThat(snapshot.originalUnreadable(queues("in"))).startsWith("No Read access to in");
-        assertThat(snapshot.status(message(dlq, "in"), false)).as("a graxa copy needs no original").isEqualTo(READY);
+        assertThat(snapshot.status(message(dlq, "in"), false)).as("a Kafka Streams copy needs no original").isEqualTo(READY);
         descriptions.put("in", topic("in", READ, WRITE));
         snapshot = access.refresh();
         assertThat(snapshot.status(queues("in"), false)).isEqualTo(READY);   // offset 7, floor 5
@@ -60,9 +60,9 @@ class AccessServiceTest {
         assertThat(snapshot.originalUnreadable(invalid)).startsWith("Invalid source reference");
     }
 
-    /** A graxa copy (it has a value) that names {@code source} as the topic it came from, at partition 0, offset 7. */
+    /** A Kafka Streams copy (it has a value) that names {@code source} as the topic it came from, at partition 0, offset 7. */
     static DlqMessage message(DlqProperties.Dlq dlq, String source) {
-        return message(dlq, "__graxa.errors.", source);
+        return message(dlq, "__streams.errors.", source);
     }
 
     /** A Queues for Kafka record (the broker's headers): re-driven from its original at {@code source} · 0 · 7. */
@@ -187,7 +187,7 @@ class AccessServiceTest {
         assertThat(snapshot.permission("dead").read()).isTrue();
         assertThat(snapshot.status(message(dlq, null), true)).as("no writer's headers").isEqualTo(NO_WRITER);
         var noTopic = message(dlq, "in");
-        noTopic.record().headers().remove("__graxa.errors.topic");
+        noTopic.record().headers().remove("__streams.errors.topic");
         assertThat(snapshot.status(noTopic, true)).as("a known writer, no topic header").isEqualTo(NO_SOURCE);
         var both = message(dlq, "in");
         both.record().headers().add("__connect.errors.topic", "shipments".getBytes(UTF_8));

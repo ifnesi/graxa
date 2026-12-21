@@ -48,7 +48,7 @@ final class MessagesCommand {
             }
         }
         if (!json) {
-            var header = new ArrayList<>(List.of("PARTITION:OFFSET", "FAILURE TIME (" + session.config.ui().displayZone() + ")", "STATUS"));
+            var header = new ArrayList<>(List.of("PARTITION:OFFSET", "RECORD TIME (" + session.config.ui().displayZone() + ")", "STATUS"));
             header.addAll(List.of("KEY", "WRITER", "REASON", "SOURCE · PARTITION · OFFSET", "RE-DRIVES"));
             Cli.table(out, header, rows);
         }
@@ -73,7 +73,7 @@ final class MessagesCommand {
         return row;
     }
 
-    /** The originals of records of headers only: when a source topic cannot be read, its records are unavailable with why. */
+    /** The originals of Queues for Kafka records: when a source topic cannot be read, its records are unavailable with why. */
     private static Map<DlqMessage.Location, DlqBrowser.Original> originals(CliSession session, List<DlqMessage> messages,
                                                                           PrintStream err) {
         return session.browser.originals(messages, (topic, failure) -> {

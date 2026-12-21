@@ -68,8 +68,8 @@ class CliCommandsTest {
 
     @Test void messagesPrintsTheUiStatusesAsATableAndFiltersLikeTheUi() {
         var first = message(0, 1, 10, "input");
-        var headers = message(0, 2, 20, "blocked").record().headers().remove("__graxa.errors.reason")
-                .add("__graxa.errors.reason", "two\nlines\u0007".getBytes(UTF_8));
+        var headers = message(0, 2, 20, "blocked").record().headers().remove("app.errors.reason")
+                .add("app.errors.reason", "two\nlines\u0007".getBytes(UTF_8));
         var second = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 2, 20L, TimestampType.CREATE_TIME, 1, 1,
                 "k".getBytes(UTF_8), "v".getBytes(UTF_8), headers, Optional.empty()));
         when(audit.find("dead", 0, 1)).thenReturn(AuditRecord.initial(first).withArchive(true, "alice", NOW, "later"));
@@ -77,8 +77,8 @@ class CliCommandsTest {
         assertThat(messages(DLQ, "--from", "1970-01-01T00:00", "--to", "1970-01-01T00:01", "--status", "blocked",
                 "--reason", "bad", "--source-topic", "input")).isEqualTo(Cli.OK);
         var lines = out.toString(UTF_8).lines().toList();
-        assertThat(lines.getFirst()).startsWith("PARTITION:OFFSET").contains("FAILURE TIME (Z)", "STATUS", "KEY", "WRITER", "RE-DRIVES");
-        assertThat(lines.get(1)).startsWith("0:1").contains("1970-01-01 00:00:00.010", "Archived", "key-1", "graxa", "bad", "input · - · -");
+        assertThat(lines.getFirst()).startsWith("PARTITION:OFFSET").contains("RECORD TIME (Z)", "STATUS", "KEY", "WRITER", "RE-DRIVES");
+        assertThat(lines.get(1)).startsWith("0:1").contains("1970-01-01 00:00:00.010", "Archived", "key-1", "Other", "bad", "input · - · -");
         assertThat(lines).hasSize(3);
         assertThat(lines.get(2)).startsWith("0:2").contains("No write access", "two\\nlines\\u0007");
         assertThat(err.toString(UTF_8)).isEmpty();
@@ -93,15 +93,15 @@ class CliCommandsTest {
         }
     }
 
-    @Test void graxaJsonShowsTheOriginalOnlyForRecordsOfHeadersOnly() {
-        var headerOnly = GraxaDlqTest.headersOnly(1, 3, 6);
+    @Test void jsonShowsTheOriginalOnlyForQueuesForKafkaRecords() {
+        var queues = share(1, "input", 3);
         var copy = GraxaDlqTest.copy(2, "input", 4);
-        page(List.of(headerOnly, copy), 1, 2, null);
-        when(browser.originals(eq(List.of(headerOnly, copy)), any())).thenReturn(Map.of(headerOnly.location(),
-                new DlqBrowser.Original(null, "Not the original: input · 0 · 3")));
-        assertThat(messages(GraxaDlqTest.GRAXA, "--json")).isEqualTo(Cli.OK);
+        page(List.of(queues, copy), 1, 2, null);
+        when(browser.originals(eq(List.of(queues, copy)), any())).thenReturn(Map.of(queues.location(),
+                new DlqBrowser.Original(null, "No original at input · 0 · 3")));
+        assertThat(messages(GraxaDlqTest.NO_PREFIX, "--json")).isEqualTo(Cli.OK);
         var lines = out.toString(UTF_8).lines().map(AuditRecord.JSON::readTree).toList();
-        assertThat(lines.get(0).get("original").get("unavailable").asString()).isEqualTo("Not the original: input · 0 · 3");
+        assertThat(lines.get(0).get("original").get("unavailable").asString()).isEqualTo("No original at input · 0 · 3");
         assertThat(lines.get(1).has("original")).as("a copy is its own original").isFalse();
     }
 
@@ -119,8 +119,8 @@ class CliCommandsTest {
 
     @Test void messagesJsonKeepsBytesHeadersAndTheAuditEntry() {
         byte[] binary = {(byte) 0xFF, 0, 1};
-        var headers = new RecordHeaders().add("__graxa.errors.topic", "input".getBytes(UTF_8))
-                .add("__graxa.errors.reason", "bad".getBytes(UTF_8)).add("dup", "a".getBytes(UTF_8)).add("dup", null)
+        var headers = new RecordHeaders().add("app.errors.topic", "input".getBytes(UTF_8))
+                .add("app.errors.reason", "bad".getBytes(UTF_8)).add("dup", "a".getBytes(UTF_8)).add("dup", null)
                 .add("bin", binary);
         var message = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 7, 10L, TimestampType.CREATE_TIME, 1, 3,
                 "k".getBytes(UTF_8), binary, headers, Optional.empty()));
@@ -140,7 +140,7 @@ class CliCommandsTest {
         assertThat(json.get("status").get(0).asString()).isEqualTo("Re-driven");
         assertThat(json.get("audit").get("redrivenBy").asString()).isEqualTo("bob");
         assertThat(json.has("original")).isFalse();
-        assertThat(json.get("writer").asString()).isEqualTo("graxa");
+        assertThat(json.get("writer").asString()).isEqualTo("Other");
     }
 
     @Test void shareGroupMessagesShowTheOriginalOrWhyNot() {

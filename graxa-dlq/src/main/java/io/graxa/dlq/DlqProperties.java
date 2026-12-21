@@ -128,9 +128,9 @@ public record DlqProperties(
     public enum ValueFormat { AUTO, XML, JSON, TEXT }
 
     /**
-     * One dead-letter topic. Each record's writer is read from its own headers: graxa-convert
-     * ({@code __graxa.errors.*}), Queues for Kafka ({@code __dlq.errors.*}), Kafka Connect
-     * ({@code __connect.errors.*}) and Kafka Streams ({@code __streams.errors.*}, KIP-1034) are built in. sourceHeaderPrefix and errorHeaderPrefix describe one
+     * One dead-letter topic. Each record's writer is read from its own headers: Queues for Kafka
+     * ({@code __dlq.errors.*}), Kafka Connect ({@code __connect.errors.*}) and Kafka Streams
+     * ({@code __streams.errors.*}, KIP-1034, graxa-convert's too) are built in. sourceHeaderPrefix and errorHeaderPrefix describe one
      * other writer (Other): its source topic, partition and offset headers, and its reason, message
      * and stack trace headers. reasons: the Reason filter's choices.
      * timestampTolerance: how much older than the records before it a record may be stamped. Set, a
@@ -156,7 +156,7 @@ public record DlqProperties(
         public boolean isErrorPrefixPaired() { return errorHeaderPrefix == null || sourceHeaderPrefix != null; }
 
         @AssertTrue(message = "dlqs.source-header-prefix and dlqs.error-header-prefix must not overlap the built-in"
-                              + " __graxa.errors., __dlq.errors., __connect.errors. or __streams.errors.")
+                              + " __dlq.errors., __connect.errors. or __streams.errors.")
         public boolean isPrefixOwn() {
             return Stream.of(sourceHeaderPrefix, errorHeaderPrefix).filter(java.util.Objects::nonNull)
                     .noneMatch(p -> DlqMessage.RESERVED.stream().anyMatch(r -> p.startsWith(r) || r.startsWith(p)));

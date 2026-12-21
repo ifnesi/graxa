@@ -45,8 +45,9 @@ class DlqBrowserTest {
         assertThat(limited.page("dead", query, page.next()).messages()).hasSize(2);
     }
 
-    static final DlqProperties.Dlq DLQ = new DlqProperties.Dlq("dead",
-            List.of("bad", "other"), DlqProperties.ValueFormat.TEXT, List.of("input", "blocked"));
+    /** An app's own DLQ (an other writer): its records name their source and reason under app.errors. */
+    static final DlqProperties.Dlq DLQ = new DlqProperties.Dlq("dead", "app.errors.",
+            List.of("bad", "other"), DlqProperties.ValueFormat.TEXT, List.of("input", "blocked"), "app.errors.", null);
     static final Instant FROM = Instant.ofEpochMilli(10);
     static final Instant TO = Instant.ofEpochMilli(40);
     private final DlqBrowser.Search all = new DlqBrowser.Search(FROM, TO, null, null, null);
@@ -74,8 +75,8 @@ class DlqBrowserTest {
 
     static DlqMessage message(int partition, long offset, long time, String source) {
         var headers = new RecordHeaders();
-        if (source != null) headers.add("__graxa.errors.topic", source.getBytes(UTF_8));
-        headers.add("__graxa.errors.reason", (partition == 0 ? "bad" : "other").getBytes(UTF_8));
+        if (source != null) headers.add("app.errors.topic", source.getBytes(UTF_8));
+        headers.add("app.errors.reason", (partition == 0 ? "bad" : "other").getBytes(UTF_8));
         var key = ("key-" + offset).getBytes(UTF_8);
         var value = new byte[]{0, -1, 2};
         return new DlqMessage(DLQ, new ConsumerRecord<>(DLQ.topic(), partition, offset, time,

@@ -40,7 +40,7 @@ class DlqBrowser {
                 case REDRIVEN -> redriven;
                 case PENDING -> !archived && state == AccessService.Status.READY;
                 case BLOCKED -> switch (state) {
-                    case NO_WRITER, INVALID_HEADERS, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
+                    case NO_WRITER, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
                          ORIGINAL_EXPIRED -> true;
                     default -> false;
                 };
@@ -358,7 +358,7 @@ class DlqBrowser {
         return found;
     }
 
-    /** The original of a DLQ record of headers only: read from its source, or why it can't be used. */
+    /** The original of a Queues for Kafka record: read from its source, or why it can't be used. */
     record Original(ConsumerRecord<byte[], byte[]> record, String unavailable) {}
 
     /** Why a source topic could not give its originals, for every record that needed one from it. */
@@ -379,39 +379,25 @@ class DlqBrowser {
         var wanted = new HashMap<String, Map<Location, List<DlqMessage>>>();
         for (var message : messages) {
             if (!message.requiresOriginal()) continue;
-            String problem = message.invalidHeaders();
             var ref = message.sourceRef();
-            if (problem == null && (ref == null || !message.dlq().allowedTargets().contains(ref.topic())
-                    || check.originalProblem(ref) != null)) problem = check.originalUnreadable(message);
-            if (problem != null) result.put(message.location(), new Original(null, problem));
+            if (ref == null || !message.dlq().allowedTargets().contains(ref.topic()) || check.originalProblem(ref) != null)
+                result.put(message.location(), new Original(null, check.originalUnreadable(message)));
             else wanted.computeIfAbsent(ref.topic(), t -> new HashMap<>())
                     .computeIfAbsent(ref.location(), l -> new ArrayList<>()).add(message);
         }
         wanted.forEach((topic, locations) -> {
             try {
                 var found = exact(topic, locations.keySet());
-                locations.forEach((location, dlqRecords) -> dlqRecords.forEach(message -> result.put(message.location(),
-                        verified(message, found.get(location), check))));
+                locations.forEach((location, dlqRecords) -> dlqRecords.forEach(message -> {
+                    var original = found.get(location);
+                    result.put(message.location(), new Original(original, original == null ? check.originalUnreadable(message) : null));
+                }));
             } catch (RuntimeException failure) {
                 String why = failed.failed(topic, failure);
                 locations.values().forEach(dlqRecords -> dlqRecords.forEach(m -> result.put(m.location(), new Original(null, why))));
             }
         });
         return result;
-    }
-
-    /**
-     * {@code original} if it is the record {@code message} stands for. A recreated topic can reuse
-     * an offset, so a graxa record's input timestamp must match (a share group's has none).
-     */
-    private static Original verified(DlqMessage message, ConsumerRecord<byte[], byte[]> original, AccessService.Snapshot check) {
-        if (original == null) return new Original(null, check.originalUnreadable(message));
-        Long expected = message.originalTimestamp();
-        if (expected != null && expected != original.timestamp())
-            return new Original(null, "Not the original: " + message.sourceRef() + " is stamped "
-                    + Instant.ofEpochMilli(original.timestamp()) + ", the DLQ record names " + Instant.ofEpochMilli(expected)
-                    + " (was the topic recreated?)");
-        return new Original(original, null);
     }
 
     /** The records at exactly these offsets of {@code topic}: never the next record after a gap. */

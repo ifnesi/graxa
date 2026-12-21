@@ -468,11 +468,11 @@ class MainLayoutTest {
         var messages = find(app, MessagesView.class).getFirst();
         var lines = messages.csv().split("\r\n");
         // The default DLQ has no key column, so neither has its CSV.
-        assertThat(lines[0]).isEqualTo("Status,Failure time,Key,Writer,Reason,Source · partition · offset,Re-drives");
+        assertThat(lines[0]).isEqualTo("Status,Record time,Key,Writer,Reason,Source · partition · offset,Re-drives");
         assertThat(lines).hasSize(3);
         assertThat(lines[1]).contains(",blocked · ").matches(".*,\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d.*");
         Grid<DlqMessage> grid = activeGrid();
-        grid.sort(GridSortOrder.asc(grid.getColumnByKey("failureTime")).build());
+        grid.sort(GridSortOrder.asc(grid.getColumnByKey("recordTime")).build());
         assertThat(messages.csv().split("\r\n")[1]).contains(",input · ");
         find(app, Tabs.class).getFirst().setSelectedIndex(1);
         assertThat(find(app, HistoryView.class).getFirst().csv()).startsWith("Time,Action,By,Key,Reason,Re-drives,"
@@ -611,7 +611,7 @@ class MainLayoutTest {
                 new DlqBrowser.Page(List.of(denied, later), Map.of(), null));
         when(browser.index(eq("dead"), any(), isNull())).thenReturn(index(10, Map.of(), cursor));
         Grid<DlqMessage> grid = activeGrid();
-        grid.sort(GridSortOrder.desc(grid.getColumnByKey("failureTime")).build());
+        grid.sort(GridSortOrder.desc(grid.getColumnByKey("recordTime")).build());
         find(app, TextField.class).getFirst().setValue("key");
         assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(denied, good);
         refresh().click();
@@ -626,7 +626,7 @@ class MainLayoutTest {
         var earlier = new HistoryService.Row(row.withArchive(true, "user", FROM, null), AVAILABLE, AVAILABLE);
         when(history.page(eq("dead"), any(), any(), any(), any(), any(), eq(0))).thenReturn(result(latest, earlier));
         Grid<DlqMessage> messages = activeGrid();
-        messages.sort(GridSortOrder.desc(messages.getColumnByKey("failureTime")).build());
+        messages.sort(GridSortOrder.desc(messages.getColumnByKey("recordTime")).build());
         find(app, Tabs.class).getFirst().setSelectedIndex(1);
         Grid<HistoryService.Row> actions = activeGrid();
         assertThat(actions.getSortOrder()).isEmpty();
@@ -635,7 +635,7 @@ class MainLayoutTest {
         verify(response, times(3)).addCookie(cookies.capture());
         var saved = cookies.getAllValues().stream().filter(c -> c.getName().startsWith("dlq-sort")).toList();
         assertThat(saved).extracting(Cookie::getName).containsExactly("dlq-sort-messages", "dlq-sort-history");
-        assertThat(saved).extracting(Cookie::getValue).containsExactly("failureTime.desc", "actionTime.asc");
+        assertThat(saved).extracting(Cookie::getValue).containsExactly("recordTime.desc", "actionTime.asc");
         for (var cookie : saved) {
             assertThat(cookie.getSecure()).isTrue();
             assertThat(cookie.isHttpOnly()).isTrue();
@@ -655,7 +655,7 @@ class MainLayoutTest {
     }
 
     @Test void clearingSortDeletesCookieAndRestoresNewestFirst() {
-        reload(new Cookie("dlq-sort-messages", "failureTime.desc"));
+        reload(new Cookie("dlq-sort-messages", "recordTime.desc"));
         Grid<DlqMessage> grid = activeGrid();
         grid.sort(List.of());
         assertThat(grid.getListDataView().getItems()).containsExactly(denied, good);
@@ -669,7 +669,7 @@ class MainLayoutTest {
     }
 
     @Test void unknownOrMalformedSortPreferencesUseDefaultOrder() {
-        for (var value : List.of("", "missing.asc", "key", "key.sideways", "key.desc.extra", "Failure time.asc")) {
+        for (var value : List.of("", "missing.asc", "key", "key.sideways", "key.desc.extra", "Record time.asc")) {
             reload(new Cookie("dlq-sort-messages", value), new Cookie("dlq-sort-history", value));
             assertThat(activeGrid().getSortOrder()).isEmpty();
             assertThat(this.<DlqMessage>activeGrid().getListDataView().getItems()).containsExactly(denied, good);
@@ -699,9 +699,9 @@ class MainLayoutTest {
     @Test @SuppressWarnings("unchecked")
     void messagesSortOnlyThePageAndKeepTheCursor() {
         var later = message(1, 2, 20, "blocked");
-        later.record().headers().remove("__graxa.errors.topic").remove("__graxa.errors.reason")
+        later.record().headers().remove("app.errors.topic").remove("app.errors.reason")
                 .add("__connect.errors.topic", "blocked".getBytes(UTF_8));   // Connect sorts before graxa
-        good.record().headers().add("__graxa.errors.target.topic", "output".getBytes(UTF_8));
+        good.record().headers().add("app.errors.target.topic", "output".getBytes(UTF_8));
         when(audit.find("dead", 0, 1)).thenReturn(row.withArchive(false, "user", TO, null));
         var cursor = Map.of(0, 3L, 1, 5L);
         when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(good, later), cursor, null));
@@ -864,7 +864,7 @@ class MainLayoutTest {
         var dlq = new DlqProperties.Dlq("dead", null, List.of("bad"),
                 DlqProperties.ValueFormat.TEXT, List.of(), "custom.", null);   // another writer's source headers
         when(config.dlqs()).thenReturn(List.of(dlq));
-        good.record().headers().remove("__graxa.errors.topic").remove("__graxa.errors.reason")
+        good.record().headers().remove("app.errors.topic").remove("app.errors.reason")
                 .add("custom.topic", "observed".getBytes(UTF_8));
         var observed = new DlqMessage(dlq, good.record());
         when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(
@@ -926,19 +926,6 @@ class MainLayoutTest {
         assertThat(target.headers()).extracting(Header::key).containsExactly("app");
     }
 
-    @Test void graxaHeaderOnlyDrawerShowsWhyItsOriginalIsNotUsable() {
-        when(config.dlqs()).thenReturn(List.of(GraxaDlqTest.GRAXA));
-        reload();
-        assertThat(this.<DlqMessage>activeGrid().getColumnByKey("key").isVisible()).isTrue();
-        var message = GraxaDlqTest.headersOnly(1, 3, 6);
-        var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE,
-                new DlqBrowser.Original(null, "Not the original: input · 0 · 3 is stamped elsewhere"));
-        assertThat(find(drawer, Span.class)).extracting(Span::getText)
-                .contains("Not the original: input · 0 · 3 is stamped elsewhere");
-        assertThat(button(drawer, "Re-drive this message").isEnabled()).isFalse();
-        assertThat(ActionDialog.label(message)).as("the DLQ record's own key").isEqualTo("-");
-    }
-
     @Test void shareGroupDrawerShowsTheOriginalOrWhyItCannot() {
         when(config.dlqs()).thenReturn(List.of(SHARE));
         reload();
@@ -988,22 +975,24 @@ class MainLayoutTest {
     }
 
     @Test void errorTextComesFromTheKipMessageOrConnectsOwnHeader() {
-        // graxa-convert: a reason code, and the error text in __graxa.errors.message; no stack trace.
+        // graxa-convert (Kafka Streams' DLQ): the code that starts its message is the reason; here no stack trace.
         var graxa = new DlqProperties.Dlq("dead", List.of("FIELD_MISSING"),
                 DlqProperties.ValueFormat.TEXT, List.of("input"));
         var converted = dead(graxa, new org.apache.kafka.common.header.internals.RecordHeaders()
-                .add("__graxa.errors.topic", "input".getBytes(UTF_8))
-                .add("__graxa.errors.message", "Order.id: missing".getBytes(UTF_8))
-                .add("__graxa.errors.reason", "FIELD_MISSING".getBytes(UTF_8)));
+                .add("__streams.errors.topic", "input".getBytes(UTF_8))
+                .add("__streams.errors.exception", "io.graxa.convert.ConversionException".getBytes(UTF_8))
+                .add("__streams.errors.message", "FIELD_MISSING: Order.id: missing".getBytes(UTF_8)));
         assertThat(converted.reason()).isEqualTo("FIELD_MISSING");
-        assertThat(converted.errorMessage()).isEqualTo("Order.id: missing");
+        assertThat(converted.errorMessage()).isEqualTo("FIELD_MISSING: Order.id: missing");
         var drawer = new MessageDrawer(app, converted, null, "dead", AVAILABLE, null);
+        assertThat(find(drawer, Span.class)).extracting(Span::getText).as("a copy: no original read")
+                .doesNotContain("Original time", "Destination");
         // The Error section: its heading, then its text (not a header value from the tables).
         var children = drawer.getChildren().toList();
         int error = children.indexOf(children.stream()
                 .filter(c -> c instanceof H4 h && h.getText().equals("Error")).findFirst().orElseThrow());
         assertThat(children.get(error + 1)).isInstanceOfSatisfying(Pre.class,
-                pre -> assertThat(pre.getText()).isEqualTo("Order.id: missing"));
+                pre -> assertThat(pre.getText()).isEqualTo("FIELD_MISSING: Order.id: missing"));
         assertThat(find(drawer, Details.class)).isEmpty();
 
         // Kafka Connect, on the same entry: no reason, its own message and stack trace.
@@ -1324,7 +1313,7 @@ class MainLayoutTest {
 
     @Test void drawerReReadsAndKeepsHtmlAsText() {
         String html = "<script>alert(1)</script>";
-        denied.record().headers().add("__graxa.errors.message", html.getBytes(UTF_8));
+        denied.record().headers().add("app.errors.message", html.getBytes(UTF_8));
         when(browser.read("dead", denied.location())).thenReturn(Optional.of(denied));
         app.open(denied.location(), null);
         verify(browser).read("dead", denied.location());
@@ -1384,11 +1373,9 @@ class MainLayoutTest {
         assertThat(button(app, "Re-drive (0)").isEnabled()).isFalse();
     }
 
-    @Test void drawerShowsSourceOriginalTimeAndAuditFactsWithGroupedHeaders() {
-        good.record().headers().add("__graxa.errors.partition", "3".getBytes(UTF_8)).add("__graxa.errors.offset", "17".getBytes(UTF_8))
-                .add("__graxa.errors.group", "graxa-convert".getBytes(UTF_8))
-                .add("__graxa.errors.original.timestamp", "12".getBytes(UTF_8))
-                .add("__graxa.errors.target.topic", "orders".getBytes(UTF_8)).add("__graxa.errors.message", "boom".getBytes(UTF_8))
+    @Test void drawerShowsSourceAndAuditFactsWithGroupedHeaders() {
+        good.record().headers().add("app.errors.partition", "3".getBytes(UTF_8)).add("app.errors.offset", "17".getBytes(UTF_8))
+                .add("app.errors.group", "app".getBytes(UTF_8)).add("app.errors.message", "boom".getBytes(UTF_8))
                 .add("producer-id", null);
         var archived = row.withArchive(true, "alice", TO, "reviewed");
         var drawer = new MessageDrawer(app, good, archived, "dead", AVAILABLE, null);
@@ -1399,9 +1386,9 @@ class MainLayoutTest {
         assertThat(find(drawer, Span.class)).extracting(Span::getText).containsSubsequence(
                 "Last action", "Archive · alice · " + app.time(TO), "Archived", "alice · " + app.time(TO),
                 "Archive note", "reviewed", "Last re-drive", "tester · " + app.time(TO), "Re-driven copy", "input · 0 · 4",
-                "Re-drives", "1", "DLQ record", "dead:0:1", "Failure time", app.time(FROM),
-                "Original time", app.time(Instant.ofEpochMilli(12)), "Key", "key-1", "Writer", "graxa", "Reason", "bad",
-                "Source", "input · 3 · 17", "Group", "graxa-convert", "Deliveries", "-", "Destination", "orders", "Status", "Re-driven", "Archived");
+                "Re-drives", "1", "DLQ record", "dead:0:1", "Record time", app.time(FROM),
+                "Key", "key-1", "Writer", "Other", "Reason", "bad",
+                "Source", "input · 3 · 17", "Group", "app", "Deliveries", "-", "Status", "Re-driven", "Archived");
         var tables = find(drawer, Div.class).stream().filter(d -> d.hasClassName("headers")).toList();
         assertThat(tables).extracting(d -> d.getElement().getAttribute("aria-label"))
                 .containsExactly("Error headers", "Producer headers");

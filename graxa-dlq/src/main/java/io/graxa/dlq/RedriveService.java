@@ -209,8 +209,8 @@ class RedriveService {
 
     /**
      * The checks an action runs, shared by {@link #preview} and the action itself: the audit catch-up,
-     * the access check, the exact read, each record's skip reason and, for a re-drive of records of
-     * headers only, their originals. {@code write}: also require what writing needs.
+     * the access check, the exact read, each record's skip reason and, for a re-drive of Queues for
+     * Kafka records, their originals. {@code write}: also require what writing needs.
      */
     private Preparation prepare(Action action, DlqProperties.Dlq dlq, List<Location> selected, boolean again,
                                 boolean write) {
@@ -239,7 +239,7 @@ class RedriveService {
                 (skip == null ? eligible : repeats).add(chosen);
             }
         }
-        // A record of headers only is re-driven from its original: without it, that record (a repeat
+        // A Queues for Kafka record is re-driven from its original: without it, that record (a repeat
         // too) can't go; copies go as they are, in the selection order. A source topic that cannot be
         // read fails only its records.
         var needed = new ArrayList<DlqMessage>();
@@ -316,7 +316,7 @@ class RedriveService {
             case NO_WRITE_ACCESS, NO_READ_ACCESS -> Kind.PERMISSION;
             case ORIGINAL_EXPIRED -> Kind.UNAVAILABLE;
             case CHECKING -> Kind.UNREACHABLE;
-            case NO_WRITER, INVALID_HEADERS, NO_SOURCE, NOT_ALLOWED, TOPIC_MISSING, INVALID_SOURCE, READY -> Kind.INELIGIBLE;
+            case NO_WRITER, NO_SOURCE, NOT_ALLOWED, TOPIC_MISSING, INVALID_SOURCE, READY -> Kind.INELIGIBLE;
         }, statuses.status(message, check, previous, state).detail());
     }
 

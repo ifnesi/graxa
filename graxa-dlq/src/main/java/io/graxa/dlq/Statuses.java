@@ -58,7 +58,6 @@ final class Statuses {
             case CHECKING -> new Status("Checking", "muted", check.incompleteReason(time.apply(check.failedAt())), false);
             case NO_WRITER -> new Status(message.writer() == DlqMessage.Writer.AMBIGUOUS ? "Several DLQ writers"
                     : "No DLQ headers", "error", message.noSourceReason(), false);
-            case INVALID_HEADERS -> new Status("Invalid DLQ headers", "error", message.invalidHeaders(), false);
             case NO_SOURCE -> new Status("Unknown source", "error", message.noSourceReason(), false);
             case NOT_ALLOWED -> new Status("Not allowed", "warn",
                     "Not in the allow-list: ask an admin to add " + source + " to the graxa-dlq config", false);

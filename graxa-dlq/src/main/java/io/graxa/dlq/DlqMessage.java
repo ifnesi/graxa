@@ -18,10 +18,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) {
     /** Who wrote a DLQ record, from the prefix of its source headers. */
     enum Writer {
-        GRAXA("graxa", "__graxa.errors."),
         QUEUES("Queues for Kafka", "__dlq.errors."),
         CONNECT("Connect", "__connect.errors."),
-        /** Kafka Streams' own DLQ (KIP-1034): a copy of the record. */
+        /** Kafka Streams' own DLQ (KIP-1034), graxa-convert's included: a copy of the record. */
         STREAMS("Kafka Streams", "__streams.errors."),
         /** The DLQ entry's own source-header-prefix. */
         OTHER("Other", null),
@@ -43,11 +42,15 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
 
     /** The built-in writers' prefixes: a re-drive drops every header under them, whatever the record's writer. */
     static final List<String> RESERVED = Stream.of(Writer.values()).map(w -> w.prefix).filter(Objects::nonNull).toList();
-    static final String ORIGINAL_TIMESTAMP = Writer.GRAXA.prefix + "original.timestamp";
     /** graxa-smt's reasons, which start its DataException's message: "FIELD_MISSING: ...". */
     static final Set<String> SMT_REASONS = Set.of("XML_MALFORMED", "RECORD_PATH_NOT_FOUND", "FIELD_MISSING",
             "VALUE_INVALID", "SHAPE_INVALID", "UNKNOWN_FIELDS", "OUTPUT_TOO_LARGE");
+    /** graxa-convert's reasons (all of ConversionException's), which start its message the same way. */
+    static final Set<String> CONVERT_REASONS = Set.of("XML_MALFORMED", "RECORD_PATH_NOT_FOUND", "FIELD_MISSING",
+            "VALUE_INVALID", "SHAPE_INVALID", "SELECTOR_MISSING", "SELECTOR_UNKNOWN", "SELECTOR_REPEATED",
+            "UNKNOWN_FIELDS", "KEY_MISSING", "KEY_REPEATED", "OUTPUT_TOO_LARGE");
     private static final String DATA_EXCEPTION = "org.apache.kafka.connect.errors.DataException";
+    private static final String CONVERSION_EXCEPTION = "io.graxa.convert.ConversionException";
 
     record Location(int partition, long offset) {
         Location {
@@ -69,7 +72,7 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
     /** The writers with at least one header under their source prefix, in Writer order. */
     private List<Writer> found() {
         var found = new ArrayList<Writer>();
-        for (var writer : List.of(Writer.GRAXA, Writer.QUEUES, Writer.CONNECT, Writer.STREAMS, Writer.OTHER)) {
+        for (var writer : List.of(Writer.QUEUES, Writer.CONNECT, Writer.STREAMS, Writer.OTHER)) {
             String prefix = prefix(writer);
             if (prefix == null) continue;
             for (Header h : record.headers()) {
@@ -143,43 +146,33 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
         return all.hasNext() ? null : text(value);
     }
     /**
-     * Whether a re-drive needs the original from the source topic: always for Queues for Kafka (the
-     * broker drops the producer's headers); for graxa with no key and no value, a record of headers
-     * only (dlqCopyRecord false). Connect, Kafka Streams and other writers: never. Whether the reference is usable
-     * is {@link #sourceRef}'s question.
+     * Whether a re-drive needs the original from the source topic: only for Queues for Kafka (the
+     * broker's record may hold headers only, and drops the producer's headers). Every other writer
+     * writes a copy. Whether the reference is usable is {@link #sourceRef}'s question.
      */
-    boolean requiresOriginal() {
-        var writer = writer();
-        return writer == Writer.QUEUES || writer == Writer.GRAXA && record.key() == null && record.value() == null;
-    }
+    boolean requiresOriginal() { return writer() == Writer.QUEUES; }
 
-    /** Why a graxa record of headers only can't be checked against its original (it is then blocked), or null. */
-    String invalidHeaders() {
-        if (writer() != Writer.GRAXA || !requiresOriginal() || originalTimestamp() != null) return null;
-        return "Invalid DLQ headers: a record of headers only needs exactly one " + ORIGINAL_TIMESTAMP
-                + " header, in epoch milliseconds";
-    }
-
-    /** For graxa, the input's timestamp from exactly one valid header; otherwise null. */
-    Long originalTimestamp() {
-        String value = writer() == Writer.GRAXA ? single(ORIGINAL_TIMESTAMP) : null;
-        if (value == null) return null;
-        try {
-            return Long.parseLong(value);
-        } catch (NumberFormatException invalid) {
-            return null;
-        }
-    }
-
-    /** graxa's reason code, the broker's text, graxa-smt's code on a Connect record, or an other writer's {@code reason}. */
+    /**
+     * The broker's text, graxa-convert's code on a Kafka Streams record, graxa-smt's code on a Connect
+     * record, or an other writer's {@code reason}.
+     */
     String reason() {
         return switch (writer()) {
-            case GRAXA -> sourceHeader("reason");
             case QUEUES -> sourceHeader("message");
             case OTHER -> error("reason");
             case CONNECT -> smtReason();
-            case STREAMS, AMBIGUOUS, UNKNOWN -> null;
+            case STREAMS -> convertReason();
+            case AMBIGUOUS, UNKNOWN -> null;
         };
+    }
+    /** graxa-convert's code on a Kafka Streams record: its own exception class, its message starting "CODE: ". */
+    private String convertReason() {
+        if (!CONVERSION_EXCEPTION.equals(sourceHeader("exception"))) return null;
+        return code(sourceHeader("message"), CONVERT_REASONS);
+    }
+    private static String code(String message, Set<String> codes) {
+        int colon = message == null ? -1 : message.indexOf(": ");
+        return colon >= 0 && codes.contains(message.substring(0, colon)) ? message.substring(0, colon) : null;
     }
     /**
      * graxa-smt's code on a Connect record, or null. Connect writes no reason, so the code is read
@@ -194,8 +187,8 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
         if (!"TRANSFORMATION".equals(sourceHeader("stage")) || !DATA_EXCEPTION.equals(sourceHeader("exception.class.name")))
             return null;
         String message = sourceHeader("exception.message");
-        int colon = message == null ? -1 : message.indexOf(": ");
-        if (colon < 0 || !SMT_REASONS.contains(message.substring(0, colon))) return null;
+        String code = code(message, SMT_REASONS);
+        if (code == null) return null;
         String trace = sourceHeader("exception.stacktrace");
         String heading = DATA_EXCEPTION + ": " + message;
         if (trace == null || !trace.startsWith(heading)) return null;
@@ -207,14 +200,13 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
         if (paren < 0 || end >= 0 && end < paren) return null;
         // "[loader/][module@version/]class.method": the class and method after the last "/".
         String method = rest.substring(4, paren);
-        return method.substring(method.lastIndexOf('/') + 1).equals("io.graxa.convert.ConvertXml.apply")
-                ? message.substring(0, colon) : null;
+        return method.substring(method.lastIndexOf('/') + 1).equals("io.graxa.convert.ConvertXml.apply") ? code : null;
     }
 
     /** The error text: the writer's message, or Connect's exception message. */
     String errorMessage() {
         return switch (writer()) {
-            case GRAXA, QUEUES, STREAMS -> sourceHeader("message");
+            case QUEUES, STREAMS -> sourceHeader("message");
             case CONNECT -> sourceHeader("exception.message");
             case OTHER -> first(error("exception.message"), error("message"));
             case AMBIGUOUS, UNKNOWN -> null;
@@ -226,13 +218,9 @@ record DlqMessage(DlqProperties.Dlq dlq, ConsumerRecord<byte[], byte[]> record) 
             case CONNECT -> sourceHeader("exception.stacktrace");
             case STREAMS -> sourceHeader("stacktrace");
             case OTHER -> first(error("exception.stacktrace"), error("stacktrace"));
-            case GRAXA, QUEUES, AMBIGUOUS, UNKNOWN -> null;
+            case QUEUES, AMBIGUOUS, UNKNOWN -> null;
         };
     }
-    /** graxa's chosen destination topic, its {@code target.topic} header. */
-    String destination() { return writer() == Writer.GRAXA ? sourceHeader("target.topic") : null; }
-    /** graxa's {@code original.timestamp} as written, for display. */
-    String originalTimeText() { return writer() == Writer.GRAXA ? sourceHeader("original.timestamp") : null; }
 
     /**
      * A DLQ header: under a built-in writer's prefix or the entry's own. Shown under Error, and

@@ -101,6 +101,7 @@ class GraxaDlqBrokerTest {
         assertThat(text(dead.headers())).anyMatch(h -> h.startsWith("__streams.errors.message=XML_MALFORMED: "));
         JsonNode shown = AuditRecord.JSON.readTree(ShareGroupBrokerTest.cli(client, yaml, "messages", "--dlq", app.dlq, "--json"));
         assertThat(shown.get("writer").asString()).isEqualTo("Kafka Streams");
+        assertThat(shown.get("reason").asString()).isEqualTo("XML_MALFORMED");
         assertThat(shown.has("original")).isFalse();
 
         var result = AuditRecord.JSON.readTree(ShareGroupBrokerTest.cli(client, yaml, "redrive", "--dlq", app.dlq,

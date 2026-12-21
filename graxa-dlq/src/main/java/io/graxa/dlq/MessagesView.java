@@ -87,7 +87,7 @@ class MessagesView extends TopicView {
         csv.text(grid.addComponentColumn(m -> app.badges(states.get(m), audits.get(m))).setKey("status").setHeader("Status")
                 .setComparator(m -> Statuses.text(app.statuses.labels(states.get(m), audits.get(m)))),
                 m -> Statuses.text(app.statuses.labels(states.get(m), audits.get(m))));
-        csv.text(grid.addColumn(m -> app.time(Instant.ofEpochMilli(m.record().timestamp()))).setKey("failureTime").setHeader("Failure time")
+        csv.text(grid.addColumn(m -> app.time(Instant.ofEpochMilli(m.record().timestamp()))).setKey("recordTime").setHeader("Record time")
                 .setComparator(m -> m.record().timestamp()), m -> Csv.time(Instant.ofEpochMilli(m.record().timestamp()), app.zone));
         // "-" for no key on the page; the CSV leaves the field empty.
         csv.text(grid.addColumn(m -> Objects.requireNonNullElse(DlqMessage.text(m.record().key()), "-")).setKey("key")

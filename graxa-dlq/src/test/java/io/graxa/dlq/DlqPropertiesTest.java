@@ -130,7 +130,7 @@ class DlqPropertiesTest {
         runner(values).run(c -> assertThat(c).as("both, the same").hasNotFailed());
         values.remove("graxa-dlq.dlqs[0].source-header-prefix");
         rejects(values, "error-header-prefix needs");
-        for (String bad : List.of("__graxa.errors.", "__dlq.errors.x", "__connect.", "__streams.errors.", "__")) {
+        for (String bad : List.of("__dlq.errors.x", "__connect.", "__streams.errors.", "__")) {
             values.remove("graxa-dlq.dlqs[0].error-header-prefix");
             values.setProperty("graxa-dlq.dlqs[0].source-header-prefix", bad);
             rejects(values, "must not overlap");

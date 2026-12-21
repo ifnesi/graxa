@@ -26,7 +26,7 @@ class MessageDrawer extends Div {
         renderSummary.run();
     }
 
-    /** {@code found}: for a record of headers only, its original read from the source topic, or why not (null: not read). */
+    /** {@code found}: for a record that needs its original, that original read from the source topic, or why not (null: not read). */
     MessageDrawer(MainLayout app, DlqMessage message, AuditRecord audit, String topic, Availability availability,
                   DlqBrowser.Original found) {
         var original = found == null ? null : found.record();
@@ -51,9 +51,9 @@ class MessageDrawer extends Div {
         var status = app.statuses.status(message, check, audit);
         if (!status.selectable() && !message.dlq().allowedTargets().isEmpty()) add(MainLayout.banner(status.detail()));
         var drive = new Button("Re-drive this message", e -> app.confirm(List.of(message)));
-        boolean headersOnly = message.requiresOriginal();
+        boolean needsOriginal = message.requiresOriginal();
         drive.setEnabled(status.selectable() && RedriveService.canRedrive(app.config, check, topic)
-                && (original != null || !headersOnly));
+                && (original != null || !needsOriginal));
         drive.addClassName("primary");
         boolean archived = audit != null && audit.archived();
         var change = new Button(archived ? "Unarchive" : "Archive",
@@ -71,8 +71,8 @@ class MessageDrawer extends Div {
             if (trace != null) add(new Details("Stack trace", new Pre(trace)));
         }
         add(new Hr(), new H4("Message"));
-        var body = headersOnly ? original : message.record();
-        if (headersOnly) add(new Span(original != null ? "Original from " + message.sourceRef()
+        var body = needsOriginal ? original : message.record();
+        if (needsOriginal) add(new Span(original != null ? "Original from " + message.sourceRef()
                 : found != null ? found.unavailable() : check.originalUnreadable(message)));
         if (body != null) content(body.value(), message.dlq().valueFormat(), app.config.ui());
         add(new Hr(), new H4("Headers"));
@@ -81,7 +81,7 @@ class MessageDrawer extends Div {
             table.addClassName("headers");
             table.getElement().setAttribute("role", "table");
             table.getElement().setAttribute("aria-label", group + " headers");
-            // The original's own headers, which a re-drive sends; a DLQ record of headers only lacks them.
+            // The original's own headers, which a re-drive sends; the broker's DLQ record lacks them.
             var headers = group.equals("Producer") && original != null ? original.headers() : message.record().headers();
             for (Header header : headers) {
                 String section = message.errorHeader(header.key()) ? "Error" : "Producer";
@@ -124,21 +124,15 @@ class MessageDrawer extends Div {
             return;
         }
         fact("DLQ record", message.id());
-        fact("Failure time", app.time(Instant.ofEpochMilli(message.record().timestamp())));
-        String time = message.originalTimeText();
-        if (original != null) time = app.time(Instant.ofEpochMilli(original.timestamp()));
-        else if (time != null) {
-            try { time = app.time(Instant.ofEpochMilli(Long.parseLong(time))); }
-            catch (NumberFormatException ignored) { time = "Invalid timestamp"; }
-        }
-        fact("Original time", time);
+        fact("Record time", app.time(Instant.ofEpochMilli(message.record().timestamp())));
+        // A share group's original, read from its source topic.
+        if (original != null) fact("Original time", app.time(Instant.ofEpochMilli(original.timestamp())));
         fact("Key", DlqMessage.text((original != null ? original : message.record()).key()));
         fact("Writer", message.writer());
         fact("Reason", message.reason());
         fact("Source", message.sourceLocation());
         fact("Group", message.sourceHeader("group"));
         fact("Deliveries", message.sourceHeader("delivery.count"));
-        fact("Destination", message.destination());
         facts.add(new Span("Status"), app.badges(app.statuses.status(message, app.access.snapshot(), audit), audit));
     }
 

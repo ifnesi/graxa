@@ -247,9 +247,9 @@ class RedriveServiceTest {
         byte[] value = {0, 0, 0, 0, 42, 2, 6, 'f', 'o', 'o', (byte) 0xC3, (byte) 0xFF};
         byte[] key = {0, 0, 0, 0, 7, (byte) 0x80, 1};
         var headers = new org.apache.kafka.common.header.internals.RecordHeaders()
-                .add("__graxa.errors.topic", "input".getBytes(UTF_8)).add("__graxa.errors.offset", "9".getBytes(UTF_8))
+                .add("app.errors.topic", "input".getBytes(UTF_8)).add("app.errors.offset", "9".getBytes(UTF_8))
                 .add("traceparent", "00-abc-01".getBytes(UTF_8)).add("bin", new byte[]{(byte) 0xFE, 0})
-                .add("bin", null).add("__graxa.errors.reason", "bad".getBytes(UTF_8));
+                .add("bin", null).add("app.errors.reason", "bad".getBytes(UTF_8));
         var message = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 5, 1L,
                 org.apache.kafka.common.record.TimestampType.CREATE_TIME, key.length, value.length, key, value,
                 headers, Optional.empty()));
@@ -268,7 +268,7 @@ class RedriveServiceTest {
         records.put(second, share(2, "input", 4));
         var original = original(3);
         // Every writer's DLQ headers go from a fetched original too.
-        original.headers().add("__graxa.errors.reason", "x".getBytes(UTF_8)).add("__connect.errors.stage", "x".getBytes(UTF_8))
+        original.headers().add("__connect.errors.stage", "x".getBytes(UTF_8))
                 .add("__dlq.errors.message", "x".getBytes(UTF_8)).add("__streams.errors.exception", "x".getBytes(UTF_8));
         when(browser.originals(anyCollection(), any())).thenReturn(Map.of(first, new DlqBrowser.Original(original, null),
                 second, new DlqBrowser.Original(null, "No original at input · 0 · 4")));
@@ -338,15 +338,14 @@ class RedriveServiceTest {
     @Test void missingSourceHeaderNamesTheHeader() {
         var message = DlqBrowserTest.message(0, 1, 1, null);
         assertThat(message.noSourceReason()).isEqualTo(
-                "No single __graxa.errors.topic header (missing or repeated), so the topic it came from (where a re-drive goes) is unknown");
+                "No single app.errors.topic header (missing or repeated), so the topic it came from (where a re-drive goes) is unknown");
     }
 
     @Test void dropsOnlyDlqHeadersAndPreservesBytes() {
         var m = records.get(first);
         var h = m.record().headers();
         h.add("producer", new byte[]{-1}).add("producer", null).add("retry.old", new byte[]{1});
-        h.add("__graxa.errors.original.timestamp", "7".getBytes(UTF_8));
-        h.add("__graxa.errors.group", "graxa-convert".getBytes(UTF_8));
+        h.add("app.errors.group", "app".getBytes(UTF_8));
         var target = RedriveService.copy(m, m.record(), now);
         assertThat(target.timestamp()).isEqualTo(now.toEpochMilli());
         assertThat(target.partition()).isNull();
@@ -507,7 +506,7 @@ class RedriveServiceTest {
         records.put(missing, message(0, 3, 30, "input"));
         var unknown = new Location(0, 4);
         records.put(unknown, message(0, 4, 40, null));
-        records.get(unknown).record().headers().remove("__graxa.errors.reason");
+        records.get(unknown).record().headers().remove("app.errors.reason");
         var ambiguous = new Location(0, 5);
         records.put(ambiguous, message(0, 5, 50, "input"));
         records.get(ambiguous).record().headers().add("__dlq.errors.topic", "input".getBytes(UTF_8));
@@ -515,7 +514,7 @@ class RedriveServiceTest {
         var results = service.redrive("dead", List.of(first, second, gone, missing, unknown, ambiguous), true, "bob");
         assertThat(results.values()).allMatch(r -> r.outcome() == SKIPPED);
         assertThat(results.get(gone).reason()).contains("Expired");
-        assertThat(results.get(first).reason()).contains("No single __graxa.errors.topic header");
+        assertThat(results.get(first).reason()).contains("No single app.errors.topic header");
         assertThat(results.get(unknown).reason()).startsWith("No DLQ source headers");
         assertThat(results.get(ambiguous).reason()).startsWith("Several DLQ writers' headers");
         assertThat(results.get(second).reason()).contains("allow-list");
