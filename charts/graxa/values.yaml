@@ -100,7 +100,6 @@ dlq:
   #     ui: {display-zone: Europe/Oslo}
   #     dlqs:
   #       - topic: graxa.dlq
-  #         error-header-prefix: "__dlq.graxa.errors."
   #         reasons: [FIELD_MISSING, ...]    # graxa-convert's codes: graxa-convert/CONFIG.md, "DLQ reasons"
   #         value-format: auto
   #         timestamp-tolerance: 5m    # optional: graxa-dlq README, "Searching a busy DLQ"

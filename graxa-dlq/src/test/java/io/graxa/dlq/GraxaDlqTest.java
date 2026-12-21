@@ -1,5 +1,6 @@
 package io.graxa.dlq;
 
+import io.graxa.dlq.DlqMessage.Writer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.producer.MockProducer;
@@ -27,11 +28,9 @@ import static org.mockito.Mockito.*;
 
 /** graxa-convert's DLQ records: copies, or headers only (dlqCopyRecord false: no key, no value). */
 class GraxaDlqTest {
-    /** A graxa DLQ configured without error-header-prefix: graxa's headers are still read by their names. */
-    static final DlqProperties.Dlq GRAXA = new DlqProperties.Dlq("dead", null, List.of(),
+    /** A DLQ entry with no prefixes: graxa's, the broker's and Connect's records are told apart by their headers. */
+    static final DlqProperties.Dlq GRAXA = new DlqProperties.Dlq("dead", List.of(),
             DlqProperties.ValueFormat.TEXT, List.of("input", "locked"));
-    private static final DlqProperties.Dlq CONNECT = new DlqProperties.Dlq("dead", "__connect.errors.", List.of(),
-            DlqProperties.ValueFormat.TEXT, List.of("input"), "__connect.errors.", false);
     private static final Permission FULL = new Permission(false, true, true, true);
     private final Instant now = Instant.parse("2026-12-16T12:00:00Z");
     private final Map<String, Permission> permissions = new HashMap<>(Map.of("input", FULL, "dead", FULL, "audit", FULL,
@@ -50,10 +49,10 @@ class GraxaDlqTest {
     }
 
     private static DlqMessage record(long offset, String source, long sourceOffset, String key, String value, String... headers) {
-        var h = new RecordHeaders().add("__dlq.errors.topic", source.getBytes(UTF_8))
-                .add("__dlq.errors.partition", "0".getBytes(UTF_8))
-                .add("__dlq.errors.offset", Long.toString(sourceOffset).getBytes(UTF_8))
-                .add("__dlq.graxa.errors.reason", "FIELD_MISSING".getBytes(UTF_8));
+        var h = new RecordHeaders().add("__graxa.errors.topic", source.getBytes(UTF_8))
+                .add("__graxa.errors.partition", "0".getBytes(UTF_8))
+                .add("__graxa.errors.offset", Long.toString(sourceOffset).getBytes(UTF_8))
+                .add("__graxa.errors.reason", "FIELD_MISSING".getBytes(UTF_8));
         for (int i = 0; i < headers.length; i += 2) h.add(headers[i], headers[i + 1] == null ? null : headers[i + 1].getBytes(UTF_8));
         return new DlqMessage(GRAXA, new ConsumerRecord<>("dead", 0, offset, 10L, TimestampType.CREATE_TIME,
                 0, 0, key == null ? null : key.getBytes(UTF_8), value == null ? null : value.getBytes(UTF_8), h, Optional.empty()));
@@ -75,7 +74,7 @@ class GraxaDlqTest {
             var headers = new ArrayList<String>();
             for (String value : timestamps) headers.addAll(List.of(DlqMessage.ORIGINAL_TIMESTAMP, value));
             assertThat(graxa(1, "input", 3, headers.toArray(String[]::new)).invalidHeaders()).as(Arrays.toString(timestamps))
-                    .contains("needs exactly one __dlq.graxa.errors.original.timestamp header");
+                    .contains("needs exactly one __graxa.errors.original.timestamp header");
         }
         assertThat(check.status(graxa(1, "input", 3), false)).isEqualTo(INVALID_HEADERS);
         assertThat(new Statuses("p", String::valueOf).status(graxa(1, "input", 3), check, null))
@@ -91,36 +90,124 @@ class GraxaDlqTest {
         assertThat(check.status(graxa(1, "locked", 3, DlqMessage.ORIGINAL_TIMESTAMP, "5"), false)).isEqualTo(NO_READ_ACCESS);
     }
 
-    @Test void graxasFieldsAreReadByTheirNamesWhateverTheErrorPrefix() {
-        var other = new DlqProperties.Dlq("dead", "err.", List.of(), DlqProperties.ValueFormat.TEXT, List.of("input"));
-        var record = headersOnly(1, 3, 5).record();
-        record.headers().add("err.reason", "OTHER".getBytes(UTF_8)).add("err.original.timestamp", "9".getBytes(UTF_8))
-                .add("err.exception.stacktrace", "trace".getBytes(UTF_8));
-        var message = new DlqMessage(other, record);
-        assertThat(message.reason()).isEqualTo("FIELD_MISSING");
-        assertThat(message.error("original.timestamp")).as("the one the original is checked against").isEqualTo("5");
-        assertThat(message.error("exception.stacktrace")).isEqualTo("trace");
+    @Test void eachWriterIsReadByItsOwnPrefix() {
+        var graxa = headersOnly(1, 3, 5);
+        assertThat(graxa.writer()).isEqualTo(Writer.GRAXA);
+        assertThat(graxa.reason()).isEqualTo("FIELD_MISSING");
+        graxa.record().headers().add("__graxa.errors.message", "boom".getBytes(UTF_8))
+                .add("__graxa.errors.target.topic", "out".getBytes(UTF_8));
+        assertThat(graxa.errorMessage()).isEqualTo("boom");
+        assertThat(graxa.destination()).isEqualTo("out");
+        assertThat(graxa.originalTimeText()).isEqualTo("5");
+
+        var queues = DlqBrowserTest.share(2, "input", 3);
+        queues.record().headers().add("__dlq.errors.message", "Offset rejected by client.".getBytes(UTF_8));
+        assertThat(queues.writer()).isEqualTo(Writer.QUEUES);
+        assertThat(queues.reason()).isEqualTo("Offset rejected by client.");
+        assertThat(queues.errorMessage()).isEqualTo("Offset rejected by client.");
+        assertThat(queues.requiresOriginal()).as("always: the broker drops the producer's headers").isTrue();
+        assertThat(queues.originalTimeText()).isNull();
+
+        var connect = connect(new RecordHeaders().add("__connect.errors.topic", "input".getBytes(UTF_8))
+                .add("__connect.errors.exception.message", "bad".getBytes(UTF_8))
+                .add("__connect.errors.exception.stacktrace", "trace".getBytes(UTF_8)));
+        assertThat(connect.writer()).isEqualTo(Writer.CONNECT);
+        assertThat(connect.reason()).as("no reason until graxa-smt's are read").isNull();
+        assertThat(connect.errorMessage()).isEqualTo("bad");
+        assertThat(connect.stackTrace()).isEqualTo("trace");
+
+        // Kafka Streams' own DLQ (KIP-1034): a copy, with its exception's message and stack trace.
+        var streams = connect(new RecordHeaders().add("__streams.errors.topic", "input".getBytes(UTF_8))
+                .add("__streams.errors.partition", "0".getBytes(UTF_8)).add("__streams.errors.offset", "3".getBytes(UTF_8))
+                .add("__streams.errors.exception", "org.example.BadRecord".getBytes(UTF_8))
+                .add("__streams.errors.message", "bad record".getBytes(UTF_8))
+                .add("__streams.errors.stacktrace", "at Processor.process".getBytes(UTF_8)).add("p", "1".getBytes(UTF_8)));
+        assertThat(streams.writer()).isEqualTo(Writer.STREAMS);
+        assertThat(streams.writer()).hasToString("Kafka Streams");
+        assertThat(streams.sourceRef()).hasToString("input · 0 · 3");
+        assertThat(streams.reason()).isNull();
+        assertThat(streams.errorMessage()).isEqualTo("bad record");
+        assertThat(streams.stackTrace()).isEqualTo("at Processor.process");
+        assertThat(streams.requiresOriginal()).isFalse();
+        assertThat(check.status(streams, false)).isEqualTo(READY);
+        assertThat(RedriveService.copy(streams, streams.record(), now).headers()).extracting(Header::key).containsExactly("p");
+    }
+
+    @Test void anOtherWriterIsReadByTheEntrysPrefixes() {
+        var app = new DlqProperties.Dlq("dead", "app.errors.", List.of(), DlqProperties.ValueFormat.TEXT,
+                List.of("input"), "app.errors.", null);
+        var headers = new RecordHeaders().add("app.errors.topic", "input".getBytes(UTF_8))
+                .add("app.errors.partition", "0".getBytes(UTF_8)).add("app.errors.offset", "3".getBytes(UTF_8))
+                .add("app.errors.message", "msg".getBytes(UTF_8))
+                .add("app.errors.stacktrace", "trace".getBytes(UTF_8)).add("p", "1".getBytes(UTF_8));
+        var message = new DlqMessage(app, new ConsumerRecord<>("dead", 0, 1, 10L, TimestampType.CREATE_TIME,
+                0, 0, null, null, headers, Optional.empty()));
+        assertThat(message.writer()).isEqualTo(Writer.OTHER);
+        assertThat(message.sourceRef()).hasToString("input · 0 · 3");
+        assertThat(message.errorMessage()).isEqualTo("msg");
+        assertThat(message.stackTrace()).isEqualTo("trace");
+        assertThat(message.reason()).isNull();
+        message.record().headers().add("app.errors.reason", "R".getBytes(UTF_8))
+                .add("app.errors.exception.message", "exception".getBytes(UTF_8));
+        assertThat(message.reason()).isEqualTo("R");
+        assertThat(message.errorMessage()).as("exception.message first").isEqualTo("exception");
+        assertThat(message.requiresOriginal()).isFalse();
+        assertThat(check.status(message, false)).isEqualTo(READY);
+        assertThat(RedriveService.copy(message, message.record(), now).headers()).extracting(Header::key).containsExactly("p");
+        assertThat(new DlqMessage(GRAXA, message.record()).writer()).as("the prefix is the entry's").isEqualTo(Writer.UNKNOWN);
     }
 
     @Test void connectRecordsAreAlwaysCopies() {
-        // A tombstone on a Connect DLQ is a copy: it never reads a source topic.
-        var headers = new RecordHeaders().add("__connect.errors.topic", "input".getBytes(UTF_8))
-                .add(DlqMessage.ORIGINAL_TIMESTAMP, "x".getBytes(UTF_8));
-        var message = new DlqMessage(CONNECT, new ConsumerRecord<>("dead", 0, 1, 10L, TimestampType.CREATE_TIME,
-                0, 0, null, null, headers, Optional.empty()));
+        // A tombstone from Connect is a copy: it never reads a source topic.
+        var message = connect(new RecordHeaders().add("__connect.errors.topic", "input".getBytes(UTF_8))
+                .add("p", "x".getBytes(UTF_8)));
         assertThat(message.requiresOriginal()).isFalse();
         assertThat(message.invalidHeaders()).isNull();
         assertThat(check.status(message, false)).isEqualTo(READY);
-        assertThat(RedriveService.copy(message, message.record(), now).headers()).extracting(Header::key)
-                .as("not a graxa header on a Connect DLQ").containsExactly(DlqMessage.ORIGINAL_TIMESTAMP);
-        assertThat(CONNECT.keyless()).isFalse();
-        assertThat(GRAXA.keyless()).isTrue();
+        assertThat(RedriveService.copy(message, message.record(), now).headers()).extracting(Header::key).containsExactly("p");
+    }
+
+    @Test void severalOrNoWritersBlockReDriveWithTheirReason() {
+        // graxa's record, sunk by Connect: whose source is it?
+        var both = connect(new RecordHeaders().add("__graxa.errors.topic", "orders".getBytes(UTF_8))
+                .add("__connect.errors.topic", "shipments".getBytes(UTF_8)));
+        assertThat(both.writer()).isEqualTo(Writer.AMBIGUOUS);
+        assertThat(both.source()).isNull();
+        assertThat(both.sourceRef()).isNull();
+        assertThat(both.requiresOriginal()).isFalse();
+        assertThat(check.status(both, false)).isEqualTo(NO_WRITER);
+        assertThat(both.noSourceReason()).startsWith("Several DLQ writers' headers (__graxa.errors., __connect.errors.), so");
+        var none = connect(new RecordHeaders().add("p", "x".getBytes(UTF_8)));
+        assertThat(none.writer()).isEqualTo(Writer.UNKNOWN);
+        assertThat(check.status(none, false)).isEqualTo(NO_WRITER);
+        assertThat(none.noSourceReason()).startsWith("No DLQ source headers");
+        assertThat(none.reason()).isNull();
+        assertThat(none.errorMessage()).isNull();
+        assertThat(none.sourceLocation()).isEqualTo("- · - · -");
+    }
+
+    @Test void aCopyNeedsExactlyOneSourceTopicHeader() {
+        var repeated = connect(new RecordHeaders().add("__connect.errors.topic", "orders".getBytes(UTF_8))
+                .add("__connect.errors.topic", "input".getBytes(UTF_8)));
+        assertThat(repeated.writer()).isEqualTo(Writer.CONNECT);
+        assertThat(repeated.source()).as("never the last one, a guess").isNull();
+        assertThat(repeated.sourceLocation()).as("shown as unknown too").isEqualTo("- · - · -");
+        assertThat(check.status(repeated, false)).isEqualTo(NO_SOURCE);
+        assertThat(repeated.noSourceReason()).startsWith("No single __connect.errors.topic header (missing or repeated)");
+        var same = connect(new RecordHeaders().add("__connect.errors.topic", "input".getBytes(UTF_8))
+                .add("__connect.errors.topic", "input".getBytes(UTF_8)));
+        assertThat(same.source()).as("repeated, even with one value").isNull();
+    }
+
+    private static DlqMessage connect(org.apache.kafka.common.header.Headers headers) {
+        return new DlqMessage(GRAXA, new ConsumerRecord<>("dead", 0, 1, 10L, TimestampType.CREATE_TIME,
+                0, 0, null, null, headers, Optional.empty()));
     }
 
     @Test void headerOnlyRecordsNeedAValidReferenceAndReadOnTheirSourceCopiesDoNot() {
         assertThat(check.status(headersOnly(1, 3, 5), false)).isEqualTo(READY);
         var noOffset = graxa(1, "input", 3, DlqMessage.ORIGINAL_TIMESTAMP, "5");
-        noOffset.record().headers().add("__dlq.errors.offset", "4".getBytes(UTF_8));
+        noOffset.record().headers().add("__graxa.errors.offset", "4".getBytes(UTF_8));
         assertThat(check.status(noOffset, false)).as("two offsets: fail closed").isEqualTo(INVALID_SOURCE);
         assertThat(check.status(headersOnly(1, 1, 5), false)).isEqualTo(ORIGINAL_EXPIRED);
         var locked = graxa(1, "locked", 3, DlqMessage.ORIGINAL_TIMESTAMP, "5");
@@ -149,7 +236,7 @@ class GraxaDlqTest {
         var same = headersOnly(1, 3, 5);
         var recreated = headersOnly(2, 3, 6);   // the same location, an older topic of that name
         var copy = copy(4, "input", 3);
-        var originals = reader.originals(List.of(same, recreated, copy));
+        var originals = reader.originals(List.of(same, recreated, copy), (t, f) -> fail("unreadable " + t, f));
         assertThat(originals).containsOnlyKeys(same.location(), recreated.location());
         assertThat(originals.get(same.location()).record().value()).isEqualTo("order 3".getBytes(UTF_8));
         assertThat(originals.get(recreated.location())).isEqualTo(new DlqBrowser.Original(null,
@@ -169,7 +256,7 @@ class GraxaDlqTest {
         var locations = List.of(found.location(), copy.location(), gone.location());
         when(browser.read(eq("dead"), anyCollection())).thenReturn(Map.of(found.location(), found,
                 copy.location(), copy, gone.location(), gone));
-        when(browser.originals(List.of(found, gone))).thenReturn(Map.of(
+        when(browser.originals(eq(List.of(found, gone)), any())).thenReturn(Map.of(
                 found.location(), new DlqBrowser.Original(DlqBrowserTest.original(3), null),
                 gone.location(), new DlqBrowser.Original(null, "No original at input · 0 · 4")));
         var producer = new MockProducer<>(true, null, new ByteArraySerializer(), new ByteArraySerializer());
@@ -185,12 +272,20 @@ class GraxaDlqTest {
         assertThat(sent.get(0).headers()).extracting(Header::key).containsExactly("trace");
         assertThat(sent.get(1).headers()).extracting(Header::key).as("no marker, no graxa metadata").containsExactly("trace");
 
-        // A source that cannot be read fails the whole transaction, copies included.
-        when(browser.originals(List.of(found, gone))).thenThrow(new org.apache.kafka.common.errors.TimeoutException("stalled"));
+        // A source that cannot be read fails only the records that needed it: the copy still goes.
+        when(browser.originals(eq(List.of(found, gone)), any())).thenAnswer(call -> {
+            DlqBrowser.ReadFailure failed = call.getArgument(1);
+            var why = new DlqBrowser.Original(null, failed.failed("input", new org.apache.kafka.common.errors.TimeoutException("stalled")));
+            return Map.of(found.location(), why, gone.location(), why);
+        });
         producer.clear();
-        assertThat(service.redrive("dead", locations, false, "alice").values())
-                .allSatisfy(r -> assertThat(r.outcome()).isEqualTo(FAILED));
-        assertThat(producer.history()).isEmpty();
+        results = service.redrive("dead", locations, false, "alice");
+        assertThat(results.get(copy.location()).outcome()).isEqualTo(OK);
+        for (var skipped : List.of(found, gone))
+            assertThat(results.get(skipped.location())).isEqualTo(new RedriveService.Result(FAILED,
+                    "Cannot read the original from input: Re-drive failed (TimeoutException)", Kind.UNREACHABLE));
+        assertThat(producer.history().stream().filter(r -> r.topic().equals("input")).map(ProducerRecord::value))
+                .containsExactly("copy".getBytes(UTF_8));
     }
 
     @Test void invalidHeadersBlockReDriveButNotArchive() {
@@ -207,7 +302,7 @@ class GraxaDlqTest {
         var location = List.of(new Location(0, 1));
         assertThat(service.redrive("dead", location, false, "alice").get(location.getFirst()))
                 .extracting(RedriveService.Result::outcome, RedriveService.Result::kind).containsExactly(SKIPPED, Kind.INELIGIBLE);
-        verify(browser, never()).originals(anyCollection());
+        verify(browser, never()).originals(anyCollection(), any());
         assertThat(service.archive("dead", location, true, "alice", null).get(location.getFirst()).outcome()).isEqualTo(OK);
     }
 }

@@ -45,13 +45,12 @@ graxa-dlq:
     refresh-interval: 1m                    # background re-check of permissions and offset floors (one batch for the whole app)
   dlqs:                                     # the ONLY topics the app can read
     - topic: graxa.dlq
-      # Where each record came from: topic, partition, offset (required), group, delivery.count.
-      # The names of Kafka's share group (Queues for Kafka) DLQs; graxa-convert writes them too.
-      source-header-prefix: "__dlq.errors."
-      # Optional details: reason, target.topic, original.timestamp (Kafka Connect: exception.message/stacktrace).
-      # Leave it out (and reasons) for a DLQ whose records only carry the source headers.
-      error-header-prefix: "__dlq.graxa.errors."
-      # Reason filter values; optional, leave out when the records carry no reason.
+      # Each record's writer comes from its headers: graxa-convert (__graxa.errors.*), Queues for
+      # Kafka (__dlq.errors.*), Kafka Connect (__connect.errors.*) and Kafka Streams
+      # (__streams.errors.*) need no setting. Only for
+      # another writer: source-header-prefix (its topic, partition, offset headers) and, optional,
+      # error-header-prefix (its reason, message, stack trace headers).
+      # Reason filter values, matched exactly against each record's reason; optional.
       # graxa-convert's codes: graxa-convert/CONFIG.md, "DLQ reasons". Keep this list in step.
       reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID,
                 SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
@@ -59,10 +58,10 @@ graxa-dlq:
       value-format: auto                    # Pretty view: auto (XML or JSON, whichever the value is) | xml | json | text
       # Optional, off by default: a search stops each partition at its first record stamped after
       # To plus this, instead of reading to the end. Safe when the writer stamps records about when
-      # it writes them (graxa-convert, a share group); never for Kafka Connect's DLQ, which keeps the
-      # original record's time. README: "Searching a busy DLQ".
+      # it writes them (graxa-convert, a share group); never on a topic holding Kafka Connect's or
+      # Kafka Streams' (they may keep the original record's time) or other writers' records. README: "Searching a busy DLQ".
       # timestamp-tolerance: 5m
       # The ONLY topics it can re-drive to: graxa-convert's inputs, e.g.
       # [logistics.shipment-events.xml, payments.credit-transfers.xml]. The app's Kafka
-      # principal also needs Write on each one.
+      # principal also needs Read and Write on each one.
       allowed-targets: []

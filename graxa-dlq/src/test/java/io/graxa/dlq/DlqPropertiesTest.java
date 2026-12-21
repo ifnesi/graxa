@@ -76,10 +76,10 @@ class DlqPropertiesTest {
     private static Stream<String> fields(Class<?> type, String prefix) {
         return Arrays.stream(type.getRecordComponents()).flatMap(field -> {
             String key = prefix + field.getName().replaceAll("([A-Z])", "-$1").toLowerCase(java.util.Locale.ROOT);
-            // Optional settings: a fixed local user, the sign-out link, the source header prefix (default
-            // __dlq.errors.), the optional detail headers and reasons, share-group and timestamp-tolerance.
+            // Optional settings: a fixed local user, the sign-out link, an other writer's prefixes,
+            // reasons and timestamp-tolerance.
             if (List.of("localUser", "logoutUrl", "sourceHeaderPrefix", "errorHeaderPrefix", "reasons", "valueFormat",
-                    "shareGroup", "timestampTolerance").contains(field.getName())) return Stream.empty();
+                    "timestampTolerance").contains(field.getName())) return Stream.empty();
             if (field.getType().isRecord()) return fields(field.getType(), key + ".");
             if (field.getName().equals("dlqs")) return fields(DlqProperties.Dlq.class, key + "[0].");
             return Stream.of(key);
@@ -118,6 +118,25 @@ class DlqPropertiesTest {
         rejects(values, "logout-url");
         values.setProperty("graxa-dlq.identity.logout-url", "/oauth2/sign_out");
         runner(values).run(c -> assertThat(c.getBean(DlqProperties.class).identity().logoutUrl()).isEqualTo("/oauth2/sign_out"));
+    }
+
+    @Test void prefixesDescribeOneOtherWriterNeverABuiltInOne() {
+        var values = example();
+        values.stringPropertyNames().stream().filter(k -> k.contains("header-prefix")).forEach(values::remove);
+        runner(values).run(c -> assertThat(c).as("neither: only the built-in writers").hasNotFailed());
+        values.setProperty("graxa-dlq.dlqs[0].source-header-prefix", "app.errors.");
+        runner(values).run(c -> assertThat(c).as("source only").hasNotFailed());
+        values.setProperty("graxa-dlq.dlqs[0].error-header-prefix", "app.errors.");
+        runner(values).run(c -> assertThat(c).as("both, the same").hasNotFailed());
+        values.remove("graxa-dlq.dlqs[0].source-header-prefix");
+        rejects(values, "error-header-prefix needs");
+        for (String bad : List.of("__graxa.errors.", "__dlq.errors.x", "__connect.", "__streams.errors.", "__")) {
+            values.remove("graxa-dlq.dlqs[0].error-header-prefix");
+            values.setProperty("graxa-dlq.dlqs[0].source-header-prefix", bad);
+            rejects(values, "must not overlap");
+        }
+        values.setProperty("graxa-dlq.dlqs[0].source-header-prefix", " ");
+        rejects(values, "source-header-prefix");
     }
 
     @Test void autoRefreshOptionsAreCheckedAndMayBeEmpty() {

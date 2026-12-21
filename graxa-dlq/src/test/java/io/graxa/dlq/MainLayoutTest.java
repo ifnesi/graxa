@@ -191,7 +191,7 @@ class MainLayoutTest {
         assertThat(dialog.confirm.isDisableOnClick()).isTrue();
         assertThat(dialog.getFooter().getElement().getTextRecursively()).contains("Cancel", "Archive");
         assertThat(dialog.getElement().getTextRecursively()).contains("Archive 1 selected message?", "keep their existing note");
-        assertThat(dialog.csv()).isEqualTo("Message,DLQ record\r\nkey-2,dead:0:2\r\n");
+        assertThat(dialog.csv()).isEqualTo("Key,DLQ record\r\nkey-2,dead:0:2\r\n");
         assertThat(dialog.getWidth()).isEqualTo("80vw");
         assertThat(dialog.getHeight()).isEqualTo("80vh");
         // typing sends nothing to the server: the browser caps the text and shows the n/limit counter
@@ -211,7 +211,7 @@ class MainLayoutTest {
         verify(redrive).archive("dead", List.of(denied.location()), true, "tester", "done");
         assertThat(dialog.getHeaderTitle()).isEqualTo("Archive results");
         assertThat(dialog.getElement().getTextRecursively()).contains("1 skipped").doesNotContain("selected message?");
-        assertThat(dialog.csv()).isEqualTo("Message,DLQ record,Outcome,Reason\r\nkey-2,dead:0:2,Skipped,already archived\r\n");
+        assertThat(dialog.csv()).isEqualTo("Key,DLQ record,Outcome,Reason\r\nkey-2,dead:0:2,Skipped,already archived\r\n");
         assertThat(dialog.getFooter().getElement().getTextRecursively()).isEqualTo("Close");
         assertThat(dialog.getFooter().getElement().getChildren().flatMap(e -> e.getComponent().stream())
                 .filter(Anchor.class::isInstance).map(c -> c.getElement().getAttribute("title")))
@@ -468,7 +468,7 @@ class MainLayoutTest {
         var messages = find(app, MessagesView.class).getFirst();
         var lines = messages.csv().split("\r\n");
         // The default DLQ has no key column, so neither has its CSV.
-        assertThat(lines[0]).isEqualTo("Status,Failure time,Reason,Source · partition · offset,Re-drives");
+        assertThat(lines[0]).isEqualTo("Status,Failure time,Key,Writer,Reason,Source · partition · offset,Re-drives");
         assertThat(lines).hasSize(3);
         assertThat(lines[1]).contains(",blocked · ").matches(".*,\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d.*");
         Grid<DlqMessage> grid = activeGrid();
@@ -492,7 +492,7 @@ class MainLayoutTest {
                 fresh.location(), new RedriveService.Result(RedriveService.Outcome.FAILED, null, RedriveService.Kind.PERMISSION)));
         dialog.confirm.click();
         assertThat(dialog.getElement().getTextRecursively()).contains("1 re-driven · 1 skipped · 1 failed");
-        assertThat(dialog.csv()).startsWith("Message,DLQ record,Outcome,Reason\r\n")
+        assertThat(dialog.csv()).startsWith("Key,DLQ record,Outcome,Reason\r\n")
                 .contains(",Re-driven,OK\r\n", ",Skipped,Expired\r\n", ",Failed,\r\n");
         Grid<DlqMessage> table = find(dialog, Grid.class).getFirst();
         table.sort(GridSortOrder.asc(table.getColumns().get(2)).build());
@@ -503,7 +503,7 @@ class MainLayoutTest {
         when(redrive.redrive("dead", List.of(good.location()), false, "tester"))
                 .thenReturn(Map.of(good.location(), new RedriveService.Result(RedriveService.Outcome.OK, null, null)));
         clean.confirm.click();
-        assertThat(clean.csv()).isEqualTo("Message,DLQ record,Outcome,Reason\r\nkey-1,dead:0:1,Re-driven,OK\r\n");
+        assertThat(clean.csv()).isEqualTo("Key,DLQ record,Outcome,Reason\r\nkey-1,dead:0:1,Re-driven,OK\r\n");
     }
 
     @Test void aCountMoreWhosePageFailsKeepsTheShownPageAndItsCount() {
@@ -699,7 +699,9 @@ class MainLayoutTest {
     @Test @SuppressWarnings("unchecked")
     void messagesSortOnlyThePageAndKeepTheCursor() {
         var later = message(1, 2, 20, "blocked");
-        good.record().headers().add("__dlq.graxa.errors.target.topic", "output".getBytes(UTF_8));
+        later.record().headers().remove("__graxa.errors.topic").remove("__graxa.errors.reason")
+                .add("__connect.errors.topic", "blocked".getBytes(UTF_8));   // Connect sorts before graxa
+        good.record().headers().add("__graxa.errors.target.topic", "output".getBytes(UTF_8));
         when(audit.find("dead", 0, 1)).thenReturn(row.withArchive(false, "user", TO, null));
         var cursor = Map.of(0, 3L, 1, 5L);
         when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(good, later), cursor, null));
@@ -708,7 +710,7 @@ class MainLayoutTest {
         clearInvocations(browser);
         Grid<DlqMessage> grid = find(app, Grid.class).getFirst();
         assertThat(grid.getListDataView().getItems()).containsExactly(later, good);
-        checkPageSort(grid, good, later, "Status", "Source · partition · offset", "Re-drives");
+        checkPageSort(grid, good, later, "Status", "Writer", "Source · partition · offset", "Re-drives");
         verifyNoInteractions(browser);
         button(app, "Next").click();
         verify(browser).page(eq("dead"), any(), startsAt(cursor));
@@ -729,7 +731,7 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void topicPickerDrivesBothViewsWithoutDuplicatingNavigation() {
-        var other = new DlqProperties.Dlq("second", "error.",
+        var other = new DlqProperties.Dlq("second",
                 List.of("bad"), DlqProperties.ValueFormat.XML, List.of("input"));
         when(config.dlqs()).thenReturn(List.of(DLQ, other));
         topics.put("second", topics.get("dead"));
@@ -859,10 +861,11 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void sourcesComeFromHeadersEvenWhenRedriveIsOff() {
-        var dlq = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.", List.of("bad"),
-                DlqProperties.ValueFormat.TEXT, List.of(), "custom.", false);   // source headers under another prefix
+        var dlq = new DlqProperties.Dlq("dead", null, List.of("bad"),
+                DlqProperties.ValueFormat.TEXT, List.of(), "custom.", null);   // another writer's source headers
         when(config.dlqs()).thenReturn(List.of(dlq));
-        good.record().headers().add("custom.topic", "observed".getBytes(UTF_8));
+        good.record().headers().remove("__graxa.errors.topic").remove("__graxa.errors.reason")
+                .add("custom.topic", "observed".getBytes(UTF_8));
         var observed = new DlqMessage(dlq, good.record());
         when(browser.page(eq("dead"), any(), any(DlqBrowser.Bounds.class))).thenReturn(
                 new DlqBrowser.Page(List.of(observed), Map.of(), null));
@@ -887,11 +890,11 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void shareGroupDlqWithOnlySourceHeadersCanBeBrowsedAndRedriven() {
-        // A Queues for Kafka (share group) DLQ: no reasons, no detail headers, only __dlq.errors.*
-        var dlq = new DlqProperties.Dlq("dead", null, null, DlqProperties.ValueFormat.TEXT, List.of("input"));
+        // A Queues for Kafka (share group) record: no reasons configured, only __dlq.errors.*
+        var dlq = new DlqProperties.Dlq("dead", null, DlqProperties.ValueFormat.TEXT, List.of("input"));
         var headers = new org.apache.kafka.common.header.internals.RecordHeaders()
-                .add("__dlq.errors.topic", "input".getBytes(UTF_8)).add("__dlq.errors.partition", "2".getBytes(UTF_8))
-                .add("__dlq.errors.offset", "9".getBytes(UTF_8)).add("__dlq.errors.group", "workers".getBytes(UTF_8))
+                .add("__dlq.errors.topic", "input".getBytes(UTF_8)).add("__dlq.errors.partition", "0".getBytes(UTF_8))
+                .add("__dlq.errors.offset", "3".getBytes(UTF_8)).add("__dlq.errors.group", "workers".getBytes(UTF_8))
                 .add("__dlq.errors.delivery.count", "5".getBytes(UTF_8))
                 .add("__dlq.errors.message", "Offset rejected by client.".getBytes(UTF_8)).add("app", "kept".getBytes(UTF_8));
         var key = "key-q".getBytes(UTF_8);
@@ -911,10 +914,12 @@ class MainLayoutTest {
         assertThat(grid.getColumnByKey("source").isVisible()).isTrue();
         assertThat(find(app, ComboBox.class)).filteredOn(c -> "Reason".equals(c.getLabel()))
                 .hasSize(1).allSatisfy(c -> assertThat(c.isVisible()).isFalse());
-        var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE, null);
+        assertThat(grid.getColumnByKey("key").isVisible()).as("the broker copied the key").isTrue();
+        assertThat(grid.getColumnByKey("writer").isVisible()).isTrue();
+        var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE, new DlqBrowser.Original(original(3), null));
         assertThat(find(drawer, H4.class)).extracting(H4::getText).containsExactly("Summary", "Message", "Headers");
         assertThat(find(drawer, Span.class)).extracting(Span::getText).containsSubsequence(
-                "Source", "input · 2 · 9", "Group", "workers", "Deliveries", "5", "Status", "Pending");
+                "Writer", "Queues for Kafka", "Source", "input · 0 · 3", "Group", "workers", "Deliveries", "5", "Status", "Pending");
         assertThat(button(drawer, "Re-drive this message").isEnabled()).isTrue();
         var target = RedriveService.copy(message, message.record(), TO);
         assertThat(target.topic()).isEqualTo("input");
@@ -924,26 +929,26 @@ class MainLayoutTest {
     @Test void graxaHeaderOnlyDrawerShowsWhyItsOriginalIsNotUsable() {
         when(config.dlqs()).thenReturn(List.of(GraxaDlqTest.GRAXA));
         reload();
-        assertThat(this.<DlqMessage>activeGrid().getColumnByKey("key").isVisible()).isFalse();
+        assertThat(this.<DlqMessage>activeGrid().getColumnByKey("key").isVisible()).isTrue();
         var message = GraxaDlqTest.headersOnly(1, 3, 6);
         var drawer = new MessageDrawer(app, message, null, "dead", AVAILABLE,
                 new DlqBrowser.Original(null, "Not the original: input · 0 · 3 is stamped elsewhere"));
         assertThat(find(drawer, Span.class)).extracting(Span::getText)
                 .contains("Not the original: input · 0 · 3 is stamped elsewhere");
         assertThat(button(drawer, "Re-drive this message").isEnabled()).isFalse();
-        assertThat(ActionDialog.label(message)).isEqualTo("input · 0 · 3");
+        assertThat(ActionDialog.label(message)).as("the DLQ record's own key").isEqualTo("-");
     }
 
     @Test void shareGroupDrawerShowsTheOriginalOrWhyItCannot() {
         when(config.dlqs()).thenReturn(List.of(SHARE));
         reload();
-        assertThat(this.<DlqMessage>activeGrid().getColumnByKey("key").isVisible()).isFalse();
+        assertThat(this.<DlqMessage>activeGrid().getColumnByKey("key").isVisible()).isTrue();
         assertThat(find(app, TextField.class)).filteredOn(f -> "Key contains".equals(f.getLabel()))
-                .hasSize(1).allSatisfy(f -> assertThat(f.isVisible()).isFalse());
+                .hasSize(1).allSatisfy(f -> assertThat(f.isVisible()).isTrue());
         var message = share(1, "input", 3);
-        assertThat(ActionDialog.label(message)).isEqualTo("input · 0 · 3");
+        assertThat(ActionDialog.label(message)).isEqualTo("-");
         when(browser.read("dead", message.location())).thenReturn(Optional.of(message));
-        when(browser.originals(List.of(message))).thenReturn(Map.of(message.location(), new DlqBrowser.Original(original(3), null)));
+        when(browser.originals(eq(List.of(message)), any())).thenReturn(Map.of(message.location(), new DlqBrowser.Original(original(3), null)));
         app.open(message.location(), null);
         var drawer = find(app, MasterDetailLayout.class).getFirst().getDetail();
         assertThat(find(drawer, Span.class)).extracting(Span::getText).contains("Original from input · 0 · 3")
@@ -953,17 +958,17 @@ class MainLayoutTest {
         assertThat(find(drawer, Span.class)).extracting(Span::getText).contains("trace");
         assertThat(button(drawer, "Re-drive this message").isEnabled()).isTrue();
 
-        when(browser.originals(List.of(message))).thenThrow(new org.apache.kafka.common.errors.TimeoutException("stalled"));
+        // A failed read of the source topic: the drawer says why, and re-drive is off.
+        when(browser.originals(eq(List.of(message)), any())).thenAnswer(call -> {
+            DlqBrowser.ReadFailure failed = call.getArgument(1);
+            return Map.of(message.location(), new DlqBrowser.Original(null,
+                    failed.failed("input", new org.apache.kafka.common.errors.TimeoutException("stalled"))));
+        });
         app.closeDrawer();
-        var session = mock(VaadinSession.class);
-        when(session.hasLock()).thenReturn(true);
-        when(session.getResourceRegistry()).thenReturn(new StreamResourceRegistry(session));
-        when(session.getConfiguration()).thenReturn(mock(DeploymentConfiguration.class));
-        var ui = new UI();
-        ui.getInternals().setSession(session);
-        UI.setCurrent(ui);
         app.open(message.location(), null);
-        assertThat(find(app, MasterDetailLayout.class).getFirst().getDetail()).as("the source read failed").isNull();
+        var unread = find(app, MasterDetailLayout.class).getFirst().getDetail();
+        assertThat(find(unread, Span.class)).extracting(Span::getText).contains("Cannot read the original from input: try again shortly");
+        assertThat(button(unread, "Re-drive this message").isEnabled()).isFalse();
 
         var gone = new MessageDrawer(app, message, null, "dead", AVAILABLE, null);
         assertThat(find(gone, Span.class)).extracting(Span::getText).contains("No original at input · 0 · 3");
@@ -983,13 +988,13 @@ class MainLayoutTest {
     }
 
     @Test void errorTextComesFromTheKipMessageOrConnectsOwnHeader() {
-        // graxa-convert: a reason code, and the error text in the KIP's __dlq.errors.message; no stack trace.
-        var graxa = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.", List.of("FIELD_MISSING"),
+        // graxa-convert: a reason code, and the error text in __graxa.errors.message; no stack trace.
+        var graxa = new DlqProperties.Dlq("dead", List.of("FIELD_MISSING"),
                 DlqProperties.ValueFormat.TEXT, List.of("input"));
         var converted = dead(graxa, new org.apache.kafka.common.header.internals.RecordHeaders()
-                .add("__dlq.errors.topic", "input".getBytes(UTF_8))
-                .add("__dlq.errors.message", "Order.id: missing".getBytes(UTF_8))
-                .add("__dlq.graxa.errors.reason", "FIELD_MISSING".getBytes(UTF_8)));
+                .add("__graxa.errors.topic", "input".getBytes(UTF_8))
+                .add("__graxa.errors.message", "Order.id: missing".getBytes(UTF_8))
+                .add("__graxa.errors.reason", "FIELD_MISSING".getBytes(UTF_8)));
         assertThat(converted.reason()).isEqualTo("FIELD_MISSING");
         assertThat(converted.errorMessage()).isEqualTo("Order.id: missing");
         var drawer = new MessageDrawer(app, converted, null, "dead", AVAILABLE, null);
@@ -1001,10 +1006,8 @@ class MainLayoutTest {
                 pre -> assertThat(pre.getText()).isEqualTo("Order.id: missing"));
         assertThat(find(drawer, Details.class)).isEmpty();
 
-        // Kafka Connect: both prefixes are __connect.errors.; no reason, its own message and stack trace.
-        var connect = new DlqProperties.Dlq("dead", "__connect.errors.", List.of(),
-                DlqProperties.ValueFormat.TEXT, List.of("input"), "__connect.errors.", false);
-        var failed = dead(connect, new org.apache.kafka.common.header.internals.RecordHeaders()
+        // Kafka Connect, on the same entry: no reason, its own message and stack trace.
+        var failed = dead(graxa, new org.apache.kafka.common.header.internals.RecordHeaders()
                 .add("__connect.errors.topic", "input".getBytes(UTF_8))
                 .add("__connect.errors.exception.message", "boom".getBytes(UTF_8))
                 .add("__connect.errors.exception.stacktrace", "at Task.put".getBytes(UTF_8)));
@@ -1016,7 +1019,7 @@ class MainLayoutTest {
 
     @Test void longReasonIsShortInTheGridButFilteredOnTheFullText() {
         String full = "Offset delivery count exceeded the threshold. " + "é".repeat(40);
-        var dlq = new DlqProperties.Dlq("dead", null, List.of(full), DlqProperties.ValueFormat.TEXT, List.of("input"));
+        var dlq = new DlqProperties.Dlq("dead", List.of(full), DlqProperties.ValueFormat.TEXT, List.of("input"));
         var message = dead(dlq, new org.apache.kafka.common.header.internals.RecordHeaders()
                 .add("__dlq.errors.topic", "input".getBytes(UTF_8)).add("__dlq.errors.message", full.getBytes(UTF_8)));
         String shown = MessagesView.shortText(message.reason());
@@ -1028,7 +1031,7 @@ class MainLayoutTest {
 
     @Test @SuppressWarnings("unchecked")
     void pendingWhenRedriveIsOffMatchesGridDrawerAndFilter() {
-        var dlq = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.", List.of("bad"),
+        var dlq = new DlqProperties.Dlq("dead", List.of("bad"),
                 DlqProperties.ValueFormat.TEXT, List.of());
         var message = new DlqMessage(dlq, good.record());
         when(config.dlqs()).thenReturn(List.of(dlq));
@@ -1321,7 +1324,7 @@ class MainLayoutTest {
 
     @Test void drawerReReadsAndKeepsHtmlAsText() {
         String html = "<script>alert(1)</script>";
-        denied.record().headers().add("__dlq.graxa.errors.exception.message", html.getBytes(UTF_8));
+        denied.record().headers().add("__graxa.errors.message", html.getBytes(UTF_8));
         when(browser.read("dead", denied.location())).thenReturn(Optional.of(denied));
         app.open(denied.location(), null);
         verify(browser).read("dead", denied.location());
@@ -1382,10 +1385,10 @@ class MainLayoutTest {
     }
 
     @Test void drawerShowsSourceOriginalTimeAndAuditFactsWithGroupedHeaders() {
-        good.record().headers().add("__dlq.errors.partition", "3".getBytes(UTF_8)).add("__dlq.errors.offset", "17".getBytes(UTF_8))
-                .add("__dlq.errors.group", "graxa-convert".getBytes(UTF_8)).add("__dlq.errors.delivery.count", "1".getBytes(UTF_8))
-                .add("__dlq.graxa.errors.original.timestamp", "12".getBytes(UTF_8))
-                .add("__dlq.graxa.errors.target.topic", "orders".getBytes(UTF_8)).add("__dlq.graxa.errors.exception.message", "boom".getBytes(UTF_8))
+        good.record().headers().add("__graxa.errors.partition", "3".getBytes(UTF_8)).add("__graxa.errors.offset", "17".getBytes(UTF_8))
+                .add("__graxa.errors.group", "graxa-convert".getBytes(UTF_8))
+                .add("__graxa.errors.original.timestamp", "12".getBytes(UTF_8))
+                .add("__graxa.errors.target.topic", "orders".getBytes(UTF_8)).add("__graxa.errors.message", "boom".getBytes(UTF_8))
                 .add("producer-id", null);
         var archived = row.withArchive(true, "alice", TO, "reviewed");
         var drawer = new MessageDrawer(app, good, archived, "dead", AVAILABLE, null);
@@ -1397,8 +1400,8 @@ class MainLayoutTest {
                 "Last action", "Archive · alice · " + app.time(TO), "Archived", "alice · " + app.time(TO),
                 "Archive note", "reviewed", "Last re-drive", "tester · " + app.time(TO), "Re-driven copy", "input · 0 · 4",
                 "Re-drives", "1", "DLQ record", "dead:0:1", "Failure time", app.time(FROM),
-                "Original time", app.time(Instant.ofEpochMilli(12)), "Key", "key-1", "Reason", "bad",
-                "Source", "input · 3 · 17", "Group", "graxa-convert", "Deliveries", "1", "Destination", "orders", "Status", "Re-driven", "Archived");
+                "Original time", app.time(Instant.ofEpochMilli(12)), "Key", "key-1", "Writer", "graxa", "Reason", "bad",
+                "Source", "input · 3 · 17", "Group", "graxa-convert", "Deliveries", "-", "Destination", "orders", "Status", "Re-driven", "Archived");
         var tables = find(drawer, Div.class).stream().filter(d -> d.hasClassName("headers")).toList();
         assertThat(tables).extracting(d -> d.getElement().getAttribute("aria-label"))
                 .containsExactly("Error headers", "Producer headers");
@@ -1521,7 +1524,7 @@ class MainLayoutTest {
         preview(Map.of(good, REPEAT, denied, NO_WRITE, fresh, GOES));
         var dialog = new RedriveDialog(app, selected, redrive, "tester");
         assertThat(dialog.getElement().getTextRecursively()).contains("1 of 3 will be re-driven · 2 skipped: 1 Already re-driven, 1 No write access to blocked");
-        assertThat(dialog.csv()).contains("Message,DLQ record,Destination,Status\r\n", "key-1,dead:0:1,input,Already re-driven\r\n",
+        assertThat(dialog.csv()).contains("Key,DLQ record,Destination,Status\r\n", "key-1,dead:0:1,input,Already re-driven\r\n",
                 ",No write access to blocked\r\n", ",input,Ready\r\n");
         assertThat(dialog.confirm.isEnabled()).isTrue();
         find(dialog, Checkbox.class).getFirst().setValue(true);
@@ -1751,7 +1754,7 @@ class MainLayoutTest {
     }
 
     @Test void prettyToggleRestoresTruncatedRawPreviewAndShowAllUsesSelectedFormat() {
-        var dlq = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.", List.of("bad"),
+        var dlq = new DlqProperties.Dlq("dead", List.of("bad"),
                 DlqProperties.ValueFormat.XML, List.of("input"));
         String raw = "<root><child>text</child></root>";
         var record = new ConsumerRecord<byte[], byte[]>("dead", 0, 1, null, raw.getBytes(UTF_8));

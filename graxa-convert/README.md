@@ -189,7 +189,8 @@ partition, offset), which stays the one copy of the data. Set `dlqCopyRecord: tr
 encoding), same XML value, same producer headers except any reserved DLQ headers (below).
 
 Every header graxa adds is under its own prefix, `__graxa.errors.*`, as a share group's broker uses
-`__dlq.errors.*` and Kafka Connect `__connect.errors.*`, so a DLQ tool can tell the writers
+`__dlq.errors.*`, Kafka Connect `__connect.errors.*` and Kafka Streams' own DLQ (KIP-1034)
+`__streams.errors.*`, so a DLQ tool can tell the writers
 apart, even in one topic:
 
 | Header | Example | Meaning |
@@ -204,7 +205,7 @@ apart, even in one topic:
 | `__graxa.errors.original.timestamp` | `1797322364123` | input record timestamp (epoch milliseconds) |
 
 With the copy on, the app leaves out the input's reserved DLQ headers (`__graxa.errors.*`,
-`__dlq.errors.*`, `__connect.errors.*`) whenever it writes a record to the DLQ, but a replayed
+`__dlq.errors.*`, `__connect.errors.*`, `__streams.errors.*`) whenever it writes a record to the DLQ, but a replayed
 message that now converts **keeps** any old error headers in its Avro output: remove them when
 you re-send a fixed message (graxa-dlq does). Raw invalid values in messages show at most 100 characters followed by an
 ellipsis when shortened; the message header allows 1,024 bytes and `__graxa.errors.group` 512.

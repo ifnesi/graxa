@@ -64,7 +64,7 @@ class MessageDrawer extends Div {
         add(buttons);
         String error = message.errorMessage();
         if (error != null && error.equals(message.reason())) error = null;   // already shown as the Reason
-        String trace = message.error("exception.stacktrace");
+        String trace = message.stackTrace();
         if (error != null || trace != null) {
             add(new Hr(), new H4("Error"));
             if (error != null) add(new Pre(error));
@@ -125,7 +125,7 @@ class MessageDrawer extends Div {
         }
         fact("DLQ record", message.id());
         fact("Failure time", app.time(Instant.ofEpochMilli(message.record().timestamp())));
-        String time = message.error("original.timestamp");
+        String time = message.originalTimeText();
         if (original != null) time = app.time(Instant.ofEpochMilli(original.timestamp()));
         else if (time != null) {
             try { time = app.time(Instant.ofEpochMilli(Long.parseLong(time))); }
@@ -133,11 +133,12 @@ class MessageDrawer extends Div {
         }
         fact("Original time", time);
         fact("Key", DlqMessage.text((original != null ? original : message.record()).key()));
+        fact("Writer", message.writer());
         fact("Reason", message.reason());
         fact("Source", message.sourceLocation());
         fact("Group", message.sourceHeader("group"));
         fact("Deliveries", message.sourceHeader("delivery.count"));
-        fact("Destination", message.error("target.topic"));
+        fact("Destination", message.destination());
         facts.add(new Span("Status"), app.badges(app.statuses.status(message, app.access.snapshot(), audit), audit));
     }
 

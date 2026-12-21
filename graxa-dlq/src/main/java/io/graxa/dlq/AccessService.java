@@ -24,7 +24,7 @@ import static org.apache.kafka.common.acl.AclOperation.*;
 
 @Service
 class AccessService {
-    enum Status { CHECKING, INVALID_HEADERS, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
+    enum Status { CHECKING, NO_WRITER, INVALID_HEADERS, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
         ORIGINAL_EXPIRED, REDRIVEN, READY }
     enum Availability { AVAILABLE, EXPIRED, NO_ACCESS }
     record Permission(boolean missing, boolean describe, boolean read, boolean write) {
@@ -57,6 +57,7 @@ class AccessService {
         }
 
         Status status(DlqMessage message, boolean redriven) {
+            if (message.sourcePrefix() == null) return Status.NO_WRITER;
             if (message.invalidHeaders() != null) return Status.INVALID_HEADERS;
             // Deciding whether the original is needed comes first; a needed one with a bad reference fails closed.
             boolean needsOriginal = message.requiresOriginal();
@@ -86,7 +87,8 @@ class AccessService {
         /** Why the original of a DLQ record of headers only can't be read from its source topic. */
         String originalUnreadable(DlqMessage message) {
             var ref = message.sourceRef();
-            if (ref == null) return "Invalid source reference: needs exactly one " + message.dlq().sourceHeaderPrefix()
+            if (message.sourcePrefix() == null) return message.noSourceReason();
+            if (ref == null) return "Invalid source reference: needs exactly one " + message.sourcePrefix()
                     + "topic, partition and offset header";
             String topic = ref.topic();
             if (!message.dlq().allowedTargets().contains(topic)) return "Not in the allow-list: " + topic;
@@ -124,8 +126,8 @@ class AccessService {
         required.put(audit, Set.of(DESCRIBE, READ, WRITE));
         for (var dlq : config.dlqs()) {
             required.put(dlq.topic(), Set.of(DESCRIBE, READ));
-            var target = dlq.shareGroup() ? Set.of(DESCRIBE, READ, WRITE) : Set.of(DESCRIBE, WRITE);
-            for (String topic : dlq.allowedTargets()) required.merge(topic, target, AccessService::union);
+            // Read: any record may need its original from the source topic (Queues for Kafka, graxa headers only).
+            for (String topic : dlq.allowedTargets()) required.merge(topic, Set.of(DESCRIBE, READ, WRITE), AccessService::union);
         }
     }
 

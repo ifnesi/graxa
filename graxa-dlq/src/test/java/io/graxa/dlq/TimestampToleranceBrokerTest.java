@@ -75,7 +75,7 @@ class TimestampToleranceBrokerTest {
 
     /** A browser over this test's topic, scanning at most 50 records per count. */
     private DlqBrowser browser(ConsumerPool pool, Duration tolerance) {
-        var dlq = new DlqProperties.Dlq(topic, null, List.of(), DlqProperties.ValueFormat.TEXT, List.of(), null, false,
+        var dlq = new DlqProperties.Dlq(topic, null, List.of(), DlqProperties.ValueFormat.TEXT, List.of(), null,
                 tolerance);
         var config = mock(DlqProperties.class);
         var ui = mock(DlqProperties.Ui.class);

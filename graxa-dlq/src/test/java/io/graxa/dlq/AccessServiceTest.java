@@ -31,7 +31,7 @@ class AccessServiceTest {
     private final Instant now = Instant.parse("2026-12-10T12:00:00Z");
     private final Admin admin = mock(Admin.class);
     private final Map<String, KafkaFuture<TopicDescription>> descriptions = new HashMap<>();
-    private final DlqProperties.Dlq dlq = new DlqProperties.Dlq("dead", "e.",
+    private final DlqProperties.Dlq dlq = new DlqProperties.Dlq("dead",
             List.of("bad"), DlqProperties.ValueFormat.TEXT, List.of("in", "missing", "denied", "readonly"));
     private final DlqProperties config = mock(DlqProperties.class);
     private final AuditService reader = mock(AuditService.class);
@@ -44,30 +44,36 @@ class AccessServiceTest {
     }
 
     @Test void shareGroupNeedsAValidReferenceReadAccessAndARetainedOriginal() {
-        var share = new DlqProperties.Dlq("dead", null, List.of(), DlqProperties.ValueFormat.TEXT,
-                dlq.allowedTargets(), null, true);
-        when(config.dlqs()).thenReturn(List.of(share));
-        access = new AccessService(admin, config, Clock.fixed(now, ZoneOffset.UTC), reader);
         var snapshot = access.refresh();
-        assertThat(snapshot.status(message(share, "in"), false)).isEqualTo(NO_READ_ACCESS);
-        assertThat(snapshot.originalUnreadable(message(share, "in"))).startsWith("No Read access to in");
+        assertThat(snapshot.status(queues("in"), false)).isEqualTo(NO_READ_ACCESS);
+        assertThat(snapshot.originalUnreadable(queues("in"))).startsWith("No Read access to in");
+        assertThat(snapshot.status(message(dlq, "in"), false)).as("a graxa copy needs no original").isEqualTo(READY);
         descriptions.put("in", topic("in", READ, WRITE));
         snapshot = access.refresh();
-        assertThat(snapshot.status(message(share, "in"), false)).isEqualTo(READY);   // offset 7, floor 5
+        assertThat(snapshot.status(queues("in"), false)).isEqualTo(READY);   // offset 7, floor 5
         floor = 8;
         snapshot = access.refresh();
-        assertThat(snapshot.status(message(share, "in"), false)).isEqualTo(ORIGINAL_EXPIRED);
-        var invalid = message(share, "in");
+        assertThat(snapshot.status(queues("in"), false)).isEqualTo(ORIGINAL_EXPIRED);
+        var invalid = queues("in");
         invalid.record().headers().remove("__dlq.errors.offset");
         assertThat(snapshot.status(invalid, false)).isEqualTo(INVALID_SOURCE);
         assertThat(snapshot.originalUnreadable(invalid)).startsWith("Invalid source reference");
     }
 
-    /** A DLQ record (with a value: on a graxa DLQ, a copy) that names {@code source} as the topic it came from, at partition 0, offset 7. */
+    /** A graxa copy (it has a value) that names {@code source} as the topic it came from, at partition 0, offset 7. */
     static DlqMessage message(DlqProperties.Dlq dlq, String source) {
+        return message(dlq, "__graxa.errors.", source);
+    }
+
+    /** A Queues for Kafka record (the broker's headers): re-driven from its original at {@code source} · 0 · 7. */
+    private DlqMessage queues(String source) {
+        return message(dlq, "__dlq.errors.", source);
+    }
+
+    private static DlqMessage message(DlqProperties.Dlq dlq, String prefix, String source) {
         var headers = new RecordHeaders();
-        if (source != null) headers.add("__dlq.errors.topic", source.getBytes(UTF_8))
-                .add("__dlq.errors.partition", "0".getBytes(UTF_8)).add("__dlq.errors.offset", "7".getBytes(UTF_8));
+        if (source != null) headers.add(prefix + "topic", source.getBytes(UTF_8))
+                .add(prefix + "partition", "0".getBytes(UTF_8)).add(prefix + "offset", "7".getBytes(UTF_8));
         return new DlqMessage(dlq, new ConsumerRecord<>("dead", 0, 0, 0L, TimestampType.CREATE_TIME, 0, 1,
                 null, "v".getBytes(UTF_8), headers, Optional.empty()));
     }
@@ -179,7 +185,14 @@ class AccessServiceTest {
         assertThat(snapshot.checkedAt()).isEqualTo(now);
         assertThat(snapshot.auditUsable("log")).isTrue();
         assertThat(snapshot.permission("dead").read()).isTrue();
-        assertThat(snapshot.status(message(dlq, null), true)).isEqualTo(NO_SOURCE);
+        assertThat(snapshot.status(message(dlq, null), true)).as("no writer's headers").isEqualTo(NO_WRITER);
+        var noTopic = message(dlq, "in");
+        noTopic.record().headers().remove("__graxa.errors.topic");
+        assertThat(snapshot.status(noTopic, true)).as("a known writer, no topic header").isEqualTo(NO_SOURCE);
+        var both = message(dlq, "in");
+        both.record().headers().add("__connect.errors.topic", "shipments".getBytes(UTF_8));
+        assertThat(both.writer()).isEqualTo(DlqMessage.Writer.AMBIGUOUS);
+        assertThat(snapshot.status(both, false)).as("two writers' headers").isEqualTo(NO_WRITER);
         assertThat(snapshot.status(message(dlq, "unlisted"), true)).isEqualTo(NOT_ALLOWED);
         assertThat(snapshot.status(message(dlq, "missing"), true)).isEqualTo(TOPIC_MISSING);
         assertThat(snapshot.status(message(dlq, "denied"), true)).isEqualTo(NO_WRITE_ACCESS);

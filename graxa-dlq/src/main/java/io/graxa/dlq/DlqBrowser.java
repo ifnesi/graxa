@@ -40,7 +40,7 @@ class DlqBrowser {
                 case REDRIVEN -> redriven;
                 case PENDING -> !archived && state == AccessService.Status.READY;
                 case BLOCKED -> switch (state) {
-                    case INVALID_HEADERS, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
+                    case NO_WRITER, INVALID_HEADERS, NO_SOURCE, INVALID_SOURCE, NOT_ALLOWED, TOPIC_MISSING, NO_WRITE_ACCESS, NO_READ_ACCESS,
                          ORIGINAL_EXPIRED -> true;
                     default -> false;
                 };
@@ -361,22 +361,17 @@ class DlqBrowser {
     /** The original of a DLQ record of headers only: read from its source, or why it can't be used. */
     record Original(ConsumerRecord<byte[], byte[]> record, String unavailable) {}
 
-    /**
-     * The originals of the DLQ records that {@linkplain DlqMessage#requiresOriginal need one}, by DLQ
-     * location; the others are absent. Only allowed targets with Read access are read, and only
-     * offsets the last access check saw as retained. A source topic that cannot be read fails the
-     * whole call.
-     */
-    Map<Location, Original> originals(Collection<DlqMessage> messages) {
-        return originals(messages, null);
-    }
-
     /** Why a source topic could not give its originals, for every record that needed one from it. */
     interface ReadFailure {
         String failed(String topic, RuntimeException failure);
     }
 
-    /** {@link #originals(Collection)}; with {@code failed}, a topic that cannot be read gives its records that reason and the others are still read. */
+    /**
+     * The originals of the DLQ records that {@linkplain DlqMessage#requiresOriginal need one}, by DLQ
+     * location; the others are absent. Only allowed targets with Read access are read, and only
+     * offsets the last access check saw as retained. A source topic that cannot be read gives its
+     * records {@code failed}'s reason; the other topics are still read.
+     */
     Map<Location, Original> originals(Collection<DlqMessage> messages, ReadFailure failed) {
         var check = access.snapshot();
         var result = new HashMap<Location, Original>();
@@ -398,7 +393,6 @@ class DlqBrowser {
                 locations.forEach((location, dlqRecords) -> dlqRecords.forEach(message -> result.put(message.location(),
                         verified(message, found.get(location), check))));
             } catch (RuntimeException failure) {
-                if (failed == null) throw failure;
                 String why = failed.failed(topic, failure);
                 locations.values().forEach(dlqRecords -> dlqRecords.forEach(m -> result.put(m.location(), new Original(null, why))));
             }

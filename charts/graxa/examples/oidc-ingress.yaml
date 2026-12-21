@@ -18,7 +18,6 @@ dlq:
       ui: {display-zone: Europe/Oslo}
       dlqs:
         - topic: graxa.dlq
-          error-header-prefix: "__dlq.graxa.errors."
           # graxa-convert's codes: graxa-convert/CONFIG.md, "DLQ reasons".
           reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID,
                     SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,

@@ -9,11 +9,11 @@ import java.util.*;
 /** {@code graxa-dlq.sh messages}: a DLQ's records with the web UI's status, as a table or JSON Lines. */
 final class MessagesCommand {
     static final Cli.Command COMMAND = new Cli.Command("messages",
-            "List a DLQ's records in time order with the web UI's status, reason, source and re-drives.", Cli.WINDOW + """
+            "List a DLQ's records in time order with the web UI's status, writer, reason, source and re-drives.", Cli.WINDOW + """
               --status <status>          all (default), pending, archived, redriven or blocked
               --reason <reason>          only this reason
               --source-topic <topic>     only records from this source topic
-              --key <text>               only keys containing this text (not for a share group or graxa DLQ)
+              --key <text>               only DLQ record keys containing this text
               --max <n>                  records to print (default: ui.page-size)
             """, CliSession.runner(MessagesCommand::run));
 
@@ -23,8 +23,6 @@ final class MessagesCommand {
         var dlq = session.dlq;
         var window = Cli.Window.of(options, session.config, session.clock);
         String key = options.value("key");
-        if (key != null && dlq.keyless())
-            throw new Cli.UsageException("--key: a share group or graxa DLQ record may hold only headers, with no key of its own");
         var status = Cli.choice(options, "status", DlqBrowser.StatusFilter.class, DlqBrowser.StatusFilter.ALL);
         int max = Cli.positive(options, "max", session.config.ui().pageSize());
         boolean json = options.flag("json");
@@ -51,8 +49,7 @@ final class MessagesCommand {
         }
         if (!json) {
             var header = new ArrayList<>(List.of("PARTITION:OFFSET", "FAILURE TIME (" + session.config.ui().displayZone() + ")", "STATUS"));
-            if (!dlq.keyless()) header.add("KEY");
-            header.addAll(List.of("REASON", "SOURCE · PARTITION · OFFSET", "RE-DRIVES"));
+            header.addAll(List.of("KEY", "WRITER", "REASON", "SOURCE · PARTITION · OFFSET", "RE-DRIVES"));
             Cli.table(out, header, rows);
         }
         if (index.total() > shown)
@@ -70,8 +67,8 @@ final class MessagesCommand {
         var row = new ArrayList<>(List.of(record.partition() + ":" + record.offset(),
                 session.time(Instant.ofEpochMilli(record.timestamp())),
                 Statuses.text(labels)));
-        if (!message.dlq().keyless()) row.add(Objects.requireNonNullElse(DlqMessage.text(record.key()), "-"));
-        row.addAll(List.of(Objects.requireNonNullElse(message.reason(), "-"), message.sourceLocation(),
+        row.addAll(List.of(Objects.requireNonNullElse(DlqMessage.text(record.key()), "-"), message.writer().toString(),
+                Objects.requireNonNullElse(message.reason(), "-"), message.sourceLocation(),
                 Integer.toString(audit == null ? 0 : audit.redrives())));
         return row;
     }
@@ -97,6 +94,7 @@ final class MessagesCommand {
         json.putAll(contents(record));
         json.put("status", labels.stream().map(Statuses.Status::label).toList());
         json.put("statusDetail", labels.stream().map(Statuses.Status::detail).toList());
+        json.put("writer", message.writer().toString());
         json.put("reason", message.reason());
         json.put("error", message.errorMessage());
         json.put("source", message.source());

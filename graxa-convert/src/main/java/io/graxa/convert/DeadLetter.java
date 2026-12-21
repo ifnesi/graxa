@@ -41,8 +41,8 @@ public final class DeadLetter implements Processor<byte[], DeadLetter.Result, by
     private static final Logger log = LoggerFactory.getLogger(DeadLetter.class);
     /** graxa's DLQ headers: the source record, the reason, the destination, the input timestamp. */
     public static final String PREFIX = "__graxa.errors.";
-    /** Every DLQ writer's reserved headers (graxa, a share group's broker, Kafka Connect): never copied. */
-    static final List<String> RESERVED = List.of(PREFIX, "__dlq.errors.", "__connect.errors.");
+    /** Every DLQ writer's reserved headers (graxa, a share group's broker, Kafka Connect, Kafka Streams): never copied. */
+    static final List<String> RESERVED = List.of(PREFIX, "__dlq.errors.", "__connect.errors.", "__streams.errors.");
     private final String applicationId;
     private final boolean copyRecord;
     private ProcessorContext<byte[], byte[]> context;

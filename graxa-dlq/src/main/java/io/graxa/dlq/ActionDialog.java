@@ -45,12 +45,10 @@ abstract class ActionDialog extends Dialog {
         getFooter().add(new Button("Cancel", e -> close()), confirm);
     }
 
-    /** The key, or for a record of headers only the original it stands for. */
+    /** The DLQ record's own key, "-" when it has none. */
     static String label(DlqMessage message) {
         String key = DlqMessage.text(message.record().key());
-        var ref = message.requiresOriginal() ? message.sourceRef() : null;
-        if (key == null && ref != null) return ref.toString();
-        return key == null ? "(no key)" : key.isEmpty() ? "(empty key)" : key;
+        return key == null ? "-" : key.isEmpty() ? "(empty key)" : key;
     }
 
     private Grid<DlqMessage> table() {
@@ -60,7 +58,7 @@ abstract class ActionDialog extends Dialog {
         grid.addThemeVariants(GridVariant.LUMO_WRAP_CELL_CONTENT);
         grid.setItems(selected);
         csv = new Csv<>(grid);
-        column("Message", ActionDialog::label);
+        column("Key", ActionDialog::label);
         column("DLQ record", DlqMessage::id);
         return grid;
     }

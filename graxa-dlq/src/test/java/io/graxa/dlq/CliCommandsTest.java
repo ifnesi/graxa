@@ -68,8 +68,8 @@ class CliCommandsTest {
 
     @Test void messagesPrintsTheUiStatusesAsATableAndFiltersLikeTheUi() {
         var first = message(0, 1, 10, "input");
-        var headers = message(0, 2, 20, "blocked").record().headers().remove("__dlq.graxa.errors.reason")
-                .add("__dlq.graxa.errors.reason", "two\nlines\u0007".getBytes(UTF_8));
+        var headers = message(0, 2, 20, "blocked").record().headers().remove("__graxa.errors.reason")
+                .add("__graxa.errors.reason", "two\nlines\u0007".getBytes(UTF_8));
         var second = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 2, 20L, TimestampType.CREATE_TIME, 1, 1,
                 "k".getBytes(UTF_8), "v".getBytes(UTF_8), headers, Optional.empty()));
         when(audit.find("dead", 0, 1)).thenReturn(AuditRecord.initial(first).withArchive(true, "alice", NOW, "later"));
@@ -77,9 +77,8 @@ class CliCommandsTest {
         assertThat(messages(DLQ, "--from", "1970-01-01T00:00", "--to", "1970-01-01T00:01", "--status", "blocked",
                 "--reason", "bad", "--source-topic", "input")).isEqualTo(Cli.OK);
         var lines = out.toString(UTF_8).lines().toList();
-        assertThat(lines.getFirst()).startsWith("PARTITION:OFFSET").contains("FAILURE TIME (Z)", "STATUS", "RE-DRIVES")
-                .as("a graxa DLQ record may hold only headers").doesNotContain("KEY");
-        assertThat(lines.get(1)).startsWith("0:1").contains("1970-01-01 00:00:00.010", "Archived", "bad", "input · - · -");
+        assertThat(lines.getFirst()).startsWith("PARTITION:OFFSET").contains("FAILURE TIME (Z)", "STATUS", "KEY", "WRITER", "RE-DRIVES");
+        assertThat(lines.get(1)).startsWith("0:1").contains("1970-01-01 00:00:00.010", "Archived", "key-1", "graxa", "bad", "input · - · -");
         assertThat(lines).hasSize(3);
         assertThat(lines.get(2)).startsWith("0:2").contains("No write access", "two\\nlines\\u0007");
         assertThat(err.toString(UTF_8)).isEmpty();
@@ -106,25 +105,22 @@ class CliCommandsTest {
         assertThat(lines.get(1).has("original")).as("a copy is its own original").isFalse();
     }
 
-    @Test void keyColumnAndFilterOnlyForDlqsWhoseRecordsAreCopies() {
-        var connect = new DlqProperties.Dlq("dead", "__connect.errors.", List.of(), DlqProperties.ValueFormat.TEXT,
-                List.of("input"), "__connect.errors.", false);
+    @Test void keyAndWriterColumnsAndTheKeyFilterForEveryDlq() {
         var headers = new RecordHeaders().add("__connect.errors.topic", "input".getBytes(UTF_8));
-        page(List.of(new DlqMessage(connect, new ConsumerRecord<>("dead", 0, 1, 10L, TimestampType.CREATE_TIME, 1, 1,
-                "key-1".getBytes(UTF_8), "v".getBytes(UTF_8), headers, Optional.empty()))), 1, 1, null);
-        assertThat(messages(connect, "--last", "1d", "--key", "key")).isEqualTo(Cli.OK);
+        var connect = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 1, 10L, TimestampType.CREATE_TIME, 1, 1,
+                "key-1".getBytes(UTF_8), "v".getBytes(UTF_8), headers, Optional.empty()));
+        page(List.of(connect, share(2, "input", 3)), 1, 2, null);
+        assertThat(messages(DLQ, "--last", "1d", "--key", "key")).isEqualTo(Cli.OK);
         var lines = out.toString(UTF_8).lines().toList();
-        assertThat(lines.getFirst()).contains("KEY");
-        assertThat(lines.get(1)).contains("key-1");
-        for (var keyless : List.of(DLQ, SHARE))
-            assertThatThrownBy(() -> messages(keyless, "--key", "k")).isInstanceOf(Cli.UsageException.class)
-                    .hasMessageStartingWith("--key: a share group or graxa DLQ record may hold only headers");
+        assertThat(lines.getFirst()).contains("KEY", "WRITER");
+        assertThat(lines.get(1)).contains("key-1", "Connect");
+        assertThat(lines.get(2)).contains("Queues for Kafka").contains(" - ");   // a header-only record: no key of its own
     }
 
     @Test void messagesJsonKeepsBytesHeadersAndTheAuditEntry() {
         byte[] binary = {(byte) 0xFF, 0, 1};
-        var headers = new RecordHeaders().add("__dlq.errors.topic", "input".getBytes(UTF_8))
-                .add("__dlq.graxa.errors.reason", "bad".getBytes(UTF_8)).add("dup", "a".getBytes(UTF_8)).add("dup", null)
+        var headers = new RecordHeaders().add("__graxa.errors.topic", "input".getBytes(UTF_8))
+                .add("__graxa.errors.reason", "bad".getBytes(UTF_8)).add("dup", "a".getBytes(UTF_8)).add("dup", null)
                 .add("bin", binary);
         var message = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 7, 10L, TimestampType.CREATE_TIME, 1, 3,
                 "k".getBytes(UTF_8), binary, headers, Optional.empty()));
@@ -144,9 +140,10 @@ class CliCommandsTest {
         assertThat(json.get("status").get(0).asString()).isEqualTo("Re-driven");
         assertThat(json.get("audit").get("redrivenBy").asString()).isEqualTo("bob");
         assertThat(json.has("original")).isFalse();
+        assertThat(json.get("writer").asString()).isEqualTo("graxa");
     }
 
-    @Test void shareGroupMessagesShowTheOriginalOrWhyNotAndRejectKey() {
+    @Test void shareGroupMessagesShowTheOriginalOrWhyNot() {
         var found = share(1, "input", 3);
         var gone = share(2, "input", 4);
         var locked = share(3, "locked", 5);
@@ -165,12 +162,13 @@ class CliCommandsTest {
         assertThat(lines.get(1).get("original").get("unavailable").asString()).isEqualTo("No original at input · 0 · 4");
         assertThat(lines.get(2).get("original").get("unavailable").asString()).startsWith("Cannot read the originals from locked");
         assertThat(err.toString(UTF_8)).startsWith("Warning: Cannot read the originals from locked");
-        assertThatThrownBy(() -> messages(SHARE, "--key", "k")).isInstanceOf(Cli.UsageException.class);
+        assertThat(lines.get(0).get("key").isNull()).as("the DLQ record's own key, apart from the original's").isTrue();
+        assertThat(lines.get(0).get("writer").asString()).isEqualTo("Queues for Kafka");
 
         out.reset();
         clearInvocations(browser);
         assertThat(messages(SHARE)).isEqualTo(Cli.OK);
-        assertThat(out.toString(UTF_8).lines().findFirst().orElseThrow()).doesNotContain("KEY");
+        assertThat(out.toString(UTF_8).lines().findFirst().orElseThrow()).contains("KEY");
         verify(browser, never()).originals(anyCollection(), any());
     }
 

@@ -240,13 +240,21 @@ class RedriveService {
             }
         }
         // A record of headers only is re-driven from its original: without it, that record (a repeat
-        // too) can't go; copies go as they are, in the selection order. A source that cannot be read
-        // fails the whole action.
+        // too) can't go; copies go as they are, in the selection order. A source topic that cannot be
+        // read fails only its records.
         var needed = new ArrayList<DlqMessage>();
         for (var s : eligible) if (s.message().requiresOriginal()) needed.add(s.message());
         repeats.forEach(s -> needed.add(s.message()));
         if (action == REDRIVE && !needed.isEmpty()) {
-            var originals = browser.originals(needed);
+            // A source topic that cannot be read keeps its failure's kind (permission, unreachable...):
+            // the command line's exit code reports it.
+            var unread = new HashMap<String, Kind>();
+            var originals = browser.originals(needed, (source, failure) -> {
+                log.warn("Cannot read originals from {} ({})", source, failure.getClass().getSimpleName());
+                var cause = failed(failure, "Read", action);
+                unread.put(source, cause.kind());
+                return "Cannot read the original from " + source + ": " + cause.reason();
+            });
             var kept = new ArrayList<Selected>();
             for (var s : eligible) {
                 if (!s.message().requiresOriginal()) {
@@ -255,11 +263,11 @@ class RedriveService {
                 }
                 var original = originals.get(s.message().location());
                 if (original.record() != null) kept.add(new Selected(s.message(), s.previous(), original.record()));
-                else skipped.put(s.message().location(), skipped(Kind.UNAVAILABLE, original.unavailable()));
+                else skipped.put(s.message().location(), unavailable(s.message(), original, unread));
             }
             for (var s : repeats) {
                 var original = originals.get(s.message().location());
-                if (original.record() == null) skipped.put(s.message().location(), skipped(Kind.UNAVAILABLE, original.unavailable()));
+                if (original.record() == null) skipped.put(s.message().location(), unavailable(s.message(), original, unread));
             }
             eligible = kept;
         }
@@ -308,11 +316,22 @@ class RedriveService {
             case NO_WRITE_ACCESS, NO_READ_ACCESS -> Kind.PERMISSION;
             case ORIGINAL_EXPIRED -> Kind.UNAVAILABLE;
             case CHECKING -> Kind.UNREACHABLE;
-            case INVALID_HEADERS, NO_SOURCE, NOT_ALLOWED, TOPIC_MISSING, INVALID_SOURCE, READY -> Kind.INELIGIBLE;
+            case NO_WRITER, INVALID_HEADERS, NO_SOURCE, NOT_ALLOWED, TOPIC_MISSING, INVALID_SOURCE, READY -> Kind.INELIGIBLE;
         }, statuses.status(message, check, previous, state).detail());
     }
 
     private static Result skipped(Kind kind, String reason) { return new Result(Outcome.SKIPPED, reason, kind); }
+
+    /**
+     * A record whose original can't be used: skipped when it is gone or invalid, failed with the read
+     * failure's kind when its source topic could not be read (the other topics' records still go).
+     */
+    private static Result unavailable(DlqMessage message, DlqBrowser.Original original, Map<String, Kind> unread) {
+        var ref = message.sourceRef();
+        var kind = ref == null ? null : unread.get(ref.topic());
+        return kind == null ? skipped(Kind.UNAVAILABLE, original.unavailable())
+                : new Result(Outcome.FAILED, original.unavailable(), kind);
+    }
 
     private List<AuditRecord> sendCopies(List<Selected> eligible, String user, Instant now)
             throws ExecutionException, InterruptedException {
@@ -323,7 +342,7 @@ class RedriveService {
         return rows;
     }
 
-    /** {@code body}'s key, value and headers, without the DLQ's source and error headers, back to the source topic. */
+    /** {@code body}'s key, value and headers, without any DLQ header (every writer's), back to the source topic. */
     static ProducerRecord<byte[], byte[]> copy(DlqMessage message, ConsumerRecord<byte[], byte[]> body, Instant now) {
         var headers = new RecordHeaders();
         body.headers().forEach(h -> {

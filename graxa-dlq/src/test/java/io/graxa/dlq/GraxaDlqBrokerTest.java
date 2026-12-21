@@ -112,10 +112,11 @@ class GraxaDlqBrokerTest {
         } else {
             assertThat(dead.key()).as("dlqCopyRecord false: headers only").isNull();
             assertThat(dead.value()).isNull();
-            assertThat(text(dead.headers())).allMatch(h -> h.startsWith("__dlq."));
+            assertThat(text(dead.headers())).allMatch(h -> h.startsWith("__graxa.errors."));
         }
         JsonNode shown = AuditRecord.JSON.readTree(ShareGroupBrokerTest.cli(client, yaml, "messages", "--dlq", app.dlq, "--json"));
         assertThat(shown.get("reason").asString()).isEqualTo("XML_MALFORMED");
+        assertThat(shown.get("writer").asString()).isEqualTo("graxa");
         if (app.copy) assertThat(shown.has("original")).isFalse();
         else assertThat(shown.get("original").get("value").asString()).isEqualTo("<broken");
 

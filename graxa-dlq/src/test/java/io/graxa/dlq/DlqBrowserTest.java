@@ -45,7 +45,7 @@ class DlqBrowserTest {
         assertThat(limited.page("dead", query, page.next()).messages()).hasSize(2);
     }
 
-    static final DlqProperties.Dlq DLQ = new DlqProperties.Dlq("dead", "__dlq.graxa.errors.",
+    static final DlqProperties.Dlq DLQ = new DlqProperties.Dlq("dead",
             List.of("bad", "other"), DlqProperties.ValueFormat.TEXT, List.of("input", "blocked"));
     static final Instant FROM = Instant.ofEpochMilli(10);
     static final Instant TO = Instant.ofEpochMilli(40);
@@ -74,8 +74,8 @@ class DlqBrowserTest {
 
     static DlqMessage message(int partition, long offset, long time, String source) {
         var headers = new RecordHeaders();
-        if (source != null) headers.add("__dlq.errors.topic", source.getBytes(UTF_8));
-        headers.add("__dlq.graxa.errors.reason", (partition == 0 ? "bad" : "other").getBytes(UTF_8));
+        if (source != null) headers.add("__graxa.errors.topic", source.getBytes(UTF_8));
+        headers.add("__graxa.errors.reason", (partition == 0 ? "bad" : "other").getBytes(UTF_8));
         var key = ("key-" + offset).getBytes(UTF_8);
         var value = new byte[]{0, -1, 2};
         return new DlqMessage(DLQ, new ConsumerRecord<>(DLQ.topic(), partition, offset, time,
@@ -83,8 +83,8 @@ class DlqBrowserTest {
     }
 
     /** A share group DLQ: the broker writes only the source headers (and copies key and value if configured to). */
-    static final DlqProperties.Dlq SHARE = new DlqProperties.Dlq("dead", null, List.of(),
-            DlqProperties.ValueFormat.TEXT, List.of("input", "locked"), null, true);
+    static final DlqProperties.Dlq SHARE = new DlqProperties.Dlq("dead", List.of(),
+            DlqProperties.ValueFormat.TEXT, List.of("input", "locked"));
 
     /** A header-only share group DLQ record at dead-0-{@code offset}, naming {@code source}-0-{@code sourceOffset}. */
     static DlqMessage share(long offset, String source, long sourceOffset) {
@@ -124,7 +124,7 @@ class DlqBrowserTest {
         var locked = share(5, "locked", 0);      // retained, but no Read access: not read
         var nowhere = share(6, "input", 3);      // no such partition: not read
         nowhere.record().headers().remove("__dlq.errors.partition").add("__dlq.errors.partition", "9".getBytes(UTF_8));
-        var originals = reader.originals(List.of(found, duplicate, gap, expired, other, locked, nowhere));
+        var originals = reader.originals(List.of(found, duplicate, gap, expired, other, locked, nowhere), (t, f) -> fail("unreadable " + t, f));
         assertThat(originals.get(found.location()).record().offset()).isEqualTo(3);
         assertThat(originals.get(duplicate.location()).record()).isSameAs(originals.get(found.location()).record());
         // Every other record gets its reason, never a guess.
@@ -136,7 +136,7 @@ class DlqBrowserTest {
         assertThat(originals).hasSize(7);
     }
 
-    @Test void originalsOfAnUnreadableSourceGoToTheFailureHandlerOrFailTheCall() {
+    @Test void originalsOfAnUnreadableSourceGoToTheFailureHandler() {
         var c = new MockConsumer<byte[], byte[]>("earliest") {
             @Override public void assign(Collection<TopicPartition> partitions) {
                 throw new org.apache.kafka.common.errors.TopicAuthorizationException(Set.of("input"));
@@ -153,8 +153,48 @@ class DlqBrowserTest {
         })).containsExactlyInAnyOrderEntriesOf(Map.of(found.location(), new DlqBrowser.Original(null, "cannot read input"),
                 duplicate.location(), new DlqBrowser.Original(null, "cannot read input")));
         assertThat(failed).containsExactly("input");
-        assertThatThrownBy(() -> reader.originals(List.of(found)))
-                .isInstanceOf(org.apache.kafka.common.errors.TopicAuthorizationException.class);
+    }
+
+    @Test void anUnreadableSourceTopicLeavesTheOtherTopicsOriginals() {
+        var other = new TopicPartition("other", 0);
+        // A consumer that failed is closed and replaced: each one is new.
+        java.util.function.Supplier<org.apache.kafka.clients.consumer.Consumer<byte[], byte[]>> consumers = () -> {
+            var c = new MockConsumer<byte[], byte[]>("earliest") {
+                @Override public void assign(Collection<TopicPartition> partitions) {
+                    if (partitions.stream().anyMatch(p -> p.topic().equals("input")))
+                        throw new org.apache.kafka.common.errors.TopicAuthorizationException(Set.of("input"));
+                    super.assign(partitions);
+                    addRecord(new ConsumerRecord<>("other", 0, 0, 5L, TimestampType.CREATE_TIME, 0, 1, null,
+                            "o".getBytes(UTF_8), new RecordHeaders(), Optional.empty()));
+                }
+            };
+            c.updateBeginningOffsets(Map.of(other, 0L));
+            c.updateEndOffsets(Map.of(other, 1L));
+            return c;
+        };
+        when(access.snapshot()).thenReturn(shareCheck());
+        var reader = new DlqBrowser(config, new ConsumerPool(1, consumers), audit, access);
+        var both = new DlqProperties.Dlq("dead", List.of(), DlqProperties.ValueFormat.TEXT, List.of("input", "other"));
+        var a = new DlqMessage(both, share(0, "input", 3).record());
+        var b = new DlqMessage(both, share(1, "other", 0).record());
+        var originals = reader.originals(List.of(a, b), (topic, failure) -> "cannot read " + topic);
+        assertThat(originals.get(a.location())).isEqualTo(new DlqBrowser.Original(null, "cannot read input"));
+        assertThat(originals.get(b.location()).unavailable()).isNull();
+        assertThat(originals.get(b.location()).record().value()).isEqualTo("o".getBytes(UTF_8));
+    }
+
+    @Test void theReasonFilterMatchesEachWritersReasonExactly() {
+        var graxa = message(0, 1, 20, "input");   // reason "bad"
+        var queues = share(2, "input", 3);
+        queues.record().headers().add("__dlq.errors.message", "Offset rejected by client.".getBytes(UTF_8));
+        var connect = new DlqMessage(DLQ, new ConsumerRecord<>("dead", 0, 3, 20L, TimestampType.CREATE_TIME, 0, 0, null, null,
+                new RecordHeaders().add("__connect.errors.topic", "input".getBytes(UTF_8)), Optional.empty()));
+        var byCode = new DlqBrowser.Search(FROM, TO, "bad", null, null);
+        var byText = new DlqBrowser.Search(FROM, TO, "Offset rejected by client.", null, null);
+        var any = new DlqBrowser.Search(FROM, TO, null, null, null);
+        assertThat(List.of(graxa, queues, connect)).filteredOn(byCode::matches).containsExactly(graxa);
+        assertThat(List.of(graxa, queues, connect)).filteredOn(byText::matches).containsExactly(queues);
+        assertThat(List.of(graxa, queues, connect)).filteredOn(any::matches).hasSize(3);
     }
 
     /** input: readable from offset 3; locked: Write only; other: readable but not an allowed target. */
@@ -234,8 +274,8 @@ class DlqBrowserTest {
     private Long lookupAt;   // set: the cutoff lookup answers this offset
 
     private DlqBrowser tolerant(Duration tolerance, long now, int scan, long... timestamps) {
-        var dlq = new DlqProperties.Dlq(DLQ.topic(), DLQ.errorHeaderPrefix(), DLQ.reasons(), DLQ.valueFormat(),
-                DLQ.allowedTargets(), null, false, tolerance);
+        var dlq = new DlqProperties.Dlq(DLQ.topic(), null, DLQ.reasons(), DLQ.valueFormat(),
+                DLQ.allowedTargets(), null, tolerance);
         var settings = config(10, scan);
         when(settings.dlqs()).thenReturn(List.of(dlq));
         stamped.clear();

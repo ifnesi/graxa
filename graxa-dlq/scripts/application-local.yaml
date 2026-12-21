@@ -40,8 +40,6 @@ graxa-dlq:
     refresh-interval: 1m
   dlqs:
     - topic: graxa.dlq
-      source-header-prefix: "__dlq.errors."
-      error-header-prefix: "__dlq.graxa.errors."
       # graxa-convert's codes: graxa-convert/CONFIG.md, "DLQ reasons".
       reasons: [XML_MALFORMED, RECORD_PATH_NOT_FOUND, FIELD_MISSING, VALUE_INVALID,
                 SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
@@ -52,8 +50,6 @@ graxa-dlq:
     # Kafka Connect's DLQ (the http-logistics sink in docker-compose.yml): Connect's own headers, no reason
     # codes (the reason starts the exception message, shown in the message details).
     - topic: connect.dlq
-      source-header-prefix: "__connect.errors."
-      error-header-prefix: "__connect.errors."
       reasons: []
       value-format: auto
       # No timestamp-tolerance: Connect keeps the original record's time, so a backlog or a replay

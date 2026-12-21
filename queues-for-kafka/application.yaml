@@ -13,7 +13,6 @@ graxa-dlq:
     # The chefs' share group DLQ: the broker writes only the __dlq.errors.* headers, so the
     # app shows and re-drives the original order, read from qfk.orders.
     - topic: dlq.qfk.orders
-      share-group: true
       reasons: ["Offset rejected by client.", "Offset delivery count exceeded the threshold."]
       value-format: text
       timestamp-tolerance: 5m               # the broker stamps each record as it writes it

@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.stream.Stream;
 
 @ConfigurationProperties("graxa-dlq")
 @Validated
@@ -127,11 +128,11 @@ public record DlqProperties(
     public enum ValueFormat { AUTO, XML, JSON, TEXT }
 
     /**
-     * One dead-letter topic. Only the source headers ({@code __dlq.errors.topic}, partition, offset)
-     * are needed: a Kafka share group (Queues for Kafka) DLQ has nothing else. errorHeaderPrefix and
-     * reasons describe optional extra details, such as graxa-convert's {@code __dlq.graxa.errors.*}.
-     * shareGroup: the broker wrote it for a share group, so the original is read from the source
-     * topic (the broker drops its headers, and copies key and value only if configured to).
+     * One dead-letter topic. Each record's writer is read from its own headers: graxa-convert
+     * ({@code __graxa.errors.*}), Queues for Kafka ({@code __dlq.errors.*}), Kafka Connect
+     * ({@code __connect.errors.*}) and Kafka Streams ({@code __streams.errors.*}, KIP-1034) are built in. sourceHeaderPrefix and errorHeaderPrefix describe one
+     * other writer (Other): its source topic, partition and offset headers, and its reason, message
+     * and stack trace headers. reasons: the Reason filter's choices.
      * timestampTolerance: how much older than the records before it a record may be stamped. Set, a
      * search stops each partition at its first record stamped after the range's end plus this, instead
      * of reading to the end (unset: exact, read to the end).
@@ -139,39 +140,27 @@ public record DlqProperties(
     public record Dlq(@NotBlank String topic, @Pattern(regexp = ".*\\S.*") String errorHeaderPrefix,
                       @NotNull List<@NotBlank String> reasons,
                       ValueFormat valueFormat, @NotNull @UniqueElements List<@NotBlank String> allowedTargets,
-                      @NotBlank String sourceHeaderPrefix, boolean shareGroup, Duration timestampTolerance) {
-        /**
-         * Source topic, partition, offset, group and delivery count: the header names of Kafka's
-         * share group (Queues for Kafka) dead-letter queues, which graxa-convert also writes.
-         */
-        static final String DEFAULT_SOURCE_HEADER_PREFIX = "__dlq.errors.";
-
+                      @Pattern(regexp = ".*\\S.*") String sourceHeaderPrefix, Duration timestampTolerance) {
         @ConstructorBinding
         public Dlq {
             reasons = reasons == null ? List.of() : snapshot(reasons);
             allowedTargets = snapshot(allowedTargets);
-            if (sourceHeaderPrefix == null) sourceHeaderPrefix = DEFAULT_SOURCE_HEADER_PREFIX;
             if (valueFormat == null) valueFormat = ValueFormat.AUTO;
         }
 
-        public Dlq(String topic, String errorHeaderPrefix, List<String> reasons,
-                   ValueFormat valueFormat, List<String> allowedTargets) {
-            this(topic, errorHeaderPrefix, reasons, valueFormat, allowedTargets, null, false);
+        public Dlq(String topic, List<String> reasons, ValueFormat valueFormat, List<String> allowedTargets) {
+            this(topic, null, reasons, valueFormat, allowedTargets, null, null);
         }
 
-        public Dlq(String topic, String errorHeaderPrefix, List<String> reasons, ValueFormat valueFormat,
-                   List<String> allowedTargets, String sourceHeaderPrefix, boolean shareGroup) {
-            this(topic, errorHeaderPrefix, reasons, valueFormat, allowedTargets, sourceHeaderPrefix, shareGroup, null);
+        @AssertTrue(message = "dlqs.error-header-prefix needs dlqs.source-header-prefix: together they describe one other writer")
+        public boolean isErrorPrefixPaired() { return errorHeaderPrefix == null || sourceHeaderPrefix != null; }
+
+        @AssertTrue(message = "dlqs.source-header-prefix and dlqs.error-header-prefix must not overlap the built-in"
+                              + " __graxa.errors., __dlq.errors., __connect.errors. or __streams.errors.")
+        public boolean isPrefixOwn() {
+            return Stream.of(sourceHeaderPrefix, errorHeaderPrefix).filter(java.util.Objects::nonNull)
+                    .noneMatch(p -> DlqMessage.RESERVED.stream().anyMatch(r -> p.startsWith(r) || r.startsWith(p)));
         }
-
-        /**
-         * graxa-convert's DLQ: the share group header names, not written by a broker. Its records
-         * carry graxa's reserved {@code __dlq.graxa.errors.*} headers, read by their fixed names.
-         */
-        boolean graxa() { return !shareGroup && DEFAULT_SOURCE_HEADER_PREFIX.equals(sourceHeaderPrefix); }
-
-        /** Its records may hold only headers and stand for an original they lack the key of: no Key column or filter. */
-        boolean keyless() { return shareGroup || graxa(); }
 
         @AssertTrue(message = "dlqs.timestamp-tolerance must not be negative")
         public boolean isTimestampToleranceValid() { return timestampTolerance == null || !timestampTolerance.isNegative(); }

@@ -60,9 +60,6 @@ class MessagesView extends TopicView {
         });
         reason.setItems(dlq.reasons());
         reason.setVisible(!dlq.reasons().isEmpty());
-        // A share group's or graxa's DLQ record may hold only headers, without the original's key:
-        // Source identifies each one, and the drawer shows the original's key.
-        key.setVisible(!dlq.keyless());
         source.setItems(sources);
         source.setAllowCustomValue(true);
         source.addCustomValueSetListener(e -> {
@@ -92,8 +89,12 @@ class MessagesView extends TopicView {
                 m -> Statuses.text(app.statuses.labels(states.get(m), audits.get(m))));
         csv.text(grid.addColumn(m -> app.time(Instant.ofEpochMilli(m.record().timestamp()))).setKey("failureTime").setHeader("Failure time")
                 .setComparator(m -> m.record().timestamp()), m -> Csv.time(Instant.ofEpochMilli(m.record().timestamp()), app.zone));
-        csv.text(grid.addColumn(m -> DlqMessage.text(m.record().key())).setKey("key").setHeader("Key"),
-                m -> DlqMessage.text(m.record().key())).setVisible(!dlq.keyless());
+        // "-" for no key on the page; the CSV leaves the field empty.
+        csv.text(grid.addColumn(m -> Objects.requireNonNullElse(DlqMessage.text(m.record().key()), "-")).setKey("key")
+                .setHeader("Key").setComparator(Comparator.comparing((DlqMessage m) -> DlqMessage.text(m.record().key()),
+                        Comparator.nullsFirst(String::compareTo))), m -> DlqMessage.text(m.record().key()));
+        csv.text(grid.addColumn(m -> m.writer().toString()).setKey("writer").setHeader("Writer")
+                .setComparator(m -> m.writer().toString()), m -> m.writer().toString());
         // The CSV keeps the whole reason.
         csv.text(grid.addColumn(m -> shortText(m.reason())).setKey("reason").setHeader("Reason")
                 .setComparator(Comparator.comparing(DlqMessage::reason, Comparator.nullsLast(String::compareTo))), DlqMessage::reason);

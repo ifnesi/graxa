@@ -91,9 +91,16 @@ class ShareGroupBrokerTest {
             assertThat(shown.get("headers")).hasSize(1);
             assertThat(shown.get("headers").get(0).get("key").asString()).isEqualTo("trace");
             assertThat(shown.get("headers").get(0).get("value").asString()).isEqualTo("t-1");
-            assertThat(cli(yaml, "redrive", "--offsets", dead.partition() + ":" + dead.offset(), "--user", "tester",
-                    "--execute")).contains("re-driven");
+
+            // One DLQ topic, two writers: a graxa copy next to the broker's record, each read by its own headers.
+            var graxa = produceGraxaCopy(original.offset());
+            assertThat(cli(yaml, "messages")).contains("Queues for Kafka", "graxa", "XML_MALFORMED");
+            assertThat(cli(yaml, "redrive", "--offsets", dead.partition() + ":" + dead.offset() + ",0:" + graxa,
+                    "--user", "tester", "--execute").lines().filter(l -> l.contains("re-driven"))).hasSize(2);
             assertReDriven(original);
+            var copy = readOne(source, original.offset() + 2);
+            assertThat(copy.value()).isEqualTo("<broken".getBytes(UTF_8));
+            assertThat(text(copy.headers())).as("graxa's headers dropped, the producer's kept").containsExactly("trace=t-2");
         });
     }
 
@@ -185,6 +192,18 @@ class ShareGroupBrokerTest {
             var headers = new RecordHeaders().add("trace", "t-1".getBytes(UTF_8));
             var sent = producer.send(new ProducerRecord<>(source, null, key, value, headers)).get();
             return new ConsumerRecord<>(source, 0, sent.offset(), key, value);
+        }
+    }
+
+    /** A graxa-convert DLQ copy in this run's DLQ topic, naming the source record at {@code offset}; its DLQ offset. */
+    private long produceGraxaCopy(long offset) throws Exception {
+        try (var producer = new KafkaProducer<>(client, new ByteArraySerializer(), new ByteArraySerializer())) {
+            var headers = new RecordHeaders().add("trace", "t-2".getBytes(UTF_8))
+                    .add("__graxa.errors.topic", source.getBytes(UTF_8)).add("__graxa.errors.partition", "0".getBytes(UTF_8))
+                    .add("__graxa.errors.offset", Long.toString(offset).getBytes(UTF_8))
+                    .add("__graxa.errors.reason", "XML_MALFORMED".getBytes(UTF_8));
+            return producer.send(new ProducerRecord<>(dlqTopic, 0, "k-2".getBytes(UTF_8), "<broken".getBytes(UTF_8), headers))
+                    .get().offset();
         }
     }
 
@@ -317,7 +336,6 @@ class ShareGroupBrokerTest {
                     - topic: %s
                       value-format: TEXT
                       allowed-targets: [%s]
-                      share-group: true
                 """.formatted(auditTopic, run, dlqTopic, source));
         return yaml;
     }

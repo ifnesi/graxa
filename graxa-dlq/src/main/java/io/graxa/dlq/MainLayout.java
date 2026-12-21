@@ -279,14 +279,9 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
                 Notification.show("Cannot read " + topic + ". Access is re-checked automatically: try again shortly.");
                 return;
             }
-            if (message != null && message.requiresOriginal()) {
-                try {
-                    original = browser.originals(List.of(message)).get(location);
-                } catch (RuntimeException failure) {
-                    Notification.show("Cannot read the original from " + message.source() + ". Try again shortly.");
-                    return;
-                }
-            }
+            if (message != null && message.requiresOriginal())
+                original = browser.originals(List.of(message),
+                        (source, failure) -> "Cannot read the original from " + source + ": try again shortly").get(location);
         }
         var row = audit.find(topic, location.partition(), location.offset());
         split.setDetail(new MessageDrawer(this, message, row == null ? fallback : row, topic, availability, original));
