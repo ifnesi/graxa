@@ -1,14 +1,25 @@
 # <img src="docs/favicon.png" alt="" width="56" align="center"> Graxa
 
-**XML to Avro or JSON on Kafka: a Kafka Streams converter, a Kafka Connect SMT typed by your XSD, and a web UI to browse and re-drive dead-letter queues.**
+## What it is
 
-Graxa has three parts:
+XML to Avro or JSON on Kafka:
+- a Kafka Streams converter
+- a Kafka Connect SMT typed by your XSD
+
+Dead-letter queues in Kafka's standard formats, browsed and re-driven from the Gx DLQ Manager's web UI and command line:
+- Queues for Kafka (KIP-1191)
+- Kafka Streams (KIP-1034)
+- Kafka Connect (KIP-298)
+
+## Components
+
+Graxa has three components that work together or on their own:
 
 | Component | What it does |
 |---|---|
 | [**graxa-convert**](graxa-convert/README.md) | A stateless Kafka Streams app. Reads XML from input topics and writes Avro to output topics, using the latest schema of each output subject as the contract. Routes by message content (first match wins), runs exactly-once, and sends anything it cannot convert to Kafka Streams' own DLQ (KIP-1034): a copy of the input record with `__streams.errors.*` headers naming its source, and the error in `__streams.errors.message`, a stable reason code then the field path, when known. Includes offline tools to suggest a schema from samples or an XSD, validate routes and dry-run samples. |
 | [**graxa-smt**](graxa-smt/README.md) | A Kafka Connect transform (SMT) with the same conversion core: XML to a `Struct` typed by an XSD, or to schemaless JSON, inside any source or sink connector. Failures follow Connect's `errors.*` settings; on a sink with a dead letter queue topic and its context headers enabled, they land in Connect's DLQ, which graxa-dlq also browses and re-drives. |
-| [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app and a command line (`graxa-dlq.sh`) to browse dead-letter topics, filter by reason, source and time, archive messages and re-drive the original bytes to approved topics, with an audit trail of who did what. Reads each record's writer from its headers: graxa-convert's, share group (Queues for Kafka), Kafka Connect and Kafka Streams DLQs, in one topic or several, and any other DLQ that names the source topic, partition and offset in headers. |
+| [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app and a command line (`graxa-dlq.sh`) to browse dead-letter topics, filter by reason, source and time, archive messages and re-drive the original bytes to approved topics, with an audit trail of who did what. Reads each record's writer from its headers, in one topic or several, including any other DLQ that names the source topic, partition and offset in headers. |
 
 No new schema language and no code per message type: you write the Avro schema (or let
 [`suggest-schema`](#offline-tools-from-xml-to-a-schema-and-routes) draft it from your XML
