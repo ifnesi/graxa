@@ -5,7 +5,9 @@ FROM gradle:9.9.4-jdk21-noble AS build
 WORKDIR /src
 COPY . .
 # The Vaadin plugin builds the production frontend bundle (it downloads Node when needed).
-RUN gradle --no-daemon :graxa-dlq:test :graxa-dlq:bootJar -Pvaadin.productionMode=true
+# The commit shown in About: the build context has no .git (CI passes it).
+ARG GIT_COMMIT=
+RUN gradle --no-daemon :graxa-dlq:test :graxa-dlq:bootJar -Pvaadin.productionMode=true -Pcommit="$GIT_COMMIT"
 
 FROM eclipse-temurin:21-jre-noble
 WORKDIR /app

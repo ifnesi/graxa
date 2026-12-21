@@ -89,6 +89,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: GIT_COMMIT=${{ github.sha }}
 
   release:
     # On a version tag, after the images: the GitHub Release. Its notes are the annotated tag's

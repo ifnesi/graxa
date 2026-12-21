@@ -248,7 +248,8 @@ app Write on it (and Read, for records of headers only). Until then the page sho
 - Both tabs share the DLQ and the date range, and each remembers its own filters for that DLQ.
 - The top bar shows the cluster label, so you always see which cluster you are working on,
   and a person icon that opens the **account menu**: who is signed in, **Time zone**,
-  **Auto-refresh**, the light/dark theme and, when [`identity.logout-url`](#sign-out) is set,
+  **Auto-refresh**, the light/dark theme, **About** (the version, the build's commit when
+  known, the source on GitHub and the licence) and, when [`identity.logout-url`](#sign-out) is set,
   **Sign out**. Every setting there is remembered in this browser. The top bar wraps on
   narrow screens.
 - Message details open in a drawer on the right. Press Escape to close it.

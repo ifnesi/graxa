@@ -160,7 +160,12 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
         menu.setModal(false);
         menu.setAriaLabel("Account and settings");
         menu.addClassName("settings-menu");
-        var panel = new Div(signedIn, zones, refreshEvery, theme);
+        var about = new Button("About", VaadinIcon.INFO_CIRCLE_O.create(), e -> {
+            menu.close();
+            new AboutDialog(build).open();
+        });
+        about.addClassName("about-item");
+        var panel = new Div(signedIn, zones, refreshEvery, theme, about);
         panel.addClassName("settings-panel");
         String logout = config.identity().logoutUrl();
         if (logout != null) {

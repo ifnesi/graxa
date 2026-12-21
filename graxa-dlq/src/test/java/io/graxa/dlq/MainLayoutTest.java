@@ -33,6 +33,7 @@ import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.details.Details;
 import com.vaadin.flow.component.html.H4;
 import com.vaadin.flow.component.html.H5;
+import com.vaadin.flow.component.html.Paragraph;
 import com.vaadin.flow.component.html.Pre;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.masterdetaillayout.MasterDetailLayout;
@@ -1661,6 +1662,45 @@ class MainLayoutTest {
         assertThat(find(panel, ComboBox.class)).extracting(ComboBox::getLabel).containsExactly("Time zone");
         assertThat(find(panel, Button.class)).anyMatch(b -> b.hasClassName("theme-toggle"));
         assertThat(find(panel, com.vaadin.flow.component.select.Select.class)).anyMatch(s -> s.hasClassName("auto-refresh"));
+    }
+
+    @Test void aboutShowsTheBuildTheSourceAndTheLicense() {
+        when(build.get("commit")).thenReturn("60d532f");
+        var bar = find(app, Div.class).stream().filter(d -> d.hasClassName("topbar")).findFirst().orElseThrow();
+        var panel = find(bar, Div.class).stream().filter(d -> d.hasClassName("settings-panel")).findFirst().orElseThrow();
+        var item = find(panel, Button.class).stream().filter(b -> b.hasClassName("about-item")).findFirst().orElseThrow();
+        assertThat(item.getText()).isEqualTo("About");
+        // A session that can check the GitHub link's scheme; the app itself stays detached.
+        var session = mock(VaadinSession.class);
+        var service = mock(com.vaadin.flow.server.VaadinService.class);
+        var deployment = mock(DeploymentConfiguration.class);
+        when(session.hasLock()).thenReturn(true);
+        when(session.getService()).thenReturn(service);
+        when(session.getConfiguration()).thenReturn(deployment);
+        when(service.getDeploymentConfiguration()).thenReturn(deployment);
+        when(deployment.getUrlSafeSchemes()).thenReturn(java.util.Set.of("https"));
+        var ui = new UI();
+        ui.getInternals().setSession(session);
+        UI.setCurrent(ui);
+        var menu = find(bar, com.vaadin.flow.component.popover.Popover.class).getFirst();
+        menu.open();
+        item.click();
+        assertThat(menu.isOpened()).as("the menu closes").isFalse();
+        ui.getInternals().getStateTree().runExecutionsBeforeClientResponse();   // an opened dialog joins the UI here
+        var about = ui.getChildren().filter(AboutDialog.class::isInstance).map(AboutDialog.class::cast)
+                .findFirst().orElseThrow();
+        assertThat(about.isOpened()).isTrue();
+        assertThat(about.getHeaderTitle()).isEqualTo("About Gx DLQ Manager");
+        assertThat(about.isCloseOnOutsideClick()).isTrue();
+        assertThat(find(about, Paragraph.class)).extracting(Paragraph::getText).containsExactly(
+                "Gx DLQ Manager v2.3.4", "Browse, archive and re-drive Kafka dead-letter queues.",
+                "Build: 2.3.4 (commit 60d532f)", "License: Apache License 2.0");
+        var source = find(about, Anchor.class).getFirst();
+        assertThat(source.getHref()).isEqualTo("https://github.com/ifnesi/graxa");
+        assertThat(source.getTarget()).contains("_blank");
+        assertThat(source.getElement().getAttribute("rel")).isEqualTo("noopener noreferrer");
+        when(build.get("commit")).thenReturn(null);
+        assertThat(find(new AboutDialog(build), Paragraph.class)).extracting(Paragraph::getText).contains("Build: 2.3.4");
     }
 
     @Test void signOutAppearsOnlyWithALogoutUrl() {

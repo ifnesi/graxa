@@ -205,7 +205,18 @@ vaadin-button.primary[disabled] { background: var(--dlq-page); color: var(--dlq-
 .signed-in { display: flex; flex-direction: column; padding-bottom: .6rem; border-bottom: 1px solid var(--dlq-border); }
 .signed-in > :first-child { color: var(--dlq-status-muted); font-size: .8rem; }
 .signed-in > :last-child { font-weight: 600; overflow-wrap: anywhere; }
-.settings-panel .theme-toggle { justify-content: flex-start; }
+.settings-panel :is(.theme-toggle, .about-item) { justify-content: flex-start; }
+
+/* About: the name and source on top, the build and licence below a line. */
+.about-head, .about-details { display: flex; flex-direction: column; align-items: center; text-align: center; gap: .35rem; }
+.about-head { padding-bottom: 1rem; border-bottom: 1px solid var(--dlq-border); }
+.about-details { padding-top: 1rem; color: var(--lumo-secondary-text-color); }
+.about p { margin: 0; }
+.about-logo { height: 3rem; }
+.about-name { font-weight: 600; font-size: 1.1rem; }
+.about-source { display: inline-flex; align-items: center; gap: .35rem; margin-top: .5rem; padding: .3rem .8rem; border: 1px solid var(--dlq-border); border-radius: var(--lumo-border-radius-m); color: var(--dlq-accent); text-decoration: none; }
+.about-source:hover { background: var(--lumo-contrast-5pct); }
+.about-source vaadin-icon { width: 1em; height: 1em; }
 
 /* Action dialogs: the summary stays on top and the buttons at the bottom; only the table scrolls. */
 .dialog-body { display: flex; flex-direction: column; gap: .5rem; height: 100%; box-sizing: border-box; }

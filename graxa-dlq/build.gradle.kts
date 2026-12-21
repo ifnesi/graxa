@@ -40,7 +40,18 @@ val brokerTest = tasks.register<Test>("brokerTest") {
 }
 if (providers.gradleProperty("brokerTest").orNull == "true") tasks.check { dependsOn(brokerTest) }
 
-springBoot { buildInfo() }
+// The About dialog's commit: -Pcommit (the Dockerfile's GIT_COMMIT, as the image has no .git), else
+// git's, only from graxa's own .git (never a repository the sources happen to sit in).
+val commit = providers.gradleProperty("commit").orNull?.takeIf { it.isNotBlank() }
+    ?: if (!rootProject.file(".git").exists()) null else runCatching {
+        providers.exec { commandLine("git", "rev-parse", "HEAD"); isIgnoreExitValue = true }
+            .standardOutput.asText.get().trim()
+    }.getOrNull()?.takeIf { it.matches(Regex("[0-9a-f]{7,40}")) }
+springBoot {
+    buildInfo {
+        properties { if (commit != null) additional.put("commit", commit.take(7)) }
+    }
+}
 
 // Both the Dockerfile and the local launcher use a stable filename.
 tasks.bootJar { archiveFileName.set("graxa-dlq.jar") }
