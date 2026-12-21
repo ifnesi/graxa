@@ -104,7 +104,9 @@ how it went. See
 - **A slow chef loses the order.** A chef holds an order for up to one minute from when it got
   it (`share.record.lock.duration.ms`, the broker's maximum), so with several orders in one poll
   the later ones' minute is already running. After that the order goes back to the queue
-  (or, on its third delivery, to the dead-letter queue), and the chef reports that its answer
-  was not saved.
+  (or, on its third delivery, to the dead-letter queue). The broker can reject a late answer,
+  but on the last delivery it can also ignore it without an error. So the chef estimates the
+  lock's end from when the poll returned (the lock starts a little earlier): after that, it
+  reports the broker's error ("Not saved") or warns that the answer may not have been saved.
 - **The grid has no Key column** for this DLQ: the broker writes no key. The Source column names
   each order; the message details show its key, and History once it is re-driven.
