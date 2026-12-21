@@ -44,13 +44,13 @@ import org.apache.kafka.streams.processor.api.FixedKeyRecord;
 /**
  * graxa-convert: one Kafka Streams topology built from routes.yaml. Per route:
  *   from (UTF-8 XML bytes) → convert with the subject's latest schema → to (Avro)
- *                     ↘ not convertible → DLQ topic (original XML, unchanged)
+ *                     ↘ not convertible → DLQ topic: Kafka Streams' own DLQ record (KIP-1034), see DeadLetter
  * Stateless: no state stores, no repartition topics.
  *
  * Configuration (environment):
  *   GRAXA_ROUTES_FILE (default /config/routes.yaml), GRAXA_STATE_FILE (default /tmp/graxa-state, read by the probes),
  *   GRAXA_PROCESSING_GUARANTEE (default exactly_once_v2),
- *   GRAXA_PRODUCER_MAX_REQUEST_SIZE, GRAXA_REPLICATION_FACTOR,
+ *   GRAXA_PRODUCER_MAX_REQUEST_SIZE, GRAXA_REPLICATION_FACTOR, GRAXA_DLQ_STACKTRACE_MAX_BYTES (default 2048, 0: no limit),
  *   Kafka: GRAXA_KAFKA_* / GRAXA_KAFKA_CONFIG_FILE, Schema Registry: GRAXA_SR_* / GRAXA_SR_CONFIG_FILE
  */
 public final class App {
@@ -69,15 +69,13 @@ public final class App {
         SchemaRegistryClient client = new CachedSchemaRegistryClient(url, 100, sr, Map.of());
 
         int limit = producerMaxRequestSize();
-        Properties p = streamSettings(routes.applicationId(), System.getenv("GRAXA_PROCESSING_GUARANTEE"), limit,
-                Integer.parseInt(env("GRAXA_REPLICATION_FACTOR", "-1")));
-        kafkaConnection(p);
+        Properties p = settings(routes.dlqTopic(), ClientConfig.kafka(), routes.applicationId(),
+                System.getenv("GRAXA_PROCESSING_GUARANTEE"), limit, Integer.parseInt(env("GRAXA_REPLICATION_FACTOR", "-1")),
+                System.getenv("GRAXA_DLQ_STACKTRACE_MAX_BYTES"));
         Map<String, Integer> limits = new HashMap<>();
         try (Admin admin = Admin.create(p)) {
-            var dlq = new ConfigResource(ConfigResource.Type.TOPIC, routes.dlqTopic());
-            var config = admin.describeConfigs(java.util.List.of(dlq)).all().get().get(dlq);
-            checkDlqLimit(dlq.name(), Integer.parseInt(config.get(TopicConfig.MAX_MESSAGE_BYTES_CONFIG).value()), limit,
-                    routes.copyRecord());
+            // Kafka Streams does not create the DLQ topic: a missing one would stall the first failure, then stop the app.
+            admin.describeTopics(java.util.List.of(routes.dlqTopic())).allTopicNames().get();
             for (var d : routes.routes().stream().flatMap(r -> r.destinations().stream()).toList())
                 limits.computeIfAbsent(d.to(), topic -> outputLimit(admin, topic, limit));
         }
@@ -104,6 +102,15 @@ public final class App {
         } catch (IOException e) {
             log.error("Cannot publish Streams state to {}", file, e);
         }
+    }
+
+    /** Streams settings, then the Kafka client's, then the DLQ handlers: a client setting cannot replace those. */
+    static Properties settings(String dlqTopic, Map<String, Object> client, String applicationId, String guarantee,
+                               int requestSize, int replicationFactor, String stackTraceMaxBytes) {
+        Properties p = streamSettings(applicationId, guarantee, requestSize, replicationFactor);
+        kafkaConnection(p, client);
+        DeadLetter.settings(p, dlqTopic, DeadLetter.stackTraceMaxBytes(stackTraceMaxBytes));
+        return p;
     }
 
     static Properties streamSettings(String applicationId, String guarantee, int requestSize) {
@@ -190,19 +197,16 @@ public final class App {
             // Keys are bytes: an input key is passed on exactly as it arrived, whatever its encoding.
             KStream<byte[], byte[]> in = builder.stream(r.from(), Consumed.with(Serdes.ByteArray(), Serdes.ByteArray()));
             var processor = new RouteProcessor(r, targets);
-            KStream<byte[], DeadLetter.Result> converted = in.processValues(
+            KStream<byte[], RouteProcessor.Result> converted = in.processValues(
                     () -> new Convert(processor, parse, avro.serializer(), limits), Named.as("convert-" + r.from()));
             for (String topic : targets.stream().map(RouteProcessor.Target::topic).distinct().sorted().toList()) {
-                KStream<byte[], DeadLetter.Result> ok = converted.filter((k, v) -> v.error() == null && topic.equals(v.target()));
+                KStream<byte[], RouteProcessor.Result> ok = converted.filter((k, v) -> topic.equals(v.target()));
                 // A key taken from the XML replaces the input key. Stateless: selectKey adds no repartition topic.
                 if (processor.derivesKeys())
                     ok = ok.selectKey((k, v) -> v.key() == null ? k : v.key().getBytes(StandardCharsets.UTF_8),
                             Named.as("key-" + r.from() + "-" + topic));
-                ok.mapValues(DeadLetter.Result::value).to(topic, Produced.with(Serdes.ByteArray(), Serdes.ByteArray()));
+                ok.mapValues(RouteProcessor.Result::value).to(topic, Produced.with(Serdes.ByteArray(), Serdes.ByteArray()));
             }
-            converted.filter((k, v) -> v.error() != null, Named.as("failed-" + r.from()))
-                    .process(() -> new DeadLetter(routes.applicationId(), routes.copyRecord()), Named.as("dlq-headers-" + r.from()))
-                    .to(routes.dlqTopic(), Produced.with(Serdes.ByteArray(), Serdes.ByteArray()));
         }
         return builder.build();
     }
@@ -210,16 +214,17 @@ public final class App {
     /**
      * Converts, then serializes the Avro record here rather than in the sink, so a record too large for its
      * destination goes to the DLQ (OUTPUT_TOO_LARGE) instead of failing the send and stopping the stream.
+     * A failure is thrown as its ConversionException, for Kafka Streams to dead-letter (DeadLetter.Processing).
      * Serializer errors (Schema Registry unreachable) still stop the app: they are not the message's fault.
      */
-    static final class Convert implements FixedKeyProcessor<byte[], byte[], DeadLetter.Result> {
+    static final class Convert implements FixedKeyProcessor<byte[], byte[], RouteProcessor.Result> {
         /** Room for the record batch and record framing around key, value and headers. */
         static final int OVERHEAD = 128;
         private final RouteProcessor processor;
         private final Function<String, XmlToAvro.Document> parse;
         private final Serializer<GenericRecord> serializer;
         private final ToIntFunction<String> limits;
-        private FixedKeyProcessorContext<byte[], DeadLetter.Result> context;
+        private FixedKeyProcessorContext<byte[], RouteProcessor.Result> context;
 
         Convert(RouteProcessor processor, Function<String, XmlToAvro.Document> parse,
                 Serializer<GenericRecord> serializer, ToIntFunction<String> limits) {
@@ -229,23 +234,19 @@ public final class App {
             this.limits = limits;
         }
 
-        @Override public void init(FixedKeyProcessorContext<byte[], DeadLetter.Result> context) { this.context = context; }
+        @Override public void init(FixedKeyProcessorContext<byte[], RouteProcessor.Result> context) { this.context = context; }
 
         @Override
         public void process(FixedKeyRecord<byte[], byte[]> record) {
-            DeadLetter.Result result = processor.processBytes(record.value(), parse, null);
-            if (result.error() == null) {
-                byte[] value = serializer.serialize(result.target(), record.headers(), result.avro());
-                byte[] key = result.key() != null ? result.key().getBytes(StandardCharsets.UTF_8) : record.key();
-                long size = size(key, value, record.headers());
-                int limit = limits.applyAsInt(result.target());
-                result = size > limit
-                        ? new DeadLetter.Result(null, result.target(), record.value(), new ConversionException(
-                                ConversionException.Reason.OUTPUT_TOO_LARGE, "Avro record of " + size
-                                + " bytes exceeds the " + limit + " bytes " + result.target() + " accepts"))
-                        : new DeadLetter.Result(result.avro(), result.target(), null, null, result.key(), value);
-            }
-            context.forward(record.withValue(result));
+            RouteProcessor.Result result = processor.processBytes(record.value(), parse, null);
+            if (result.error() != null) throw result.error();
+            byte[] value = serializer.serialize(result.target(), record.headers(), result.avro());
+            byte[] key = result.key() != null ? result.key().getBytes(StandardCharsets.UTF_8) : record.key();
+            long size = size(key, value, record.headers());
+            int limit = limits.applyAsInt(result.target());
+            if (size > limit) throw new ConversionException(ConversionException.Reason.OUTPUT_TOO_LARGE, "Avro record of "
+                    + size + " bytes exceeds the " + limit + " bytes " + result.target() + " accepts");
+            context.forward(record.withValue(new RouteProcessor.Result(result.avro(), result.target(), null, result.key(), value)));
         }
 
         static long size(byte[] key, byte[] value, Headers headers) {
@@ -258,27 +259,6 @@ public final class App {
 
     static int producerMaxRequestSize() {
         return Integer.parseInt(env("GRAXA_PRODUCER_MAX_REQUEST_SIZE", "1179648"));
-    }
-
-    /**
-     * A DLQ record must always fit. A copy can be as large as any record the producer sends, so the
-     * DLQ must take max.request.size; a record of headers only takes at most
-     * {@link DeadLetter#HEADER_ONLY_MAX} bytes, which both limits must allow.
-     */
-    static void checkDlqLimit(String topic, int topicLimit, int producerLimit, boolean copyRecord) {
-        if (copyRecord) {
-            if (topicLimit < producerLimit)
-                throw new IllegalStateException("DLQ " + topic + " max.message.bytes " + topicLimit
-                        + " is below producer max.request.size " + producerLimit + " (dlqCopyRecord: true)");
-            return;
-        }
-        int need = DeadLetter.HEADER_ONLY_MAX;
-        if (topicLimit < need)
-            throw new IllegalStateException("DLQ " + topic + " max.message.bytes " + topicLimit
-                    + " is below the " + need + " bytes a DLQ record of headers only can take");
-        if (producerLimit < need)
-            throw new IllegalStateException("Producer max.request.size " + producerLimit
-                    + " is below the " + need + " bytes a DLQ record of headers only can take");
     }
 
     /** Kafka client properties from GRAXA_KAFKA_* and GRAXA_KAFKA_CONFIG_FILE (see ClientConfig). */

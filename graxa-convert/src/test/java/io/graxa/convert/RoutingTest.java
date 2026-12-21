@@ -106,13 +106,12 @@ class RoutingTest {
     @Test void malformedXmlIdentifiesTheUndeclaredEntity() {
         var error = assertThrows(ConversionException.class, () -> XmlToAvro.parse("<id>1 &bogus; </id>"));
         assertEquals(ConversionException.Reason.XML_MALFORMED, error.reason());
-        assertTrue(DeadLetter.message(error).contains("bogus"), error::getMessage);
+        assertTrue(RouteProcessor.message(error).contains("bogus"), error::getMessage);
     }
 
     @Test void unexpectedRuntimeFailureRejectsOnlyThatRecord() throws IOException {
         var processor = new RouteProcessor(load("{equals: a, to: out}"), java.util.List.of());
         var result = processor.process("<x/>", xml -> { throw new IllegalStateException("unexpected state"); }, null);
-        assertEquals("<x/>", result.xml());
         assertEquals(ConversionException.Reason.VALUE_INVALID, result.error().reason());
         assertTrue(result.error().getMessage().contains("IllegalStateException: unexpected state"));
         assertThrows(AssertionError.class, () -> processor.process("<x/>", xml -> { throw new AssertionError(); }, null));

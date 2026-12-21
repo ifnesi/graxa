@@ -129,7 +129,7 @@ public final class SuggestSchema {
                 if (fallback) cases.add(new Routes.Destination(null, "selected", null, null, null, null,
                         null, null, null, true));
                 var route = new Routes.Route("samples", null, null, null, select, cases);
-                new Routes("suggest", "dead", null, List.of(route)).validate();
+                new Routes("suggest", "dead", List.of(route)).validate();
                 filter = route.routing();
             }
             if (from == null) from = topic == null ? "sample-xml" : topic;
@@ -223,7 +223,7 @@ public final class SuggestSchema {
                     document = XmlToAvro.parse(sample);
                 } catch (ConversionException e) {
                     // A topic can hold a broken message; it says nothing about the structure.
-                    if (malformed++ == 0) inference.report.add("WARN skipped malformed sample " + (i + 1) + ": " + e.getMessage().lines().findFirst().orElse(""));
+                    if (malformed++ == 0) inference.report.add("WARN skipped malformed sample " + (i + 1) + ": " + e.detail().lines().findFirst().orElse(""));
                     continue;
                 }
                 if (xsdRoot != null && !xsdRoot.equals(document.root())) {
@@ -368,7 +368,7 @@ public final class SuggestSchema {
         for (String sample : samples) {
             try { converter.convert(sample); }
             catch (ConversionException e) {
-                failures.merge(e.reason() + " " + e.getMessage(), 1, Integer::sum);
+                failures.merge(e.reason() + " " + e.detail(), 1, Integer::sum);
             }
         }
         failures.forEach((problem, count) -> inference.report.add("incompatible samples (" + count + "): " + problem));

@@ -39,10 +39,11 @@ class TopologyRound2Test {
         registry = MockSchemaRegistry.getClientForScope(SCOPE);
         registry.register("out-value", new AvroSchema(R));
         Map<String, Object> config = Map.of("schema.registry.url", "mock://" + SCOPE);
-        var routes = new Routes("app", "dead", true, List.of(route));
+        var routes = new Routes("app", "dead", List.of(route));
         Properties props = new Properties();
         props.put("application.id", "app");
         props.put("bootstrap.servers", "unused:9092");
+        DeadLetter.settings(props, "dead", DeadLetter.DEFAULT_STACKTRACE_MAX_BYTES);
         driver = new TopologyTestDriver(App.topology(routes, registry, config, XmlToAvro::parse, new GenericAvroSerde(registry), limits), props);
     }
 
@@ -72,8 +73,7 @@ class TopologyRound2Test {
             headers.add("h", new byte[3]);
             send(key, XML.getBytes(UTF_8), headers);
             if (limit == exact) assertEquals(valueSize, topic("out").readRecord().value().length);
-            else assertEquals("OUTPUT_TOO_LARGE", new String(topic("dead").readRecord().headers()
-                    .lastHeader("__graxa.errors.reason").value(), UTF_8));
+            else assertEquals("OUTPUT_TOO_LARGE", DlqRecords.reason(topic("dead").readRecord().headers()));
         }
     }
 
@@ -86,7 +86,7 @@ class TopologyRound2Test {
         send(binary, "<R><v>x</v></R>".getBytes(UTF_8), new RecordHeaders());
         var dead = topic("dead").readRecord();
         assertArrayEquals(binary, dead.key());
-        assertEquals("KEY_MISSING", new String(dead.headers().lastHeader("__graxa.errors.reason").value(), UTF_8));
+        assertEquals("KEY_MISSING", DlqRecords.reason(dead.headers()));
     }
 
     @Test void nullKeyAndTombstoneGoToTheDlqUnchanged() throws Exception {
@@ -123,6 +123,5 @@ class TopologyRound2Test {
         assertArrayEquals(key, dead.key());
         assertArrayEquals(value, dead.value());
         assertArrayEquals("abc".getBytes(UTF_8), dead.headers().lastHeader("trace").value());
-        assertEquals("out", new String(dead.headers().lastHeader("__graxa.errors.target.topic").value(), UTF_8));
     }
 }

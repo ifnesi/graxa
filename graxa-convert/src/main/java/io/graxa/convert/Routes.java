@@ -33,16 +33,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/**
- * dlqCopyRecord: as a share group's errors.deadletterqueue.copy.record.enable (KIP-1191). Unset or
- * false, a DLQ record carries only the DLQ headers, and the Gx DLQ Manager reads the original from
- * the input topic; true, it also carries the input key, value and headers.
- */
-public record Routes(String applicationId, String dlqTopic, Boolean dlqCopyRecord, List<Route> routes) {
+/** dlqTopic: Kafka Streams' errors.dead.letter.queue.topic.name (KIP-1034), see DeadLetter. */
+public record Routes(String applicationId, String dlqTopic, List<Route> routes) {
     public Routes { routes = snapshot(routes); }
-
-    /** Whether DLQ records copy the input record (default false). */
-    public boolean copyRecord() { return Boolean.TRUE.equals(dlqCopyRecord); }
 
     // Keep missing values and null entries for route-specific validation diagnostics.
     private static <T> List<T> snapshot(List<T> values) {

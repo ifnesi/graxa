@@ -66,6 +66,7 @@ class ExamplesEndToEndTest {
         var props = new Properties();
         props.put("application.id", scope);
         props.put("bootstrap.servers", "unused:9092");
+        DeadLetter.settings(props, routes.dlqTopic(), DeadLetter.DEFAULT_STACKTRACE_MAX_BYTES);
         driver = new TopologyTestDriver(App.topology(routes, registry, sr, XmlToAvro::parse), props);
         for (String topic : schemas.keySet())
             outputs.put(topic, driver.createOutputTopic(topic, new StringDeserializer(), new ByteArrayDeserializer()));
@@ -85,7 +86,7 @@ class ExamplesEndToEndTest {
                 "--out", dir.toString(), LOGISTICS.toString());
         var yaml = new ObjectMapper(new YAMLFactory());
         var config = (ObjectNode) yaml.readTree(dir.resolve("routes.yaml").toFile());
-        config.put("applicationId", "generated").put("dlqTopic", "dead").put("dlqCopyRecord", true);
+        config.put("applicationId", "generated").put("dlqTopic", "dead");
         assertEquals("@root", config.at("/routes/0/select").asText());
         assertEquals("ShipmentEvent", config.at("/routes/0/cases/0/equals").asText());
         var route = (ObjectNode) config.at("/routes/0/cases/0");
@@ -122,7 +123,7 @@ class ExamplesEndToEndTest {
     private String reason() {
         var record = dead.readRecord();
         for (var output : outputs.values()) assertTrue(output.isEmpty());
-        return new String(record.headers().lastHeader(DeadLetter.PREFIX + "reason").value(), UTF_8);
+        return DlqRecords.reason(record.headers());
     }
 
     @Test void everyExampleReachesItsTopicOrTheDlqWithTheDocumentedReason() throws Exception {
@@ -342,9 +343,9 @@ class ExamplesEndToEndTest {
         assertEquals("key", record.key());
         assertEquals(xml, record.value());
         var headers = record.headers();
-        assertEquals("UNKNOWN_FIELDS", new String(headers.lastHeader(DeadLetter.PREFIX + "reason").value(), UTF_8));
+        assertEquals("UNKNOWN_FIELDS", DlqRecords.reason(headers));
         assertEquals("Unknown fields: extensions.remark, extensions.remark.@source, extensions.vessel.@callSign",
-                new String(headers.lastHeader(DeadLetter.PREFIX + "message").value(), UTF_8));
+                DlqRecords.detail(headers));
         assertTrue(dead.isEmpty());
         assertTrue(outputs.get(TO).isEmpty());
     }

@@ -14,7 +14,6 @@ import org.apache.kafka.streams.test.TestRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -35,11 +34,12 @@ class CorrectnessAuditTest {
         var registry = MockSchemaRegistry.getClientForScope(SCOPE);
         registry.register("orders-value", new AvroSchema(
                 "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"int\"}]}"));
-        var routes = new Routes("app", "dead", true, List.of(new Routes.Route("direct", "orders", null, null, null, null)));
+        var routes = new Routes("app", "dead", List.of(new Routes.Route("direct", "orders", null, null, null, null)));
         routes.validate();
         Properties props = new Properties();
         props.put("application.id", "app");
         props.put("bootstrap.servers", "unused:9092");
+        DeadLetter.settings(props, "dead", DeadLetter.DEFAULT_STACKTRACE_MAX_BYTES);
         driver = new TopologyTestDriver(App.topology(routes, registry,
                 Map.of("schema.registry.url", "mock://" + SCOPE), XmlToAvro::parse), props);
     }
@@ -65,7 +65,7 @@ class CorrectnessAuditTest {
         String xml = "<Order><id>1 &bogus; </id></Order>";
         assertDoesNotThrow(() -> in.pipeInput("k", xml), "message must not kill the stream thread");
         var record = dead.readRecord();
-        assertEquals("XML_MALFORMED", new String(record.headers().lastHeader("__graxa.errors.reason").value(), UTF_8));
+        assertEquals("XML_MALFORMED", DlqRecords.reason(record.headers()));
     }
 
     // F: DLQ record = original XML + original headers + up to ~4 KB graxa headers. An input that

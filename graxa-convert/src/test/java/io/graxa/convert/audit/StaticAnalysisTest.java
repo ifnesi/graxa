@@ -23,7 +23,7 @@ class StaticAnalysisTest {
         var cases = new ArrayList<>(List.of(destination));
         var route = new Routes.Route("input", null, null, null, "@root", cases);
         var routes = new ArrayList<>(List.of(route));
-        var config = new Routes("test", "dead", true, routes);
+        var config = new Routes("test", "dead", routes);
         var directRoute = new Routes.Route("another-input", "output", null, rename, null, null);
 
         rename.clear();
@@ -45,7 +45,7 @@ class StaticAnalysisTest {
                 new ArrayList<>(List.of("sample")), null);
         var route = new Routes.Route("input", null, null, null, "@root",
                 new ArrayList<>(List.of(destination)));
-        var config = new Routes("test", "dead", true, new ArrayList<>(List.of(route)));
+        var config = new Routes("test", "dead", new ArrayList<>(List.of(route)));
         var directRoute = new Routes.Route("another-input", "output", null,
                 new HashMap<>(Map.of("value", "original")), null, null);
 

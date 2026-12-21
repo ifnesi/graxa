@@ -47,9 +47,16 @@ class XmlCorrectnessAuditTest {
         assertNotNull(result.error());
 
         var incoming = new RecordHeaders();
-        var outgoing = DeadLetter.headers(incoming, result, "audit", "samples", 0, 1, 1);
+        // Kafka Streams' DLQ record: the input's headers, then the six standard ones, the stack trace at graxa's limit
+        var outgoing = new RecordHeaders(incoming.toArray())
+                .add("__streams.errors.exception", ConversionException.class.getName().getBytes(UTF_8))
+                .add("__streams.errors.message", result.error().getMessage().getBytes(UTF_8))
+                .add("__streams.errors.stacktrace", new byte[DeadLetter.DEFAULT_STACKTRACE_MAX_BYTES])
+                .add("__streams.errors.topic", "samples".getBytes(UTF_8))
+                .add("__streams.errors.partition", "0".getBytes(UTF_8))
+                .add("__streams.errors.offset", Long.toString(Long.MAX_VALUE).getBytes(UTF_8));
         int inputBytes = estimatedSize(key, value, incoming.toArray());
-        int dlqBytes = estimatedSize(key, result.xml().getBytes(UTF_8), outgoing.toArray());
+        int dlqBytes = estimatedSize(key, value, outgoing.toArray());
         assertTrue(inputBytes <= max, () -> "Input estimate " + inputBytes + " exceeds " + max);
         assertTrue(dlqBytes <= App.producerMaxRequestSize(), () -> "DLQ estimate " + dlqBytes + " exceeds max.request.size " + App.producerMaxRequestSize()
                 + " for input estimate " + inputBytes);

@@ -12,7 +12,6 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.*;
 
 /** One JSON line per file, or a single summary. No Kafka client or Schema Registry needed. */
@@ -95,7 +94,7 @@ public final class DryRun {
             if (result.target() != null) line.put("to", result.target());
             if (trace.key != null) line.put("key", trace.key);
             if (result.error() != null) {
-                line.put("reason", result.error().reason().name()).put("message", DeadLetter.message(result.error()));
+                line.put("reason", result.error().reason().name()).put("message", RouteProcessor.message(result.error()));
             } else {
                 JsonNode encoded = avroJson(result.avro());
                 line.set("record", avro ? encoded : plain(result.avro().getSchema(), encoded));

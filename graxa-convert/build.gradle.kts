@@ -36,12 +36,26 @@ application {
 tasks.processResources { from("routes.schema.json") }
 
 tasks.test {
-    useJUnitPlatform { includeEngines("junit-jupiter", "jqwik") }
+    useJUnitPlatform { includeEngines("junit-jupiter", "jqwik"); excludeTags("broker") }
     // These reference tests read files outside src/test. Re-run when the examples or grammar change.
     inputs.files("WORKED-EXAMPLES.md", "routes.schema.json")
     inputs.dir("../examples")
     inputs.dir("../deploy")
 }
+
+// Needs docker-compose's broker (GRAXA_TEST_BOOTSTRAP_SERVERS, default localhost:9092). Runs in check
+// only with -PbrokerTest=true (CI), as graxa-dlq's.
+val brokerTest = tasks.register<Test>("brokerTest") {
+    description = "Runs the Kafka Streams DLQ tests against the docker-compose broker."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("broker") }
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+    shouldRunAfter(tasks.test)
+}
+if (providers.gradleProperty("brokerTest").orNull == "true") tasks.check { dependsOn(brokerTest) }
 
 // Fat jar for the container image
 tasks.register<Jar>("fatJar") {

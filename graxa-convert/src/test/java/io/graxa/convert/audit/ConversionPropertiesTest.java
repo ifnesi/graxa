@@ -135,10 +135,9 @@ class ConversionPropertiesTest {
                                                    @ForAll boolean key,
                                                    @ForAll @IntRange(min = 200, max = 5000) int limit) throws Exception {
         byte[] input = xml(seed);
-        DeadLetter.Result result = processor(mode, emptyAsNull, key, limit).processBytes(input, XmlToAvro::parse, new RouteProcessor.Trace());
+        RouteProcessor.Result result = processor(mode, emptyAsNull, key, limit).processBytes(input, XmlToAvro::parse, new RouteProcessor.Trace());
         if (result.error() != null) {
-            if (!Arrays.equals(input, result.original())) throw new AssertionError("DLQ value changed for seed " + seed);
-            String message = result.error().getMessage();
+            String message = result.error().detail();
             if (message.startsWith("Conversion failed"))
                 throw new AssertionError("unexpected exception reached the catch-all, seed " + seed + ": " + message
                         + "\nXML: " + new String(input, UTF_8));

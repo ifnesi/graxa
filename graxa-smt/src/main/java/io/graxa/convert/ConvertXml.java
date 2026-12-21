@@ -136,7 +136,7 @@ public abstract class ConvertXml<R extends ConnectRecord<R>> implements Transfor
             SchemaAndValue connect = typed.avroData().toConnectData(avro.getSchema(), avro);
             return newRecord(record, connect.schema(), connect.value());
         } catch (ConversionException e) {
-            throw new DataException(e.reason() + ": " + e.getMessage(), e);
+            throw new DataException(e.getMessage(), e);
         }
     }
 

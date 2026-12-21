@@ -54,14 +54,14 @@ class XmlToAvroTest {
     void badNumberNamesTheField() {
         String xml = "<Order><orderId>C</orderId><amount>abc</amount><status>NEW</status></Order>";
         ConversionException e = assertThrows(ConversionException.class, () -> new XmlToAvro(SCHEMA, null, null).convert(xml));
-        assertEquals("Order.amount: not a double: \"abc\"", e.getMessage());
+        assertEquals("Order.amount: not a double: \"abc\"", e.detail());
     }
 
     @Test
     void unknownEnumSymbolIsRejected() {
         String xml = "<Order><orderId>D</orderId><amount>1</amount><status>MAYBE</status></Order>";
         ConversionException e = assertThrows(ConversionException.class, () -> new XmlToAvro(SCHEMA, null, null).convert(xml));
-        assertTrue(e.getMessage().startsWith("Order.status: \"MAYBE\" is not one of"), e.getMessage());
+        assertTrue(e.detail().startsWith("Order.status: \"MAYBE\" is not one of"), e.getMessage());
     }
 
     @Test

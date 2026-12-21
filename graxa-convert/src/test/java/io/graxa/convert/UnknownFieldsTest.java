@@ -69,14 +69,14 @@ class UnknownFieldsTest {
         var error = assertThrows(ConversionException.class,
                 () -> strict.convert("<e uid='A'><z>secret</z><a b='hidden'>text</a></e>"));
         assertEquals(ConversionException.Reason.UNKNOWN_FIELDS, error.reason());
-        assertEquals("Unknown fields: a, a.@b, z", error.getMessage());
+        assertEquals("Unknown fields: a, a.@b, z", error.detail());
     }
 
     @Test void strictCountsOmittedPathsWithinUtf8Budget() {
         String xml = "<e uid='A'><a/><" + "船".repeat(340) + "/><海/></e>";
         var error = assertThrows(ConversionException.class, () -> converter("strict").convert(xml));
         assertTrue(error.getMessage().getBytes(StandardCharsets.UTF_8).length <= 1024);
-        assertEquals("Unknown fields: a, 海 … and 1 more", error.getMessage());
+        assertEquals("Unknown fields: a, 海 … and 1 more", error.detail());
     }
 
     @Test void rejectInvalidCaptureFields() {

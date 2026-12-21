@@ -28,10 +28,10 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * graxa-convert and the DLQ Manager on a real broker: the converter's jar (built by brokerTest) runs
- * twice, with dlqCopyRecord off (the default) and on, each failing one XML record into its DLQ. The
- * command line shows and re-drives the record of headers only from its input record, and the copy
- * as it is. Needs docker-compose's broker and Schema Registry: run with -PbrokerTest=true.
+ * graxa-convert and the DLQ Manager on a real broker: the converter's jar (built by brokerTest) fails
+ * one XML record into its DLQ, as Kafka Streams' own DLQ record (KIP-1034). The command line shows it
+ * and re-drives the copy to its input. Needs docker-compose's broker and Schema Registry: run with
+ * -PbrokerTest=true.
  */
 @Tag("broker")
 class GraxaDlqBrokerTest {
@@ -43,16 +43,13 @@ class GraxaDlqBrokerTest {
     private final String output = "graxa-test-out-" + run;
     private final String auditTopic = "graxa-test-audit-" + run;
 
-    @Test void graxaConvertDlqRecordsAreReDrivenFromTheirInputOrAsCopies() throws Exception {
-        var headersOnly = new App("headers-" + run, false);
-        var copies = new App("copies-" + run, true);
-        var topics = List.of(output, auditTopic, headersOnly.input, headersOnly.dlq, copies.input, copies.dlq);
+    @Test void graxaConvertDlqRecordsAreReDrivenAsCopies() throws Exception {
+        var app = new App("copies-" + run);
+        var topics = List.of(output, auditTopic, app.input, app.dlq);
         var dir = Files.createTempDirectory("graxa-test-");
         try (var admin = Admin.create(client)) {
-            // A DLQ of copies must take the producer's max.request.size (graxa-convert's startup check).
             admin.createTopics(topics.stream().map(t -> t.equals(auditTopic)
                     ? new NewTopic(t, 1, (short) 1).configs(Map.of("cleanup.policy", "compact,delete"))
-                    : t.equals(copies.dlq) ? new NewTopic(t, 1, (short) 1).configs(Map.of("max.message.bytes", "1179648"))
                     : new NewTopic(t, 1, (short) 1)).toList()).all().get();
             try {
                 registerSchema();
@@ -66,27 +63,17 @@ class GraxaDlqBrokerTest {
                             - topic: %s
                               value-format: TEXT
                               allowed-targets: [%s]
-                            - topic: %s
-                              value-format: TEXT
-                              allowed-targets: [%s]
-                        """.formatted(auditTopic, run, headersOnly.dlq, headersOnly.input, copies.dlq, copies.input));
-                headersOnly.start(dir);
-                copies.start(dir);
-                for (var app : List.of(headersOnly, copies)) {
-                    try {
-                        check(app, yaml);
-                    } catch (AssertionError failure) {
-                        throw new AssertionError(failure.getMessage() + "\ngraxa-convert " + app.id + " log:\n"
-                                + Files.readString(dir.resolve(app.id + ".log")), failure);
-                    }
+                        """.formatted(auditTopic, run, app.dlq, app.input));
+                app.start(dir);
+                try {
+                    check(app, yaml);
+                } catch (AssertionError failure) {
+                    throw new AssertionError(failure.getMessage() + "\ngraxa-convert " + app.id + " log:\n"
+                            + Files.readString(dir.resolve(app.id + ".log")), failure);
                 }
             } finally {
                 try {
-                    try {
-                        headersOnly.stop();
-                    } finally {
-                        copies.stop();
-                    }
+                    app.stop();
                 } finally {
                     try {
                         deleteSubject();
@@ -106,19 +93,15 @@ class GraxaDlqBrokerTest {
     private void check(App app, Path yaml) throws Exception {
         var sent = app.sendBrokenXml();
         var dead = read(app.dlq, 0, 1).getFirst();
-        if (app.copy) {
-            assertThat(dead.key()).isEqualTo(sent.key());
-            assertThat(dead.value()).isEqualTo(sent.value());
-        } else {
-            assertThat(dead.key()).as("dlqCopyRecord false: headers only").isNull();
-            assertThat(dead.value()).isNull();
-            assertThat(text(dead.headers())).allMatch(h -> h.startsWith("__graxa.errors."));
-        }
+        assertThat(dead.key()).isEqualTo(sent.key());
+        assertThat(dead.value()).isEqualTo(sent.value());
+        assertThat(dead.timestamp()).as("Kafka Streams stamps it with the input's time").isEqualTo(read(app.input, sent.offset(), 1).getFirst().timestamp());
+        assertThat(text(dead.headers())).contains("trace=t-1", "__streams.errors.topic=" + app.input,
+                "__streams.errors.exception=io.graxa.convert.ConversionException");
+        assertThat(text(dead.headers())).anyMatch(h -> h.startsWith("__streams.errors.message=XML_MALFORMED: "));
         JsonNode shown = AuditRecord.JSON.readTree(ShareGroupBrokerTest.cli(client, yaml, "messages", "--dlq", app.dlq, "--json"));
-        assertThat(shown.get("reason").asString()).isEqualTo("XML_MALFORMED");
-        assertThat(shown.get("writer").asString()).isEqualTo("graxa");
-        if (app.copy) assertThat(shown.has("original")).isFalse();
-        else assertThat(shown.get("original").get("value").asString()).isEqualTo("<broken");
+        assertThat(shown.get("writer").asString()).isEqualTo("Kafka Streams");
+        assertThat(shown.has("original")).isFalse();
 
         var result = AuditRecord.JSON.readTree(ShareGroupBrokerTest.cli(client, yaml, "redrive", "--dlq", app.dlq,
                 "--offsets", "0:" + dead.offset(), "--user", "tester", "--execute", "--json"));
@@ -134,12 +117,10 @@ class GraxaDlqBrokerTest {
         final String id;
         final String input;
         final String dlq;
-        final boolean copy;
         private Process process;
 
-        App(String id, boolean copy) {
+        App(String id) {
             this.id = id;
-            this.copy = copy;
             input = "graxa-test-xml-" + id;
             dlq = "graxa-test-dlq-" + id;
         }
@@ -149,11 +130,10 @@ class GraxaDlqBrokerTest {
             Files.writeString(routes, """
                     applicationId: graxa-test-%s
                     dlqTopic: %s
-                    dlqCopyRecord: %s
                     routes:
                       - from: %s
                         to: %s
-                    """.formatted(id, dlq, copy, input, output));
+                    """.formatted(id, dlq, input, output));
             String java = ProcessHandle.current().info().command().orElse("java");
             var builder = new ProcessBuilder(java, "-jar", System.getProperty("graxa.convert.jar"))
                     .redirectErrorStream(true).redirectOutput(dir.resolve(id + ".log").toFile());

@@ -13,8 +13,6 @@ import org.apache.kafka.streams.test.TestRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import java.io.ByteArrayOutputStream;
-import java.io.PrintStream;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -44,10 +42,11 @@ class Round2FindingsTest {
         var registry = MockSchemaRegistry.getClientForScope(SCOPE);
         registry.register("out-value", new AvroSchema(schema));
         Map<String, Object> config = Map.of("schema.registry.url", "mock://" + SCOPE);
-        var routes = new Routes("app", "dead", true, List.of(new Routes.Route("in", "out", null, null, null, null, unknownFields)));
+        var routes = new Routes("app", "dead", List.of(new Routes.Route("in", "out", null, null, null, null, unknownFields)));
         Properties props = new Properties();
         props.put("application.id", "app");
         props.put("bootstrap.servers", "unused:9092");
+        DeadLetter.settings(props, "dead", DeadLetter.DEFAULT_STACKTRACE_MAX_BYTES);
         driver = new TopologyTestDriver(App.topology(routes, registry, config, XmlToAvro::parse, new GenericAvroSerde(registry), limits), props);
     }
 

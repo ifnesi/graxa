@@ -16,10 +16,6 @@
     "dlqTopic": {
       "$ref": "#/$defs/nonblank"
     },
-    "dlqCopyRecord": {
-      "type": "boolean",
-      "description": "Copy the input key, value and headers into DLQ records (default false: the DLQ headers only, as a share group's DLQ)."
-    },
     "routes": {
       "type": "array",
       "minItems": 1,

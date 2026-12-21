@@ -44,6 +44,7 @@ class KeyTest {
         Properties props = new Properties();
         props.put("application.id", "app");
         props.put("bootstrap.servers", "unused:9092");
+        DeadLetter.settings(props, "dead", DeadLetter.DEFAULT_STACKTRACE_MAX_BYTES);
         driver = new TopologyTestDriver(App.topology(routes, registry, Map.of("schema.registry.url", "mock://" + SCOPE),
                 XmlToAvro::parse), props);
         out = driver.createOutputTopic("out", new StringDeserializer(), new ByteArrayDeserializer());
@@ -64,7 +65,7 @@ class KeyTest {
               <Body><shipmentId>SHP-42</shipmentId></Body></Envelope>""";
 
     @Test void directRouteKeysByOneXmlValueAndKeepsTheInputKeyByDefault() throws Exception {
-        start(new Routes("app", "dead", true, List.of(
+        start(new Routes("app", "dead", List.of(
                 new Routes.Route("keyed", "out", "/Body", null, null, null, null, null, List.of("/Body/shipmentId"), null),
                 new Routes.Route("plain", "out", "/Body", null, null, null))));
         send("keyed", "input-key", XML);
@@ -75,7 +76,7 @@ class KeyTest {
     }
 
     @Test void caseKeysJoinSeveralValuesTrimmedWithTheSeparator() throws Exception {
-        start(new Routes("app", "dead", true, List.of(new Routes.Route("events", null, null, null, "/Header/Kind", List.of(
+        start(new Routes("app", "dead", List.of(new Routes.Route("events", null, null, null, "/Header/Kind", List.of(
                 keyed("shipment", "out", List.of("/Header/carrier", "/Body/shipmentId"), "|"),
                 keyed("other", "out", List.of("input"), null))))));
         send("events", "input-key", XML);
@@ -85,7 +86,7 @@ class KeyTest {
     }
 
     @Test void missingOrRepeatedKeyValuesGoToTheDlqWithTheInputKey() throws Exception {
-        start(new Routes("app", "dead", true, List.of(
+        start(new Routes("app", "dead", List.of(
                 new Routes.Route("keyed", "out", "/Body", null, null, null, null, null,
                         List.of("/Header/carrier", "/Body/shipmentId"), null))));
         for (var c : List.of(
@@ -98,8 +99,7 @@ class KeyTest {
             send("keyed", "input-key", c.get(0));
             var record = dead.readRecord();
             assertEquals("input-key", record.key(), c.get(0));
-            assertEquals(c.get(1), new String(record.headers().lastHeader(DeadLetter.PREFIX + "reason").value(), UTF_8));
-            assertEquals("out", new String(record.headers().lastHeader(DeadLetter.PREFIX + "target.topic").value(), UTF_8));
+            assertEquals(c.get(1), DlqRecords.reason(record.headers()));
             assertTrue(out.isEmpty());
         }
     }

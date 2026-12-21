@@ -1,120 +1,137 @@
 package io.graxa.convert;
 
-import org.apache.avro.generic.GenericRecord;
-import org.apache.kafka.common.header.Headers;
-import org.apache.kafka.common.header.internals.RecordHeaders;
-import org.apache.kafka.streams.processor.api.Processor;
-import org.apache.kafka.streams.processor.api.ProcessorContext;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.config.ConfigException;
+import org.apache.kafka.common.errors.RetriableException;
+import org.apache.kafka.common.header.Header;
+import org.apache.kafka.streams.StreamsConfig;
+import org.apache.kafka.streams.errors.DefaultProductionExceptionHandler;
+import org.apache.kafka.streams.errors.ErrorHandlerContext;
+import org.apache.kafka.streams.errors.LogAndContinueProcessingExceptionHandler;
+import org.apache.kafka.streams.errors.ProcessingExceptionHandler;
+import org.apache.kafka.streams.errors.ProductionExceptionHandler;
 import org.apache.kafka.streams.processor.api.Record;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
-import java.util.List;
+import java.util.Map;
+import java.util.Properties;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
- * Writes a failed record to the DLQ, as a share group's broker does (KIP-1191): with
- * {@code copyRecord} false, a record of headers only (no key, no value, none of the input's
- * headers); true, the input key, value and headers as well. A regular processor, because the
- * header-only record clears the key.
+ * Dead letters are Kafka Streams' own (KIP-1034): Streams builds and sends each DLQ record, a copy of
+ * the input with the six {@code __streams.errors.*} headers, in the same transaction as the outputs.
+ * graxa adds only a policy: which failures are dead-lettered, a bounded stack trace, and a guard
+ * against Streams dead-lettering a failed DLQ record.
  */
-public final class DeadLetter implements Processor<byte[], DeadLetter.Result, byte[], byte[]> {
-    /**
-     * key: the output key taken from the XML, or null to keep the input key.
-     * value: the serialized Avro record, once checked against the target's size limit.
-     */
-    public record Result(GenericRecord avro, String target, byte[] original, ConversionException error, String key,
-                         byte[] value) {
-        public Result(GenericRecord avro, String target, byte[] original, ConversionException error, String key) {
-            this(avro, target, original, error, key, null);
-        }
+public final class DeadLetter {
+    /** Kafka Streams' stack trace header (KIP-1034). */
+    static final String STACKTRACE = "__streams.errors.stacktrace";
+    /** Most bytes of {@link #STACKTRACE}; 0 keeps the whole trace. */
+    static final String STACKTRACE_MAX_BYTES = "graxa.dlq.stacktrace.max.bytes";
+    public static final int DEFAULT_STACKTRACE_MAX_BYTES = 2048;
+    static final byte[] TRUNCATED = "\n... (truncated)".getBytes(UTF_8);
 
-        public Result(GenericRecord avro, String target, byte[] original, ConversionException error) {
-            this(avro, target, original, error, null);
-        }
-
-        public String xml() { return XmlToAvro.decode(original); }
-    }
-
-    private static final Logger log = LoggerFactory.getLogger(DeadLetter.class);
-    /** graxa's DLQ headers: the source record, the reason, the destination, the input timestamp. */
-    public static final String PREFIX = "__graxa.errors.";
-    /** Every DLQ writer's reserved headers (graxa, a share group's broker, Kafka Connect, Kafka Streams): never copied. */
-    static final List<String> RESERVED = List.of(PREFIX, "__dlq.errors.", "__connect.errors.", "__streams.errors.");
-    private final String applicationId;
-    private final boolean copyRecord;
-    private ProcessorContext<byte[], byte[]> context;
-
-    public DeadLetter(String applicationId, boolean copyRecord) {
-        this.applicationId = applicationId;
-        this.copyRecord = copyRecord;
-    }
-
-    @Override
-    public void init(ProcessorContext<byte[], byte[]> context) { this.context = context; }
-
-    @Override
-    public void process(Record<byte[], Result> record) {
-        Result result = record.value();
-        var m = context.recordMetadata().orElseThrow();
-        log.warn("{}-{} offset {} -> {} selected for DLQ: {}", m.topic(), m.partition(), m.offset(),
-                result.target(), result.error().reason(), result.error().getCause());
-        long failureTime = context.currentSystemTimeMs();
-        Headers headers = headers(copyRecord ? record.headers() : null, result, applicationId, m.topic(), m.partition(),
-                m.offset(), record.timestamp());
-        context.forward(copyRecord ? new Record<>(record.key(), result.original(), failureTime, headers)
-                : new Record<byte[], byte[]>(null, null, failureTime, headers));
-    }
-
-    /** {@code original}: the input's headers, copied first; null for a record of headers only. */
-    static Headers headers(Headers original, Result result, String app, String topic, int partition, long offset,
-                           long originalTimestamp) {
-        Headers h = new RecordHeaders();
-        if (original != null) original.forEach(header -> {
-            if (RESERVED.stream().noneMatch(header.key()::startsWith)) h.add(header);
-        });
-        ConversionException e = result.error();
-        h.add(PREFIX + "topic", topic.getBytes(UTF_8));
-        h.add(PREFIX + "partition", String.valueOf(partition).getBytes(UTF_8));
-        h.add(PREFIX + "offset", String.valueOf(offset).getBytes(UTF_8));
-        h.add(PREFIX + "group", truncate(app, GROUP_LIMIT));         // the Kafka Streams consumer group is the application.id
-        h.add(PREFIX + "message", truncate(e.getMessage(), MESSAGE_LIMIT));
-        h.add(PREFIX + "reason", e.reason().name().getBytes(UTF_8));
-        if (result.target() != null) h.add(PREFIX + "target.topic", result.target().getBytes(UTF_8));
-        h.add(PREFIX + "original.timestamp", Long.toString(originalTimestamp).getBytes(UTF_8));
-        return h;
-    }
-
-    private static final int MESSAGE_LIMIT = 1024;
-    private static final int GROUP_LIMIT = 512;
-    private static final int TOPIC_NAME_LIMIT = 249;   // Kafka's longest topic name
+    private DeadLetter() { }
 
     /**
-     * The most bytes a record of headers only can take, batch and record framing included: the
-     * headers at their limits (the longest topic names, group, message, reason, partition, offset
-     * and timestamps), measured with the same estimate the outputs use.
+     * The handlers, the DLQ topic and the stack trace limit. Applied after the Kafka client settings,
+     * so a client setting cannot replace them.
      */
-    static final int HEADER_ONLY_MAX = (int) App.Convert.size(null, null, largestHeaders());
-
-    /** The headers of a record of headers only, every one at its longest. */
-    static Headers largestHeaders() {
-        var reason = Arrays.stream(ConversionException.Reason.values())
-                .max(java.util.Comparator.comparingInt(r -> r.name().length())).orElseThrow();
-        var result = new Result(null, "t".repeat(TOPIC_NAME_LIMIT), null, new ConversionException(reason, "m".repeat(MESSAGE_LIMIT)));
-        return headers(null, result, "g".repeat(GROUP_LIMIT), "t".repeat(TOPIC_NAME_LIMIT), Integer.MIN_VALUE,
-                Long.MIN_VALUE, Long.MIN_VALUE);
+    public static void settings(Properties p, String dlqTopic, int stackTraceMaxBytes) {
+        p.put(StreamsConfig.PROCESSING_EXCEPTION_HANDLER_CLASS_CONFIG, Processing.class);
+        p.put(StreamsConfig.PRODUCTION_EXCEPTION_HANDLER_CLASS_CONFIG, Production.class);
+        p.put(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, dlqTopic);
+        p.put(STACKTRACE_MAX_BYTES, stackTraceMaxBytes);
     }
 
-    static String message(ConversionException error) {
-        return new String(truncate(error.getMessage(), MESSAGE_LIMIT), UTF_8);
+    static String dlqTopic(Map<String, ?> configs) {
+        Object topic = configs.get(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG);
+        if (topic == null || topic.toString().isBlank())
+            throw new ConfigException(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, topic,
+                    "graxa-convert needs a DLQ topic: without one a failed record would be dropped");
+        return topic.toString();
     }
 
-    private static byte[] truncate(String value, int limit) {
-        byte[] bytes = value.getBytes(UTF_8);
-        if (bytes.length <= limit) return bytes;
-        while (limit > 0 && (bytes[limit] & 0xc0) == 0x80) limit--;
-        return Arrays.copyOf(bytes, limit);
+    /** Unset: {@link #DEFAULT_STACKTRACE_MAX_BYTES}; 0: no limit; negative or not a number: rejected. */
+    static int stackTraceMaxBytes(Object value) {
+        if (value == null || value.toString().isBlank()) return DEFAULT_STACKTRACE_MAX_BYTES;
+        int max;
+        try { max = Integer.parseInt(value.toString().trim()); }
+        catch (NumberFormatException e) { max = -1; }
+        if (max < 0) throw new ConfigException(STACKTRACE_MAX_BYTES, value, "must be 0 (no limit) or a positive number of bytes");
+        return max;
+    }
+
+    /**
+     * A data error ({@link ConversionException}) gets Streams' standard DLQ record and processing goes on;
+     * anything else (Schema Registry, serializer, a bug outside conversion) stops the app.
+     */
+    public static final class Processing extends LogAndContinueProcessingExceptionHandler {
+        private int maxBytes;
+
+        @Override
+        public void configure(Map<String, ?> configs) {
+            dlqTopic(configs);
+            maxBytes = stackTraceMaxBytes(configs.get(STACKTRACE_MAX_BYTES));
+            super.configure(configs);
+        }
+
+        @Override
+        public ProcessingExceptionHandler.Response handleError(ErrorHandlerContext context, Record<?, ?> record,
+                                                               Exception exception) {
+            if (!(exception instanceof ConversionException)) return ProcessingExceptionHandler.Response.fail();
+            return ProcessingExceptionHandler.Response.resume(super.handleError(context, record, exception)
+                    .deadLetterQueueRecords().stream().map(dead -> limitStackTrace(dead, maxBytes)).toList());
+        }
+    }
+
+    /**
+     * Streams' default, except for a DLQ record that cannot be sent (not retriable): fail without a
+     * second DLQ record. Streams 8.4.1 would build one for the failed DLQ send, too large again,
+     * recursively until a StackOverflowError hides the size error.
+     */
+    public static final class Production extends DefaultProductionExceptionHandler {
+        private String dlq;
+
+        @Override
+        public void configure(Map<String, ?> configs) {
+            dlq = dlqTopic(configs);
+            super.configure(configs);
+        }
+
+        @Override
+        public ProductionExceptionHandler.Response handleError(ErrorHandlerContext context,
+                                                               ProducerRecord<byte[], byte[]> record, Exception exception) {
+            if (dlq.equals(record.topic()) && !(exception instanceof RetriableException))
+                return ProductionExceptionHandler.Response.fail();
+            return super.handleError(context, record, exception);
+        }
+    }
+
+    /**
+     * The record with the stack trace Streams added (the last {@link #STACKTRACE} header; an input header of
+     * the same name is kept) cut to {@code maxBytes}, a marker included, never inside a UTF-8 character;
+     * the record itself when there is nothing to cut. 0: no limit.
+     */
+    static ProducerRecord<byte[], byte[]> limitStackTrace(ProducerRecord<byte[], byte[]> record, int maxBytes) {
+        Header last = record.headers().lastHeader(STACKTRACE);
+        if (maxBytes == 0 || last == null || last.value() == null || last.value().length <= maxBytes) return record;
+        var copy = new ProducerRecord<>(record.topic(), record.partition(), record.timestamp(), record.key(), record.value());
+        for (Header h : record.headers()) {
+            if (h == last) copy.headers().add(STACKTRACE, truncate(h.value(), maxBytes));
+            else copy.headers().add(h);
+        }
+        return copy;
+    }
+
+    /** {@code value} (longer than {@code maxBytes}) cut to {@code maxBytes}, ending with the marker if it fits. */
+    static byte[] truncate(byte[] value, int maxBytes) {
+        int marker = maxBytes >= TRUNCATED.length ? TRUNCATED.length : 0;
+        int keep = maxBytes - marker;
+        while (keep > 0 && (value[keep] & 0xc0) == 0x80) keep--;
+        byte[] out = Arrays.copyOf(value, keep + marker);
+        System.arraycopy(TRUNCATED, 0, out, keep, marker);
+        return out;
     }
 }

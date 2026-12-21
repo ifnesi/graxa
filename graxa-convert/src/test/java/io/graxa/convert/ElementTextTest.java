@@ -42,7 +42,7 @@ class ElementTextTest {
                 converter("capture:extras").convert(xml).get("extras"));
         var error = assertThrows(ConversionException.class, () -> converter("strict").convert(xml));
         assertEquals(UNKNOWN_FIELDS, error.reason());
-        assertEquals("Unknown fields: remarks.@lang, remarks.other", error.getMessage());
+        assertEquals("Unknown fields: remarks.@lang, remarks.other", error.detail());
     }
 
     @Test void rootTextUsesSchemaTypeAndNormalMissingRules() {

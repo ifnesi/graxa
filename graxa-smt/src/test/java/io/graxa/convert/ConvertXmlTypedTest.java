@@ -53,6 +53,7 @@ class ConvertXmlTypedTest {
         var e = assertThrows(DataException.class, () -> smt.apply(record(value)));
         assertTrue(e.getMessage().startsWith(reason + ": "), e.getMessage());
         assertInstanceOf(ConversionException.class, e.getCause());
+        assertEquals(reason + ": " + ((ConversionException) e.getCause()).detail(), e.getMessage(), "one code, as before");
         return e.getMessage();
     }
 

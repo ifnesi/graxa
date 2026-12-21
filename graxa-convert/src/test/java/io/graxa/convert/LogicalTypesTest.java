@@ -34,7 +34,7 @@ class LogicalTypesTest {
     private static ConversionException invalid(String type, String text) {
         var e = assertThrows(ConversionException.class, () -> convert(type, text));
         assertEquals(VALUE_INVALID, e.reason());
-        assertTrue(e.getMessage().startsWith("Payment.v: "), e.getMessage());
+        assertTrue(e.detail().startsWith("Payment.v: "), e.getMessage());
         return e;
     }
 

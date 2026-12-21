@@ -61,7 +61,7 @@ class AppTest {
     private static final String V1 = """
             {"type":"record","name":"Order","fields":[{"name":"id","type":"int"}]}
             """;
-    private static final Routes ROUTES = new Routes("app", "dead", true, List.of(
+    private static final Routes ROUTES = new Routes("app", "dead", List.of(
             new Routes.Route("direct", "orders", null, null, null, null),
             new Routes.Route("events", null, null, null, "/Header/Kind", List.of(
                     new Routes.Destination("order", "orders", "/Body", Map.of("id", "OrderID")),
@@ -78,6 +78,10 @@ class AppTest {
     }
 
     private void start(Function<String, XmlToAvro.Document> parser, Routes routes) throws Exception {
+        start(parser, routes, DeadLetter.DEFAULT_STACKTRACE_MAX_BYTES);
+    }
+
+    private void start(Function<String, XmlToAvro.Document> parser, Routes routes, int stackTraceMaxBytes) throws Exception {
         routes.validate();
         var registry = MockSchemaRegistry.getClientForScope(SCOPE);
         id = registry.register("orders-value", new AvroSchema(V1));
@@ -94,6 +98,7 @@ class AppTest {
         Properties props = new Properties();
         props.put("application.id", "app");
         props.put("bootstrap.servers", "unused:9092");
+        DeadLetter.settings(props, "dead", stackTraceMaxBytes);
         driver = new TopologyTestDriver(App.topology(routes, registry, config, parser), props, WALL_CLOCK);
         for (String topic : List.of("orders", "cancelled", "captured", "dead"))
             outputs.put(topic, driver.createOutputTopic(topic, new StringDeserializer(), new ByteArrayDeserializer()));
@@ -131,37 +136,28 @@ class AppTest {
         assertEquals(value, decoded.get(field).toString());
     }
 
-    private void bad(String source, int offset, String xml, String reason, String target) {
+    private void bad(String source, int offset, String xml, String reason) {
         send(source, offset, xml);
         var record = outcome("dead", offset);
+        // Kafka Streams' own DLQ record (KIP-1034): a copy of the input, stamped with the input's time
         assertEquals(xml, new String(record.value(), UTF_8));
+        assertEquals(INPUT_TIME.toEpochMilli(), record.timestamp());
         var h = record.headers();
-        String prefix = DeadLetter.PREFIX;
-        assertEquals(WALL_CLOCK.toEpochMilli(), record.timestamp());
-        assertEquals(Long.toString(INPUT_TIME.toEpochMilli()), header(h, prefix + "original.timestamp"));
-        // The source record, under graxa's own prefix
-        assertEquals(source, header(h, prefix + "topic"));
-        assertEquals("0", header(h, prefix + "partition"));
-        assertEquals(String.valueOf(offset), header(h, prefix + "offset"));
-        assertEquals(ROUTES.applicationId(), header(h, prefix + "group"));
-        assertNull(h.lastHeader(prefix + "delivery.count"));
-        assertNull(h.lastHeader(prefix + "application.id"));
-        assertEquals(reason, header(h, prefix + "reason"));
-        assertFalse(header(h, prefix + "message").isBlank());
-        // graxa adds only these: no exception class, stack trace, failure time or second message
-        var graxa = new java.util.TreeSet<String>();
-        h.forEach(header -> { if (header.key().startsWith(prefix)) graxa.add(header.key().substring(prefix.length())); });
-        var expected = new java.util.TreeSet<>(java.util.Set.of("topic", "partition", "offset", "group", "message",
-                "original.timestamp", "reason"));
-        if (target != null) expected.add("target.topic");
-        assertEquals(expected, graxa);
-        if (target != null) assertEquals(target, header(h, prefix + "target.topic"));
+        assertEquals(source, DlqRecords.header(h, "topic"));
+        assertEquals("0", DlqRecords.header(h, "partition"));
+        assertEquals(String.valueOf(offset), DlqRecords.header(h, "offset"));
+        assertEquals(ConversionException.class.getName(), DlqRecords.header(h, "exception"));
+        assertEquals(reason, DlqRecords.reason(h));
+        assertFalse(DlqRecords.detail(h).isBlank());
+        assertTrue(DlqRecords.header(h, "stacktrace").startsWith(ConversionException.class.getName() + ": " + reason + ": "));
+        assertTrue(h.lastHeader(DlqRecords.PREFIX + "stacktrace").value().length <= DeadLetter.DEFAULT_STACKTRACE_MAX_BYTES);
+        assertEquals(java.util.Set.of("exception", "message", "offset", "partition", "stacktrace", "topic"), DlqRecords.names(h));
     }
 
     @Test void rejectsInvalidCaseRenameBeforeProcessing() throws Exception {
         var registry = MockSchemaRegistry.getClientForScope(SCOPE);
         registry.register("orders-value", new AvroSchema(V1));
-        var routes = new Routes("app", "dead", true, List.of(
+        var routes = new Routes("app", "dead", List.of(
                 new Routes.Route("events", null, null, null, "@root", List.of(
                         new Routes.Destination("Order", "orders", null, null),
                         new Routes.Destination("Other", "orders", null, Map.of("typo", "ID"))))));
@@ -175,7 +171,7 @@ class AppTest {
     @Test void repeatedParentCannotSilentlyChooseFirstCase() throws Exception {
         start(XmlToAvro::parse);
         bad("events", 0, "<E><Header><Kind>order</Kind></Header><Header><Kind>order</Kind></Header></E>",
-                "SELECTOR_REPEATED", null);
+                "SELECTOR_REPEATED");
     }
 
     @Test void rejectsInvalidUtf8AndConflictingDeclarationsWithoutChangingBytes() throws Exception {
@@ -187,8 +183,8 @@ class AppTest {
             input.pipeInput("key", bytes);
             var dead = outputs.get("dead").readRecord();
             assertArrayEquals(bytes, dead.value());
-            assertEquals("XML_MALFORMED", header(dead.headers(), DeadLetter.PREFIX + "reason"));
-            assertTrue(header(dead.headers(), DeadLetter.PREFIX + "message").contains("UTF-8"));
+            assertEquals("XML_MALFORMED", DlqRecords.reason(dead.headers()));
+            assertTrue(DlqRecords.detail(dead.headers()).contains("UTF-8"));
         }
         good("direct", 2, "\uFEFF<?xml version='1.0' encoding='utf-8'?>" + xml, "orders", "id", "2");
     }
@@ -196,7 +192,7 @@ class AppTest {
     @Test void directRecoversAfterMalformedRecord() throws Exception {
         start(XmlToAvro::parse);
         good("direct", 0, "<E><id>1</id></E>", "orders", "id", "1");
-        bad("direct", 1, "<E>" + "x".repeat(12000), "XML_MALFORMED", "orders");
+        bad("direct", 1, "<E>" + "x".repeat(12000), "XML_MALFORMED");
         good("direct", 2, "<E><id>2</id></E>", "orders", "id", "2");
     }
 
@@ -206,18 +202,18 @@ class AppTest {
                 "orders", "id", "7");
         good("events", 1, "<E><Header><Kind>cancel</Kind></Header><Body><code>C</code></Body></E>",
                 "cancelled", "code", "C");
-        bad("events", 2, "<E><Header><Kind>Order</Kind></Header></E>", "SELECTOR_UNKNOWN", null);
-        bad("events", 3, "<E/>", "SELECTOR_MISSING", null);
-        bad("events", 4, "<E><Header><Kind>order</Kind><Kind>cancel</Kind></Header></E>", "SELECTOR_REPEATED", null);
-        bad("events", 5, "<E><Header><Kind>order</Kind></Header><Body><x>1</x></Body></E>", "FIELD_MISSING", "orders");
-        bad("events", 6, "<E><Header><Kind>cancel</Kind></Header></E>", "RECORD_PATH_NOT_FOUND", "cancelled");
-        bad("events", 7, "<E>", "XML_MALFORMED", null);
+        bad("events", 2, "<E><Header><Kind>Order</Kind></Header></E>", "SELECTOR_UNKNOWN");
+        bad("events", 3, "<E/>", "SELECTOR_MISSING");
+        bad("events", 4, "<E><Header><Kind>order</Kind><Kind>cancel</Kind></Header></E>", "SELECTOR_REPEATED");
+        bad("events", 5, "<E><Header><Kind>order</Kind></Header><Body><x>1</x></Body></E>", "FIELD_MISSING");
+        bad("events", 6, "<E><Header><Kind>cancel</Kind></Header></E>", "RECORD_PATH_NOT_FOUND");
+        bad("events", 7, "<E>", "XML_MALFORMED");
     }
 
     @Test void selectsRootByLocalName() throws Exception {
         start(XmlToAvro::parse);
         good("roots", 0, "<x:Order xmlns:x='urn:test'><x:id>3</x:id></x:Order>", "orders", "id", "3");
-        bad("roots", 1, "<Other><id>3</id></Other>", "SELECTOR_UNKNOWN", null);
+        bad("roots", 1, "<Other><id>3</id></Other>", "SELECTOR_UNKNOWN");
     }
 
     @Test void unexpectedRuntimeFailureDoesNotStopTheNextRecord() throws Exception {
@@ -225,7 +221,7 @@ class AppTest {
             if ("<E/>".equals(xml)) throw new IllegalStateException("bug");
             return XmlToAvro.parse(xml);
         });
-        bad("direct", 0, "<E/>", "VALUE_INVALID", "orders");
+        bad("direct", 0, "<E/>", "VALUE_INVALID");
         good("direct", 1, "<E><id>2</id></E>", "orders", "id", "2");
     }
 
@@ -240,7 +236,7 @@ class AppTest {
     }
 
     @Test void differentUnknownFieldsModesPerCase() throws Exception {
-        var routes = new Routes("app", "dead", true, List.of(
+        var routes = new Routes("app", "dead", List.of(
                 new Routes.Route("events", null, null, null, "@root", List.of(
                         new Routes.Destination("D", "orders", null, null, "drop"),
                         new Routes.Destination("C", "captured", null, null, "capture:extras"),
@@ -252,13 +248,12 @@ class AppTest {
         send("events", 2, xml);
         var record = outcome("dead", 2);
         assertEquals(xml, new String(record.value(), UTF_8));
-        assertEquals("UNKNOWN_FIELDS", header(record.headers(), DeadLetter.PREFIX + "reason"));
-        assertEquals("Unknown fields: @x", header(record.headers(), DeadLetter.PREFIX + "message"));
-        assertEquals("orders", header(record.headers(), DeadLetter.PREFIX + "target.topic"));
+        assertEquals("UNKNOWN_FIELDS", DlqRecords.reason(record.headers()));
+        assertEquals("Unknown fields: @x", DlqRecords.detail(record.headers()));
     }
 
     @Test void invalidCaptureNamesRoute() {
-        var routes = new Routes("app", "dead", true, List.of(
+        var routes = new Routes("app", "dead", List.of(
                 new Routes.Route("events", "orders", null, null, null, null, "capture:id")));
         var error = assertThrows(IllegalArgumentException.class, () -> start(XmlToAvro::parse, routes));
         assertTrue(error.getMessage().contains("events -> orders"));
@@ -295,7 +290,6 @@ class AppTest {
         var file = Files.writeString(dir.resolve("routes.yaml"), """
                 applicationId: app
                 dlqTopic: dead
-                dlqCopyRecord: true
                 routes:
                   - from: events
                     select: /type
@@ -327,9 +321,9 @@ class AppTest {
         good("events", 4, "<ShipmentEvent type='TRANSPORT.ARRI.PLN' id='10'/>", "orders", "id", "10");
         good("events", 5, "<ShipmentEvent type='TRANSPORT.ARRI.PLNX' uid='fallback'/>", "cancelled", "code", "fallback");
         good("events", 6, "<ShipmentEvent uid='element'><type>other</type></ShipmentEvent>", "cancelled", "code", "element");
-        bad("events", 7, "<ShipmentEvent uid='missing'/>", "SELECTOR_MISSING", null);
-        bad("events", 8, "<ShipmentEvent><type>a</type><type>b</type></ShipmentEvent>", "SELECTOR_REPEATED", null);
-        bad("events", 9, "<ShipmentEvent type='TRANSPORT.DEPA.ACT'><vessel imo='7' x='1'/></ShipmentEvent>", "UNKNOWN_FIELDS", "orders");
+        bad("events", 7, "<ShipmentEvent uid='missing'/>", "SELECTOR_MISSING");
+        bad("events", 8, "<ShipmentEvent><type>a</type><type>b</type></ShipmentEvent>", "SELECTOR_REPEATED");
+        bad("events", 9, "<ShipmentEvent type='TRANSPORT.DEPA.ACT'><vessel imo='7' x='1'/></ShipmentEvent>", "UNKNOWN_FIELDS");
     }
 
     @Test void productionDefaultsAndLocalOverride() {
@@ -365,49 +359,131 @@ class AppTest {
                 configured = true;
             }
         };
-        var routes = new Routes("app", "dead", true, List.of(ROUTES.routes().getFirst()));
+        var routes = new Routes("app", "dead", List.of(ROUTES.routes().getFirst()));
         App.topology(routes, registry, Map.of("schema.registry.url", "mock://" + SCOPE,
                 "auto.register.schemas", true, "use.latest.version", true), XmlToAvro::parse, serde);
         assertTrue(serde.configured);
         serde.close();
     }
 
-    @Test void dlqLimitMustCoverProducerRequests() {
-        int limit = App.producerMaxRequestSize();
-        App.checkDlqLimit("dead", limit, limit, true);
-        var error = assertThrows(IllegalStateException.class,
-                () -> App.checkDlqLimit("dead", limit - 1, limit, true));
-        assertTrue(error.getMessage().contains("dead max.message.bytes"));
+    @Test void aCaughtStackOverflowIsDeadLetteredWithABoundedStackTrace() throws Exception {
+        start(xml -> "<E/>".equals(xml) ? recurse(0) : XmlToAvro.parse(xml));
+        bad("direct", 0, "<E/>", "VALUE_INVALID");   // bad() checks the stack trace's bound
+        good("direct", 1, "<E><id>2</id></E>", "orders", "id", "2");
     }
 
-    @Test void aDlqOfHeadersOnlyNeedsRoomForTheLargestHeaders() {
-        int need = DeadLetter.HEADER_ONLY_MAX;
-        App.checkDlqLimit("dead", need, need, false);   // a small DLQ is enough
-        assertTrue(assertThrows(IllegalStateException.class, () -> App.checkDlqLimit("dead", need - 1, 1 << 20, false))
-                .getMessage().contains("dead max.message.bytes " + (need - 1)));
-        assertTrue(assertThrows(IllegalStateException.class, () -> App.checkDlqLimit("dead", 1 << 20, need - 1, false))
-                .getMessage().contains("max.request.size " + (need - 1)));
-        // The bound holds for the record Kafka actually writes: one batch, every header at its longest.
-        var headers = DeadLetter.largestHeaders().toArray();
-        int written = org.apache.kafka.common.record.internal.MemoryRecords.withRecords(
-                org.apache.kafka.common.compress.Compression.NONE,
-                new org.apache.kafka.common.record.internal.SimpleRecord(Long.MAX_VALUE, (byte[]) null, (byte[]) null, headers)).sizeInBytes();
-        assertTrue(written <= need, written + " > " + need);
+    private static XmlToAvro.Document recurse(int depth) { return recurse(depth + 1); }
+
+    @Test void anInputsOwnDlqHeadersAreKeptAndTheNewOnesAppended() throws Exception {
+        start(XmlToAvro::parse);
+        var input = driver.createInputTopic("direct", new StringSerializer(), new StringSerializer());
+        var headers = new RecordHeaders().add(DlqRecords.PREFIX + "topic", "older".getBytes(UTF_8));
+        input.pipeInput(new TestRecord<>("k", "<broken", headers, INPUT_TIME));
+        var topics = new ArrayList<String>();
+        outputs.get("dead").readRecord().headers().headers(DlqRecords.PREFIX + "topic").forEach(h -> topics.add(new String(h.value(), UTF_8)));
+        assertEquals(List.of("older", "direct"), topics, "Kafka Streams appends; the DLQ Manager then blocks the re-drive");
     }
 
-    @Test void byDefaultADlqRecordCarriesOnlyTheDlqHeaders() throws Exception {
-        start(XmlToAvro::parse, new Routes("app", "dead", null, ROUTES.routes()));
+    @Test void stackTraceIsCutAtAUtf8BoundaryAndTheRestOfTheRecordIsKept() {
+        String trace = "x" + "\u00e9".repeat(2000);
+        var h = new RecordHeaders().add(DeadLetter.STACKTRACE, "input".getBytes(UTF_8)).add("a", "1".getBytes(UTF_8))
+                .add("a", "2".getBytes(UTF_8)).add(DeadLetter.STACKTRACE, trace.getBytes(UTF_8))
+                .add("__streams.errors.topic", "t".getBytes(UTF_8));
+        var record = new org.apache.kafka.clients.producer.ProducerRecord<>("dead", 3, 42L, "k".getBytes(UTF_8), "v".getBytes(UTF_8), h);
+        var cutRecord = DeadLetter.limitStackTrace(record, 101);
+        assertEquals(List.of("dead", 3, 42L, "k", "v"), List.of(cutRecord.topic(), cutRecord.partition(), cutRecord.timestamp(),
+                new String(cutRecord.key(), UTF_8), new String(cutRecord.value(), UTF_8)));
+        var all = cutRecord.headers().toArray();
+        assertEquals(List.of(DeadLetter.STACKTRACE + "=input", "a=1", "a=2", "__streams.errors.topic=t"),
+                java.util.Arrays.stream(all).filter(x -> x != all[3]).map(x -> x.key() + "=" + new String(x.value(), UTF_8)).toList(),
+                "order, duplicates and the input's same-name header kept");
+        byte[] cut = all[3].value();
+        assertTrue(cut.length <= 101, String.valueOf(cut.length));
+        String text = new String(cut, UTF_8);
+        assertArrayEquals(cut, text.getBytes(UTF_8), "no split character");
+        assertTrue(text.startsWith("x\u00e9") && text.endsWith("\n... (truncated)"), text);
+        for (int max : new int[]{0, trace.getBytes(UTF_8).length})   // no limit, or already short enough
+            assertSame(record, DeadLetter.limitStackTrace(record, max));
+        assertArrayEquals(DeadLetter.TRUNCATED, DeadLetter.truncate(trace.getBytes(UTF_8), DeadLetter.TRUNCATED.length),
+                "the marker alone when it fits exactly");
+        assertEquals(5, DeadLetter.truncate(trace.getBytes(UTF_8), 6).length, "too small for the marker: cut only");
+    }
+
+    @Test void theConfiguredStackTraceLimitReachesTheDlqRecord() throws Exception {
+        start(XmlToAvro::parse, ROUTES, 256);
         send("direct", 0, "<broken");
-        var record = outputs.get("dead").readRecord();
-        outputs.forEach((name, output) -> assertTrue(output.isEmpty(), name));
-        assertNull(record.key(), "the input key is cleared");
-        assertNull(record.value());
-        assertEquals(WALL_CLOCK.toEpochMilli(), record.timestamp());
-        assertNull(record.headers().lastHeader("source"), "no input header");
-        assertTrue(java.util.Arrays.stream(record.headers().toArray()).allMatch(h -> h.key().startsWith(DeadLetter.PREFIX)));
-        assertEquals("direct", header(record.headers(), DeadLetter.PREFIX + "topic"));
-        assertEquals("0", header(record.headers(), DeadLetter.PREFIX + "offset"));
-        assertEquals("XML_MALFORMED", header(record.headers(), DeadLetter.PREFIX + "reason"));
-        assertEquals(Long.toString(INPUT_TIME.toEpochMilli()), header(record.headers(), DeadLetter.PREFIX + "original.timestamp"));
+        byte[] trace = outcome("dead", 0).headers().lastHeader(DeadLetter.STACKTRACE).value();
+        assertTrue(trace.length <= 256 && new String(trace, UTF_8).endsWith("(truncated)"), String.valueOf(trace.length));
+    }
+
+    @Test void stackTraceLimitDefaultsTo2048AndRejectsNegativeValues() {
+        assertEquals(2048, DeadLetter.stackTraceMaxBytes(null));
+        assertEquals(2048, DeadLetter.stackTraceMaxBytes(" "));
+        assertEquals(0, DeadLetter.stackTraceMaxBytes("0"));
+        assertEquals(500, DeadLetter.stackTraceMaxBytes(" 500 "));
+        for (String bad : List.of("-1", "2k"))
+            assertThrows(org.apache.kafka.common.config.ConfigException.class, () -> DeadLetter.stackTraceMaxBytes(bad), bad);
+    }
+
+    @Test void bothHandlersRefuseToRunWithoutADlqTopic() {
+        for (Map<String, ?> configs : List.of(Map.<String, Object>of(), Map.of(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, " "))) {
+            assertThrows(org.apache.kafka.common.config.ConfigException.class, () -> new DeadLetter.Processing().configure(configs));
+            assertThrows(org.apache.kafka.common.config.ConfigException.class, () -> new DeadLetter.Production().configure(configs));
+        }
+    }
+
+    @Test void aDlqRecordThatCannotBeSentFailsWithoutASecondDlqRecord() {
+        var guard = new DeadLetter.Production();
+        guard.configure(Map.of(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, "dead"));
+        var context = context();
+        var tooLarge = new org.apache.kafka.common.errors.RecordTooLargeException("too large");
+        var dlq = guard.handleError(context, new org.apache.kafka.clients.producer.ProducerRecord<>("dead", new byte[1], new byte[1]), tooLarge);
+        assertEquals(org.apache.kafka.streams.errors.ProductionExceptionHandler.Result.FAIL, dlq.result());
+        assertTrue(dlq.deadLetterQueueRecords().isEmpty());
+        // Anything else is Streams' default: an output gets its DLQ record, a retriable error is retried.
+        var output = guard.handleError(context, new org.apache.kafka.clients.producer.ProducerRecord<>("orders", new byte[1], new byte[1]), tooLarge);
+        assertEquals(org.apache.kafka.streams.errors.ProductionExceptionHandler.Result.FAIL, output.result());
+        assertEquals(List.of("dead"), output.deadLetterQueueRecords().stream().map(org.apache.kafka.clients.producer.ProducerRecord::topic).toList());
+        var retry = guard.handleError(context, new org.apache.kafka.clients.producer.ProducerRecord<>("dead", new byte[1], new byte[1]),
+                new org.apache.kafka.common.errors.TimeoutException("later"));
+        assertEquals(org.apache.kafka.streams.errors.ProductionExceptionHandler.Result.RETRY, retry.result());
+    }
+
+    @Test void onlyAConversionErrorIsDeadLettered() {
+        var handler = new DeadLetter.Processing();
+        handler.configure(Map.of(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, "dead"));
+        var record = new org.apache.kafka.streams.processor.api.Record<>("k", "v", 0L);
+        var dead = handler.handleError(context(), record, new ConversionException(ConversionException.Reason.FIELD_MISSING, "f"));
+        assertEquals(org.apache.kafka.streams.errors.ProcessingExceptionHandler.Result.RESUME, dead.result());
+        assertEquals(1, dead.deadLetterQueueRecords().size());
+        var fatal = handler.handleError(context(), record, new IllegalStateException("registry down"));
+        assertEquals(org.apache.kafka.streams.errors.ProcessingExceptionHandler.Result.FAIL, fatal.result());
+        assertTrue(fatal.deadLetterQueueRecords().isEmpty());
+    }
+
+    @Test void clientSettingsCannotReplaceTheDlqHandlers() {
+        var p = App.settings("dead", Map.of("bootstrap.servers", "b:9092",
+                StreamsConfig.PROCESSING_EXCEPTION_HANDLER_CLASS_CONFIG, "x.Other",
+                StreamsConfig.PRODUCTION_EXCEPTION_HANDLER_CLASS_CONFIG, "x.Other",
+                StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, "elsewhere"), "app", null, 1179648, -1, null);
+        assertEquals(DeadLetter.Processing.class, p.get(StreamsConfig.PROCESSING_EXCEPTION_HANDLER_CLASS_CONFIG));
+        assertEquals(DeadLetter.Production.class, p.get(StreamsConfig.PRODUCTION_EXCEPTION_HANDLER_CLASS_CONFIG));
+        assertEquals("dead", p.get(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG));
+        assertEquals(2048, p.get(DeadLetter.STACKTRACE_MAX_BYTES));
+        assertEquals("b:9092", p.get("bootstrap.servers"));
+    }
+
+    private static org.apache.kafka.streams.errors.ErrorHandlerContext context() {
+        return new org.apache.kafka.streams.errors.ErrorHandlerContext() {
+            public String topic() { return "direct"; }
+            public int partition() { return 0; }
+            public long offset() { return 3; }
+            public Headers headers() { return new RecordHeaders(); }
+            public String processorNodeId() { return "convert"; }
+            public org.apache.kafka.streams.processor.TaskId taskId() { return new org.apache.kafka.streams.processor.TaskId(0, 0); }
+            public long timestamp() { return 1; }
+            public byte[] sourceRawKey() { return "k".getBytes(UTF_8); }
+            public byte[] sourceRawValue() { return "<x/>".getBytes(UTF_8); }
+        };
     }
 }
