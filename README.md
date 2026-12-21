@@ -6,7 +6,7 @@ Graxa has three parts:
 
 | Component | What it does |
 |---|---|
-| [**graxa-convert**](graxa-convert/README.md) | A stateless Kafka Streams app. Reads XML from input topics and writes Avro to output topics, using the latest schema of each output subject as the contract. Routes by message content (first match wins), runs exactly-once, and sends anything it cannot convert to a DLQ as share groups do: a record of headers only naming the input record (or, with `dlqCopyRecord: true`, a copy of its key, value and producer headers), all under `__graxa.errors.*`: its source, the error (with the field path, when known) in `__graxa.errors.message`, and a stable reason code in `__graxa.errors.reason`. Includes offline tools to suggest a schema from samples or an XSD, validate routes and dry-run samples. |
+| [**graxa-convert**](graxa-convert/README.md) | A stateless Kafka Streams app. Reads XML from input topics and writes Avro to output topics, using the latest schema of each output subject as the contract. Routes by message content (first match wins), runs exactly-once, and sends anything it cannot convert to Kafka Streams' own DLQ (KIP-1034): a copy of the input record with `__streams.errors.*` headers naming its source, and the error in `__streams.errors.message`, a stable reason code then the field path, when known. Includes offline tools to suggest a schema from samples or an XSD, validate routes and dry-run samples. |
 | [**graxa-smt**](graxa-smt/README.md) | A Kafka Connect transform (SMT) with the same conversion core: XML to a `Struct` typed by an XSD, or to schemaless JSON, inside any source or sink connector. Failures follow Connect's `errors.*` settings; on a sink with a dead letter queue topic and its context headers enabled, they land in Connect's DLQ, which graxa-dlq also browses and re-drives. |
 | [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app and a command line (`graxa-dlq.sh`) to browse dead-letter topics, filter by reason, source and time, archive messages and re-drive the original bytes to approved topics, with an audit trail of who did what. Reads each record's writer from its headers: graxa-convert's, share group (Queues for Kafka), Kafka Connect and Kafka Streams DLQs, in one topic or several, and any other DLQ that names the source topic, partition and offset in headers. |
 
@@ -91,7 +91,7 @@ The payments route is shortened here: the full rename list is in
 
 Field mapping comes from the Avro schema itself (same names, or `rename`), including nested
 records, arrays, maps, enums, nullable unions, exact decimals, dates, times, UUIDs and timestamps. Anything that does not
-fit goes to `graxa.dlq` (a record naming the input, or with `dlqCopyRecord: true` a copy) with a reason such as `FIELD_MISSING`, `VALUE_INVALID` or
+fit goes to `graxa.dlq` (a copy of the input, through Kafka Streams' own DLQ) with a reason such as `FIELD_MISSING`, `VALUE_INVALID` or
 `SELECTOR_UNKNOWN`. Every setting is in [graxa-convert/CONFIG.md](graxa-convert/CONFIG.md),
 and eight tested configurations are in [WORKED-EXAMPLES.md](graxa-convert/WORKED-EXAMPLES.md).
 
@@ -232,8 +232,9 @@ queues-for-kafka/ the Queues for Kafka demo (share group DLQ and the Gx DLQ Mana
 ```
 
 Build and run the unit tests: `./gradlew test` (JDK 21). `./gradlew check` also runs graxa-smt's
-Schema Registry tests, and `-PbrokerTest=true` the DLQ Manager's broker tests (share groups, the
-shared transactional ID, timestamp-tolerance, and graxa-convert's real jar with its DLQ), all
+Schema Registry tests, and `-PbrokerTest=true` the broker tests (graxa-convert's DLQ under exactly-once and an oversized
+DLQ record; the DLQ Manager's share groups, shared transactional ID, timestamp-tolerance, and
+graxa-convert's real jar with its DLQ), all
 against the Compose broker and Schema Registry (`docker compose up -d broker schema-registry`).
 The share group test finalizes `share.version=2` on that broker.
 

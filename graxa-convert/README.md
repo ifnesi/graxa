@@ -2,8 +2,8 @@
 
 graxa-convert reads XML from Kafka topics and writes Avro records, converted **by the
 Avro schema** registered in Schema Registry. Each input record produces exactly one
-Avro record on the selected topic, or a record on the dead-letter queue (DLQ) with headers
-that name the input record and say why (with `dlqCopyRecord: true`, also the original XML). Routes, content-based splits, renames and the unknown-field
+Avro record on the selected topic, or a copy of it on Kafka Streams' dead-letter queue (DLQ)
+with headers that name the input record and say why. Routes, content-based splits, renames and the unknown-field
 policy live in one YAML file; no code is needed for a new XML format.
 
 | I want to… | Read |
@@ -25,11 +25,11 @@ policy live in one YAML file; no code is needed for a new XML format.
 The transformation needs no joins, windows or state, so a plain Kafka Streams app
 handles it: one container, no extra stream processing cluster.
 
-![How graxa-convert, a Kafka Streams app, handles one XML record: each check either passes it on or sends a record naming the input to the DLQ topic with a reason code; a record that passes every check becomes one Avro record on the destination topic](../docs/convert-flow.svg)
+![How graxa-convert, a Kafka Streams app, handles one XML record: each check either passes it on or sends a copy of the input to the DLQ topic with a reason code; a record that passes every check becomes one Avro record on the destination topic](../docs/convert-flow.svg)
 
 Routing runs before conversion. The first matching case wins, even if its conversion
-fails. A data error writes a DLQ record of [diagnostic headers](#dead-letter-queue) that
-point to the input record (with `dlqCopyRecord: true`, also its key, XML and producer headers); each reason, its cause and its fix are in
+fails. A data error writes a copy of the input to the DLQ, with [diagnostic headers](#dead-letter-queue)
+that point to the input record; each reason, its cause and its fix are in
 [CONFIG.md · DLQ reasons](CONFIG.md#dlq-reasons). Setup failures (an invalid routes file, a
 missing schema or topic) never reach the DLQ: the app stops and needs operator action
 ([other outcomes](CONFIG.md#other-outcomes)).
@@ -41,8 +41,9 @@ missing schema or topic) never reach the DLQ: the app stops and needs operator a
   `use.latest.version=false`, the serializer looks up the exact writer schema used for
   conversion. **Restart to adopt a new version**, even if only the schema changed. Keep the
   previous version registered during rollout.
-- Failures log the source coordinates, the destination if known and the reason code at WARN.
-  Exception messages may contain input details. JVM errors still propagate.
+- Kafka Streams logs each failure at WARN with the source coordinates and the exception, whose
+  message starts with the reason code. Exception messages may contain input details. Other
+  errors stop the app.
 - **Exactly-once** (`processing.guarantee=exactly_once_v2`): each input message produces
   one committed output (or DLQ) message. Consumers must use `isolation.level=read_committed`.
 - Stateless: no state stores, no internal topics. Restart the app to pick up a changed
@@ -118,8 +119,8 @@ primitive types, and the logical types `decimal` (exact, never rounded), `date`,
 `time-millis`/`-micros`, `uuid`, `timestamp-millis`/`-micros` and
 `local-timestamp-millis`/`-micros`. Missing fields take their Avro default, or null when
 nullable. Rules and errors per type: [XML to Avro types](CONFIG.md#xml-to-avro-types).
-Send UTF-8 XML (a UTF-8 BOM is fine): other encodings go to the DLQ as `XML_MALFORMED` (with
-`dlqCopyRecord: true`, the original bytes kept).
+Send UTF-8 XML (a UTF-8 BOM is fine): other encodings go to the DLQ as `XML_MALFORMED`, the
+original bytes kept.
 
 To isolate or scale one route separately, run the same image a second time with its own
 routes file and its own `applicationId`.
@@ -181,75 +182,72 @@ rollout) is [CONFIG.md · Writing or updating a config](CONFIG.md#writing-or-upd
 
 ## Dead-letter queue
 
-A message that can't be converted gets a record on `dlqTopic`. Like a share group's
-dead-letter queue (Queues for Kafka, KIP-1191), it holds by default **only headers**: no key,
-no value, none of the producer's headers. The headers name the input record (topic,
-partition, offset), which stays the one copy of the data. Set `dlqCopyRecord: true` in
-`routes.yaml` to also copy the message as it arrived: same key (byte for byte, whatever its
-encoding), same XML value, same producer headers except any reserved DLQ headers (below).
-
-Every header graxa adds is under its own prefix, `__graxa.errors.*`, as a share group's broker uses
-`__dlq.errors.*`, Kafka Connect `__connect.errors.*` and Kafka Streams' own DLQ (KIP-1034)
-`__streams.errors.*`, so a DLQ tool can tell the writers
-apart, even in one topic:
+A message that can't be converted goes to `dlqTopic` through Kafka Streams' own dead-letter
+queue (KIP-1034): the app sets
+`errors.dead.letter.queue.topic.name` and its exception handlers, and writes nothing of its own.
+Each DLQ record is a **copy** of the message as it arrived: same key and value (byte for byte),
+same producer headers, same timestamp. Kafka Streams adds six headers, under the prefix
+`__streams.errors.`, so a DLQ tool can tell its records from a share group's (`__dlq.errors.*`)
+or Kafka Connect's (`__connect.errors.*`), even in one topic:
 
 | Header | Example | Meaning |
 |---|---|---|
-| `__graxa.errors.topic` | `logistics.shipment-events.xml` | topic the message came from |
-| `__graxa.errors.partition` | `0` | its partition |
-| `__graxa.errors.offset` | `1532` | its offset: the exact source record |
-| `__graxa.errors.group` | `graxa-convert` | consumer group that failed it: the `applicationId` |
-| `__graxa.errors.message` | `ShipmentEvent.shipmentId: missing (element/attribute 'shipmentId')` | what's wrong, with the field path (up to 1,024 UTF-8 bytes) |
-| `__graxa.errors.target.topic` | `logistics.shipment-departures` | selected destination, omitted before selection |
-| `__graxa.errors.reason` | `FIELD_MISSING` | stable failure code ([all reasons](CONFIG.md#dlq-reasons)) |
-| `__graxa.errors.original.timestamp` | `1797322364123` | input record timestamp (epoch milliseconds) |
+| `__streams.errors.topic` | `logistics.shipment-events.xml` | topic the message came from |
+| `__streams.errors.partition` | `0` | its partition |
+| `__streams.errors.offset` | `1532` | its offset: the exact source record |
+| `__streams.errors.exception` | `io.graxa.convert.ConversionException` | the exception's class |
+| `__streams.errors.message` | `FIELD_MISSING: ShipmentEvent.shipmentId: missing (element/attribute 'shipmentId')` | the [reason code](CONFIG.md#dlq-reasons), `: `, then what's wrong, with the field path |
+| `__streams.errors.stacktrace` | `io.graxa.convert.ConversionException: FIELD_MISSING: ...` | the stack trace, cut at `GRAXA_DLQ_STACKTRACE_MAX_BYTES` (default 2048; `0`: no limit) |
 
-With the copy on, the app leaves out the input's reserved DLQ headers (`__graxa.errors.*`,
-`__dlq.errors.*`, `__connect.errors.*`, `__streams.errors.*`) whenever it writes a record to the DLQ, but a replayed
-message that now converts **keeps** any old error headers in its Avro output: remove them when
-you re-send a fixed message (graxa-dlq does). Raw invalid values in messages show at most 100 characters followed by an
-ellipsis when shortened; the message header allows 1,024 bytes and `__graxa.errors.group` 512.
+The reason is the code before the first `: ` of the message, from a `ConversionException` only.
+Raw invalid values in messages show at most 100 characters followed by an ellipsis when
+shortened. Kafka Streams appends its headers and keeps the input's own: a message that was
+already a DLQ record, re-sent as it was, has two sets, and graxa-dlq can't re-drive the new DLQ
+record (**Unknown source**: two `topic` headers). graxa-dlq's own re-drives remove every DLQ
+header, so a re-driven message that fails again has one set.
 
-The DLQ value is empty or the original XML, so the topic has no schema: one DLQ for all
-routes, told apart by `__graxa.errors.topic`. The DLQ record timestamp is the processing
-wall-clock time at failure. Without the copy, a DLQ record is only useful while its input
-record exists: keep the **input topics'** retention at least as long as the time you need to
-look at and re-drive failures. With the copy, give the DLQ that retention instead and restrict
-who may read it: it holds raw input.
+Only conversion errors go to the DLQ; an unexpected exception while converting counts as
+`VALUE_INVALID` ([DLQ reasons](CONFIG.md#dlq-reasons)). Anything else, such as an
+`OutOfMemoryError` or a failed send, stops the app with the input uncommitted, so it is read
+again after the fix. Kafka Streams logs each DLQ
+record at WARN with the source coordinates and the exception. Exception messages may contain
+input details.
+
+Under exactly-once, a DLQ record and the input's offset commit in one transaction, like a
+converted record. The DLQ value is the original XML, so the topic has no schema: one DLQ for
+all routes, told apart by `__streams.errors.topic`. It holds raw input: give it the retention
+you need to look at and re-drive failures, and restrict who may read it.
 
 ### Size limits
 
 The app never shortens the XML or other producer headers. For inputs up to 1 MiB including
 key and headers, the producer defaults to `max.request.size=1179648` bytes (128 KiB extra
 for DLQ headers and framing). Set `GRAXA_PRODUCER_MAX_REQUEST_SIZE` in bytes to change it.
+That headroom is guidance, not a guarantee: only the stack trace is capped, and
+`__streams.errors.message` holds the whole error text, so both limits must fit the largest
+input plus its diagnostic headers and framing.
 
-- **The DLQ topic's** `max.message.bytes` must be at least `max.request.size` with
-  `dlqCopyRecord: true`. Without the copy, the DLQ topic and `max.request.size` need only room
-  for the largest record of headers only (under 3 KiB; the startup error gives the exact
-  number). Startup reads it (DescribeConfigs) and stops if it is too small. Offline validation
-  skips this check.
+- **The DLQ topic's** `max.message.bytes` must be at least `max.request.size`. A DLQ record
+  the broker refuses stops the app with the input uncommitted: it fails again at each restart
+  until the limit is raised. Startup does not check it.
 - **Each converted record** is checked against its destination before it is sent: the lower
   of `max.request.size` and the output topic's `max.message.bytes`, read at startup with
   DescribeConfigs. A record over the limit goes to the DLQ as `OUTPUT_TOO_LARGE`. Without that permission the app logs a warning and uses
   `max.request.size`, so a record that fits that but not a lower topic limit fails the
   send and stops the app.
-- **An input larger than** `max.request.size`, with `dlqCopyRecord: true`, cannot even be
-  written to the DLQ: the app then stops rather than lose it, so raise the limit before
-  allowing bigger inputs. Without the copy, its DLQ record holds only headers.
+- **An input larger than** `max.request.size` cannot be copied to the DLQ: the app stops
+  rather than lose it, so raise the limit before allowing bigger inputs.
 
 <a id="impact-on-dlq-manager"></a>
 
 ### Re-drive with graxa-dlq
 
 Fix the cause first. [graxa-dlq](../graxa-dlq/README.md) lets you select committed DLQ
-records and re-send their unchanged key and value to the input topic. For a record of headers
-only, it reads the input record at `__graxa.errors.topic/partition/offset` and re-sends that,
-so its principal needs Read on the input topics too; once retention has removed the input,
-the DLQ record can only be archived. It removes the old
-error headers and adds none; the audit topic records each re-drive, and History shows the latest
-action per DLQ record. If the XML
-itself needs correcting, the producer must send a corrected message. To enable re-drive, list
-the XML input topics in its `dlqs[].allowed-targets` and give its principal Write on them.
+records and re-send their unchanged key and value to the input topic. It removes the error
+headers and adds none; the audit topic records each re-drive, and History shows the latest
+action per DLQ record. If the XML itself needs correcting, the producer must send a corrected
+message. To enable re-drive, list the XML input topics in its `dlqs[].allowed-targets` and
+give its principal Write on them.
 
 ## Connecting and settings
 
@@ -265,7 +263,8 @@ for SASL/PLAIN, SCRAM, OAuth, mTLS and Confluent Cloud: [docs/connecting.md](../
 | `GRAXA_ROUTES_FILE` | `/config/routes.yaml` | The routes file |
 | `GRAXA_STATE_FILE` | `/tmp/graxa-state` | The Kafka Streams state the [health checks](#health-checks) read. The image's entrypoint and the supplied probes (Compose, Kustomize, Helm) use the default path: change it only for several apps on one host, and change those to match |
 | `GRAXA_PROCESSING_GUARANTEE` | `exactly_once_v2` | `at_least_once` for principals without transactional ACLs (local tests) |
-| `GRAXA_PRODUCER_MAX_REQUEST_SIZE` | `1179648` | Producer limit in bytes; with `dlqCopyRecord: true` the DLQ topic's `max.message.bytes` must be at least this ([size limits](#size-limits)) |
+| `GRAXA_PRODUCER_MAX_REQUEST_SIZE` | `1179648` | Producer limit in bytes; the DLQ topic's `max.message.bytes` must be at least this ([size limits](#size-limits)) |
+| `GRAXA_DLQ_STACKTRACE_MAX_BYTES` | `2048` | Longest `__streams.errors.stacktrace` header in bytes, cut at a UTF-8 boundary; `0`: no limit |
 | `GRAXA_REPLICATION_FACTOR` | `-1` (broker default) | Kafka Streams `replication.factor`; the app creates no internal topics today |
 | `GRAXA_KAFKA_NUM_STREAM_THREADS` | `1` | Kafka Streams `num.stream.threads`, like any `GRAXA_KAFKA_*` setting ([scaling](#scaling)) |
 | `JAVA_OPTS` | | JVM options, e.g. memory or the OAuth allowed URLs |
@@ -288,7 +287,6 @@ literal topic names (the `from` and `to` topics of the routes):
 |---|---|
 | Each input topic | Read, Describe |
 | Each output topic and the DLQ | Write, Describe |
-| The DLQ | DescribeConfigs (startup size check) |
 | Each output topic | DescribeConfigs (recommended: its size limit; otherwise `max.request.size` is assumed) |
 | Consumer group `<applicationId>` | Read |
 | Transactional ID prefix `<applicationId>` | Write, Describe (`exactly_once_v2`) |
@@ -358,7 +356,7 @@ shows the shape). Then:
 
 The startup, readiness and liveness probes read `/tmp/graxa-state`, updated on each Kafka
 Streams state change. Only `RUNNING` and `REBALANCING` pass. Allow a few minutes at startup
-for schema lookups, the DLQ check and Streams initialization.
+for schema lookups, the DLQ topic check and Streams initialization.
 
 ## Files
 
@@ -372,7 +370,7 @@ graxa-convert/
   scripts/              run-app.sh (local run), suggest-schema.sh, validate-routes.sh, dry-run.sh
   src/main/java/io/graxa/convert/
                         App (topology), Routes (config), Routing (cases), XmlToAvro (converter),
-                        DeadLetter (DLQ headers), SuggestSchema (+ SchemaInference, XsdModel),
+                        DeadLetter (DLQ handlers), SuggestSchema (+ SchemaInference, XsdModel),
                         ValidateRoutes, DryRun
   src/test/             unit, topology and end-to-end tests over ../examples
 ../examples/            realistic routes, schemas, XSDs and samples (logistics, payments)

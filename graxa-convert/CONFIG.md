@@ -33,8 +33,8 @@ startup error, and the offline tools. For an overview of the converter start wit
 | Rename | A mapping from an Avro field name to the XML name to read. |
 | Unknown fields | XML attributes or element values inside the selected record that conversion did not consume. |
 | `extras` | A conventional name for the optional map that captures unknown paths and string values. |
-| DLQ | The dead-letter queue. A Kafka topic with a record for each message that failed routing or conversion: headers naming the input record, or with `dlqCopyRecord: true` also its key, XML and headers. |
-| Reason code | A stable label in the `__graxa.errors.reason` header that explains a DLQ result. |
+| DLQ | The dead-letter queue. A Kafka topic with a copy of each message that failed routing or conversion: its key, XML and headers, plus Kafka Streams' headers naming the input record and the error. |
+| Reason code | A stable label that starts the `__streams.errors.message` header and explains a DLQ result. |
 
 ## How one message travels
 
@@ -44,8 +44,7 @@ startup error, and the offline tools. For an overview of the converter start wit
 3. **Build the record.** Follow `recordPath`, then read the fields in the selected
    Avro schema. Apply renames, types and defaults. Check for unused XML values,
    then compute the [Kafka key](#kafka-key) if the route takes it from the XML.
-4. **Write once.** Send the Avro record to the chosen topic, or a DLQ record (headers
-   naming the input record; with `dlqCopyRecord: true` also its key, XML and headers). Without a `key` setting the output key is the input
+4. **Write once.** Send the Avro record to the chosen topic, or a copy of the input to the DLQ. Without a `key` setting the output key is the input
    key, byte for byte.
 
 **Unknown fields are about content inside an already routed message.** They have
@@ -86,7 +85,6 @@ The [startup checks](#startup-checks) give the corresponding error text.
 |---|---|---|---|
 | `applicationId` | Nonblank string. Kafka Streams application and consumer group ID. | Required once | `shipment-check` |
 | `dlqTopic` | Nonblank string naming a separate topic | Required once | `xml-dead` |
-| `dlqCopyRecord` | Boolean. `false`: a DLQ record holds only the [DLQ headers](README.md#dead-letter-queue), as a share group's DLQ does by default (KIP-1191). `true`: it also copies the input key, XML and headers. | Default `false` | `true` |
 | `routes` | Nonempty list of direct or conditional routes | Required once | Example 1 |
 | `from` | Nonblank input topic string, unique across routes | Required per route | `shipments-xml` |
 | `to` | Nonblank destination topic string | Required per direct route or case | `shipments` |
@@ -185,8 +183,7 @@ every event of one shipment lands in the same output partition
   `KEY_MISSING`, a repeated value or parent `KEY_REPEATED`, an element with children
   `SHAPE_INVALID`.
 - A key list cannot contain `input`. A key value is not consumed: it still counts as unknown if the schema has no field for it.
-- With `dlqCopyRecord: true` the DLQ keeps the **input** key, so a re-drive sends exactly what
-  the producer sent. Without it the DLQ record has no key, and a re-drive reads the input record.
+- The DLQ keeps the **input** key, so a re-drive sends exactly what the producer sent.
 - Ordering per output key holds only for records from the same input partition. If the
   producer's key and the XML key disagree, two input partitions can interleave events of
   one output key.
@@ -305,13 +302,11 @@ the same property. Avoid that ambiguity when designing scalar fields.
 
 ## DLQ reasons
 
-A message that fails goes to the DLQ (as a reference to the input record, or a copy with
-`dlqCopyRecord: true`), with its reason in
-`__graxa.errors.reason` and the field path in `__graxa.errors.message`
+A message that fails goes to the DLQ as a copy, with `__streams.errors.message` holding its
+reason, `: ` and the field path, for example `FIELD_MISSING: ShipmentEvent.shipmentId: missing`
 ([all DLQ headers](README.md#dead-letter-queue)). In the Gx DLQ Manager, open **Messages**,
 pick the **DLQ topic**, filter **Reason** by the code below and open a row to see the error,
-the original XML and its headers (read from the input topic when the DLQ record holds only headers). `__graxa.errors.target.topic` shows the chosen
-destination when routing got that far.
+the original XML and its headers.
 
 | Reason | Cause | Fix before re-drive | Worked example |
 |---|---|---|---|
@@ -326,10 +321,10 @@ destination when routing got that far.
 | `KEY_MISSING` | A [`key`](#kafka-key) value is absent or blank | Point `key` at a value every message has, or fix the producer. | [8](WORKED-EXAMPLES.md#8-kafka-key-from-the-xml), `missing.xml` |
 | `KEY_REPEATED` | A `key` value or one of its parents repeats | Point `key` at one unambiguous value. | [8](WORKED-EXAMPLES.md#8-kafka-key-from-the-xml), `repeated.xml` |
 | `UNKNOWN_FIELDS` | `unknown-fields: strict` found values the schema does not use. The message lists their paths, sorted. | Add optional fields or choose capture. Use drop only for data you can discard. | [6](WORKED-EXAMPLES.md#6-strict-mode), `sample.xml` |
-| `OUTPUT_TOO_LARGE` | The Avro record (or the capture map while it is built) is larger than its destination accepts: the lower of the producer's `max.request.size` and the topic's `max.message.bytes`. The message gives the limit, and the record size when the record was built. | Raise the output topic's `max.message.bytes` and, if needed, `GRAXA_PRODUCER_MAX_REQUEST_SIZE` (with `dlqCopyRecord: true`, keeping the DLQ topic's `max.message.bytes` at least as large, or startup stops), or capture less: `drop`, or schema fields for the large parts. Restart graxa-convert after changing a limit: it reads them at startup. DryRun applies the capture limit but not the exact size check. | none: it needs a record over 1 MiB |
+| `OUTPUT_TOO_LARGE` | The Avro record (or the capture map while it is built) is larger than its destination accepts: the lower of the producer's `max.request.size` and the topic's `max.message.bytes`. The message gives the limit, and the record size when the record was built. | Raise the output topic's `max.message.bytes` and, if needed, `GRAXA_PRODUCER_MAX_REQUEST_SIZE` (keeping the DLQ topic's `max.message.bytes` at least as large), or capture less: `drop`, or schema fields for the large parts. Restart graxa-convert after changing a limit: it reads them at startup. DryRun applies the capture limit but not the exact size check. | none: it needs a record over 1 MiB |
 
-Any other unexpected per-record exception gives `VALUE_INVALID` with the exception class
-and message; the app also logs the stack trace at WARN.
+Any other unexpected exception while converting gives `VALUE_INVALID` with the exception class
+and message; Kafka Streams also logs the stack trace at WARN.
 
 To check a fix, run ValidateRoutes and DryRun on the original XML, roll out the change, and
 restart graxa-convert for a schema or size-limit change. Then re-drive a small selection to the original
@@ -348,9 +343,10 @@ filter needs adding to `dlqs[].reasons`.
 | Element with text and attributes | A scalar reads only its text; a record can keep both | Map a field to `"#text"` and add fields for the attributes ([worked example 5](WORKED-EXAMPLES.md#5-element-text-with-attributes)) |
 | Invalid routes file or unsupported schema | Startup stops before consuming messages | Fix the error ([startup checks](#startup-checks)) |
 | Destination subject `<to>-value` missing | Startup stops: the converter needs a writer schema | Register the subject and restart |
-| DLQ topic missing, too small or not describable | Startup stops: it reads the DLQ's `max.message.bytes` ([the minimum](README.md#size-limits) depends on `dlqCopyRecord`) | Create the DLQ and its [ACLs](README.md#kafka-permissions) before rollout ([size limits](README.md#size-limits)) |
+| DLQ topic missing or not describable | Startup stops | Create the DLQ and its [ACLs](README.md#kafka-permissions) before rollout |
+| DLQ topic's `max.message.bytes` below a DLQ record | The app stops with the input uncommitted, and again at each restart | Keep it at least `max.request.size` ([size limits](README.md#size-limits)) |
 | Input or output topic missing, or access denied | Consumption is blocked, or delivery retries end in app shutdown. Startup does not test these. | Create the topics and [ACLs](README.md#kafka-permissions) before rollout |
-| Input larger than `max.request.size`, with `dlqCopyRecord: true` | It cannot be written to the DLQ either, so the app stops rather than lose it | Raise the limit before allowing bigger inputs ([size limits](README.md#size-limits)) |
+| Input larger than `max.request.size` | It cannot be copied to the DLQ either, so the app stops rather than lose it | Raise the limit before allowing bigger inputs ([size limits](README.md#size-limits)) |
 
 ## Startup checks
 
@@ -359,9 +355,7 @@ subject, then builds each converter. A failure here stops startup. There is no
 input message to put on the DLQ. ValidateRoutes checks routes and schemas with
 local files. It collects independent problems and prints a hint on each line.
 
-Startup also needs DescribeConfigs on the DLQ and stops if its `max.message.bytes` is too
-small: below the producer's `max.request.size` with `dlqCopyRecord: true`, otherwise below the
-largest record of headers only ([size limits](README.md#size-limits)). Offline
+Startup also stops if the DLQ topic is missing or its principal cannot describe it. Offline
 validation skips that check.
 
 ### Reading an error
@@ -524,9 +518,8 @@ scripts/dry-run.sh "$work/check.yaml" --schemas "$work" --from logistics.shipmen
      spelling (see [Publishing the schema](#publishing-the-schema)).
    - Create the input, output and DLQ topics. Confirm access control lists (ACLs)
      for input reads, output and DLQ writes, consumer group access and transactions.
-     The app's principal also needs **DescribeConfigs** on the DLQ for the startup
-     size check and, recommended, on each output topic (its `max.message.bytes`;
-     without it the app assumes `max.request.size`). See the [full ACL list](README.md#kafka-permissions).
+     The app's principal also needs, recommended, **DescribeConfigs** on each output
+     topic (its `max.message.bytes`; without it the app assumes `max.request.size`). See the [full ACL list](README.md#kafka-permissions).
    - Check graxa-dlq's settings for the correct queue. Set
      `dlqs[].allowed-targets` to the XML input topics. Include every current
      reason in `dlqs[].reasons`. Never re-drive XML directly to an Avro output.

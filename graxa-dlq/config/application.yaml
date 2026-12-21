@@ -43,11 +43,11 @@ graxa-dlq:
     cluster-label: local                    # shown in the top bar
   access:
     refresh-interval: 1m                    # background re-check of permissions and offset floors (one batch for the whole app)
-  dlqs:                                     # the ONLY topics the app can read
+  dlqs:                                     # the ONLY DLQ topics the app can browse
     - topic: graxa.dlq
-      # Each record's writer comes from its headers: graxa-convert (__graxa.errors.*), Queues for
-      # Kafka (__dlq.errors.*), Kafka Connect (__connect.errors.*) and Kafka Streams
-      # (__streams.errors.*) need no setting. Only for
+      # Each record's writer comes from its headers: Queues for Kafka (__dlq.errors.*), Kafka
+      # Connect (__connect.errors.*) and Kafka Streams (__streams.errors.*, graxa-convert's
+      # included) need no setting. Only for
       # another writer: source-header-prefix (its topic, partition, offset headers) and, optional,
       # error-header-prefix (its reason, message, stack trace headers).
       # Reason filter values, matched exactly against each record's reason; optional.
@@ -56,12 +56,12 @@ graxa-dlq:
                 SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                 UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED, OUTPUT_TOO_LARGE]
       value-format: auto                    # Pretty view: auto (XML or JSON, whichever the value is) | xml | json | text
-      # Optional, off by default: a search stops each partition at its first record stamped after
-      # To plus this, instead of reading to the end. Safe when the writer stamps records about when
-      # it writes them (graxa-convert, a share group); never on a topic holding Kafka Connect's or
-      # Kafka Streams' (they may keep the original record's time) or other writers' records. README: "Searching a busy DLQ".
-      # timestamp-tolerance: 5m
+      # timestamp-tolerance (optional, off by default): a search stops each partition at its first record stamped after
+      # To plus this, instead of reading to the end. Safe only when every writer stamps records
+      # about when it writes them (a share group); never on a topic holding Kafka Streams'
+      # (graxa-convert's included), Kafka Connect's (they keep the original record's time) or
+      # other writers' records, so not on this one. README: "Searching a busy DLQ".
       # The ONLY topics it can re-drive to: graxa-convert's inputs, e.g.
       # [logistics.shipment-events.xml, payments.credit-transfers.xml]. The app's Kafka
-      # principal also needs Read and Write on each one.
+      # principal needs Write on each one, and Read to re-drive a share group's record.
       allowed-targets: []

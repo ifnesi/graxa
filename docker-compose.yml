@@ -165,7 +165,7 @@ services:
                  payments.credit-transfers; do
           create --topic "$$t" --partitions 3
         done
-        # The DLQ must accept the original XML plus error headers (graxa-convert checks at startup).
+        # The DLQ must accept the original XML plus error headers, else graxa-convert stops.
         create --topic graxa.dlq --partitions 1 --config max.message.bytes=1179648 --config retention.ms=604800000
         create --topic graxa.dlq-audit --partitions 1 --config cleanup.policy=compact,delete --config retention.ms=1209600000 --config compression.type=zstd
         # The Connect demo (README.md · Quick start): source outputs, the sink's DLQ and HTTP reporter topics.

@@ -166,7 +166,7 @@ only when it repeats in that message) are not kept. Use typed mode when consumer
 |---|---|
 | Data from another system into Kafka, typed or JSON, and skipping bad items (or stopping the task) is acceptable | the SMT on the **source** connector |
 | Bad messages must be kept and re-driveable, the target is an external system | raw XML into a topic, then the SMT on the **sink** connector (Connect's DLQ) |
-| Routing by content, Avro under a registered contract, graxa's DLQ headers, exactly-once | [graxa-convert](https://github.com/ifnesi/graxa/blob/main/graxa-convert/README.md) |
+| Routing by content, Avro under a registered contract, a DLQ with reason codes, exactly-once | [graxa-convert](https://github.com/ifnesi/graxa/blob/main/graxa-convert/README.md) |
 
 ## Build
 
