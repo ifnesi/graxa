@@ -2,6 +2,7 @@ package io.graxa.dlq;
 
 import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.combobox.ComboBox;
+import com.vaadin.flow.component.html.Anchor;
 import com.vaadin.flow.component.html.Span;
 
 import java.util.ArrayList;
@@ -20,6 +21,11 @@ class HistoryView extends TopicView {
     private final ComboBox<AuditRecord.Action> action = new ComboBox<>("Action");
     private int page;
     private final Grid<Row> grid = new Grid<>();
+    private final Csv<Row> csv = new Csv<>(grid);
+    private Anchor download;
+
+    /** The shown page as the download writes it. */
+    String csv() { return csv.write(); }
     /** The rows of the shown page, the grid's items. */
     private final List<Row> rows = new ArrayList<>();
 
@@ -40,26 +46,30 @@ class HistoryView extends TopicView {
         grid.setSizeFull();
         grid.addClassName("history-grid");
         grid.setSelectionMode(Grid.SelectionMode.NONE);
-        grid.addColumn(r -> app.time(r.record().actionAt())).setKey("actionTime").setHeader("Time")
-                .setComparator(r -> r.record().actionAt());
-        grid.addColumn(r -> r.record().action().toString()).setKey("action").setHeader("Action");
-        grid.addColumn(r -> r.record().actionBy()).setKey("actor").setHeader("By");
-        grid.addColumn(r -> r.record().key()).setKey("key").setHeader("Key");
-        grid.addColumn(r -> r.record().reason()).setKey("reason").setHeader("Reason");
-        grid.addComponentColumn(r -> MainLayout.redrives(r.record())).setKey("count").setHeader("Re-drives")
-                .setComparator(r -> r.record().redrives());
-        grid.addColumn(r -> r.record().dlqPartition() + " · " + r.record().dlqOffset()).setKey("dlqPosition").setHeader("DLQ partition · offset")
+        csv.text(grid.addColumn(r -> app.time(r.record().actionAt())).setKey("actionTime").setHeader("Time")
+                .setComparator(r -> r.record().actionAt()), r -> Csv.time(r.record().actionAt(), app.zone));
+        csv.text(grid.addColumn(r -> r.record().action().toString()).setKey("action").setHeader("Action"),
+                r -> r.record().action().toString());
+        csv.text(grid.addColumn(r -> r.record().actionBy()).setKey("actor").setHeader("By"), r -> r.record().actionBy());
+        csv.text(grid.addColumn(r -> r.record().key()).setKey("key").setHeader("Key"), r -> r.record().key());
+        csv.text(grid.addColumn(r -> r.record().reason()).setKey("reason").setHeader("Reason"), r -> r.record().reason());
+        csv.text(grid.addComponentColumn(r -> MainLayout.redrives(r.record())).setKey("count").setHeader("Re-drives")
+                .setComparator(r -> r.record().redrives()), r -> String.valueOf(r.record().redrives()));
+        csv.text(grid.addColumn(HistoryView::dlqPosition).setKey("dlqPosition").setHeader("DLQ partition · offset")
                 .setComparator(Comparator.comparingInt((Row r) -> r.record().dlqPartition())
-                        .thenComparingLong(r -> r.record().dlqOffset()));
-        grid.addColumn(r -> !r.record().redriven() ? "-" : r.record().targetTopic() + " · " + r.record().targetPartition() + " · "
-                + r.record().targetOffset()).setKey("targetPosition").setHeader("Target · partition · offset")
+                        .thenComparingLong(r -> r.record().dlqOffset())), HistoryView::dlqPosition);
+        csv.text(grid.addColumn(r -> Objects.requireNonNullElse(targetPosition(r), "-")).setKey("targetPosition")
+                .setHeader("Target · partition · offset")
                 .setComparator(Comparator.comparing((Row r) -> r.record().targetTopic(), Comparator.nullsLast(String::compareTo))
                         .thenComparing(r -> r.record().targetPartition(), Comparator.nullsLast(Integer::compareTo))
-                        .thenComparing(r -> r.record().targetOffset(), Comparator.nullsLast(Long::compareTo)));
-        grid.addComponentColumn(r -> badge(r.dlqRecord(), dlq.topic(), true)).setKey("dlqAvailability").setHeader("DLQ record")
-                .setComparator(Row::dlqRecord);
-        grid.addComponentColumn(r -> badge(r.copy(), r.record().targetTopic(), false)).setKey("copyAvailability").setHeader("Re-driven copy")
-                .setComparator(Comparator.comparing(Row::copy, Comparator.nullsLast(Comparator.naturalOrder())));
+                        .thenComparing(r -> r.record().targetOffset(), Comparator.nullsLast(Long::compareTo))),
+                HistoryView::targetPosition);
+        csv.text(grid.addComponentColumn(r -> badge(r.dlqRecord(), dlq.topic(), true)).setKey("dlqAvailability").setHeader("DLQ record")
+                .setComparator(Row::dlqRecord), r -> availability(r.dlqRecord(), dlq.topic(), true));
+        csv.text(grid.addComponentColumn(r -> badge(r.copy(), r.record().targetTopic(), false)).setKey("copyAvailability").setHeader("Re-driven copy")
+                .setComparator(Comparator.comparing(Row::copy, Comparator.nullsLast(Comparator.naturalOrder()))),
+                r -> availability(r.copy(), r.record().targetTopic(), false));
+        download = csv.download(() -> Csv.fileName(dlq.topic(), "history", app.clock.instant(), app.zone));
         grid.setItems(rows);
         sortableHeaders(grid);
         grid.addItemClickListener(e -> {
@@ -157,16 +167,34 @@ class HistoryView extends TopicView {
         grid.getDataProvider().refreshAll();
         body.setVisible(true);
         footer.add(MessagesView.summary(page * size, rows.size(), result.total(), true, "entry", "entries"));
+        if (!rows.isEmpty()) footer.add(download);
         int pages = (result.total() + size - 1) / size;
         if (pages > 1) footer.add(new Pager(page, pages, p -> { page = p; load(); }));
     }
 
+    private static String dlqPosition(Row r) { return r.record().dlqPartition() + " · " + r.record().dlqOffset(); }
+
+    /** Null when nothing was re-driven. */
+    private static String targetPosition(Row r) {
+        var record = r.record();
+        return !record.redriven() ? null : record.targetTopic() + " · " + record.targetPartition() + " · " + record.targetOffset();
+    }
+
+    static String availability(Availability state, String topic, boolean dlq) {
+        if (state == null) return null;
+        return switch (state) {
+            case AVAILABLE -> "Available";
+            case EXPIRED -> "Expired from " + (dlq ? "the DLQ" : topic);
+            case NO_ACCESS -> "No access to " + topic;
+        };
+    }
+
     static Span badge(Availability state, String topic, boolean dlq) {
         if (state == null) return new Span("-");
-        return switch (state) {
-            case AVAILABLE -> MainLayout.badge("Available", "ok");
-            case EXPIRED -> MainLayout.badge("Expired from " + (dlq ? "the DLQ" : topic), "muted");
-            case NO_ACCESS -> MainLayout.badge("No access to " + topic, "error");
-        };
+        return MainLayout.badge(availability(state, topic, dlq), switch (state) {
+            case AVAILABLE -> "ok";
+            case EXPIRED -> "muted";
+            case NO_ACCESS -> "error";
+        });
     }
 }

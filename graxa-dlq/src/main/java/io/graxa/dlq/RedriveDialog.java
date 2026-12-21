@@ -13,29 +13,32 @@ import static io.graxa.dlq.RedriveService.Outcome.OK;
 /** Confirms a re-drive: the service's preview says which records go, which are skipped and why. */
 class RedriveDialog extends ActionDialog {
     RedriveDialog(MainLayout app, List<DlqMessage> selected, RedriveService service, String user) {
-        super("Re-drive");
+        super("Re-drive", "Re-driven", selected);
         String topic = selected.getFirst().dlq().topic();
         var preview = service.preview(AuditRecord.Action.REDRIVE, topic,
                 selected.stream().map(DlqMessage::location).toList(), false, null);
         var summary = new Paragraph();
         var targets = new Paragraph();
-        add(summary, targets);
-        for (var m : selected) {
+        top.add(summary, targets);
+        column("Destination", m -> {
+            var result = preview.get(m.location());
+            return result.outcome() == OK || result.kind() == REPEAT ? m.source() : null;
+        });
+        column("Status", m -> {
             var result = preview.get(m.location());
             var record = m.record();
             var audit = app.audit.find(record.topic(), record.partition(), record.offset());
-            String detail = result.outcome() == OK ? " → " + m.source()
-                    : result.kind() == REPEAT ? " → " + m.source() + " · Already re-driven"
-                    : result.outcome() == FAILED ? " · Failed: " + result.reason()
+            return result.outcome() == OK ? "Ready"
+                    : result.kind() == REPEAT ? "Already re-driven"
+                    : result.outcome() == FAILED ? "Failed: " + result.reason()
                     : audit != null && audit.archived() // the reason says why, this says by whom
-                    ? " · Archived by " + audit.archivedBy() + (audit.archiveNote() == null ? "" : ": " + audit.archiveNote())
-                    : " · " + result.reason();
-            add(new Paragraph(identify(m) + detail));
-        }
+                    ? "Archived by " + audit.archivedBy() + (audit.archiveNote() == null ? "" : ": " + audit.archiveNote())
+                    : result.reason();
+        });
         var again = new Checkbox("Re-drive again");
         if (preview.values().stream().anyMatch(r -> r.kind() == REPEAT)) {
-            add(new Paragraph("Already re-driven · excluded unless checked"));
-            add(again);
+            top.add(new Paragraph("Already re-driven · excluded unless checked"));
+            top.add(again);
         }
         var eligible = new ArrayList<DlqMessage>();
         Runnable update = () -> {
@@ -61,7 +64,7 @@ class RedriveDialog extends ActionDialog {
         confirm.addClickListener(e -> {
             var result = new HashMap<>(preview);
             result.putAll(service.redrive(topic, eligible.stream().map(DlqMessage::location).toList(), again.getValue(), user));
-            results(app, selected, result);
+            results(app, result);
         });
     }
 }

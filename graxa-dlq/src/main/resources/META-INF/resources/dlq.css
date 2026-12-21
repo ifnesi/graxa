@@ -206,3 +206,12 @@ vaadin-button.primary[disabled] { background: var(--dlq-page); color: var(--dlq-
 .signed-in > :first-child { color: var(--dlq-status-muted); font-size: .8rem; }
 .signed-in > :last-child { font-weight: 600; overflow-wrap: anywhere; }
 .settings-panel .theme-toggle { justify-content: flex-start; }
+
+/* Action dialogs: the summary stays on top and the buttons at the bottom; only the table scrolls. */
+.dialog-body { display: flex; flex-direction: column; gap: .5rem; height: 100%; box-sizing: border-box; }
+.dialog-body p { margin: 0; }
+/* A long summary scrolls on its own and never squeezes the table below 10rem. */
+.dialog-top { flex: 0 1 auto; max-height: 30%; overflow: auto; }
+.dialog-table { flex: 1 1 0; min-height: 10rem; }
+.csv { display: inline-flex; color: var(--lumo-secondary-text-color); }
+.csv:hover { color: var(--lumo-primary-text-color); }

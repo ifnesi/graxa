@@ -4,6 +4,7 @@ import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.grid.GridMultiSelectionModel;
+import com.vaadin.flow.component.html.Anchor;
 import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.textfield.TextField;
@@ -31,6 +32,11 @@ class MessagesView extends TopicView {
     private final Set<String> sources = new TreeSet<>();
     private boolean selected;
     private final Grid<DlqMessage> grid = new Grid<>();
+    private final Csv<DlqMessage> csv = new Csv<>(grid);
+    private Anchor download;
+
+    /** The shown page as the download writes it. */
+    String csv() { return csv.write(); }
     /** The rows of the shown page, the grid's items. */
     private final List<DlqMessage> rows = new ArrayList<>();
     private Map<DlqMessage, AuditRecord> audits = Map.of();
@@ -81,19 +87,24 @@ class MessagesView extends TopicView {
         selection.setSelectAllCheckboxVisibility(GridMultiSelectionModel.SelectAllCheckboxVisibility.HIDDEN);
         grid.setItemSelectableProvider(m -> writable);
         grid.setPartNameGenerator(m -> dlq.allowedTargets().isEmpty() || states.get(m).selectable() ? null : "blocked");
-        grid.addComponentColumn(m -> app.badges(states.get(m), audits.get(m))).setKey("status").setHeader("Status")
-                .setComparator(m -> Statuses.text(app.statuses.labels(states.get(m), audits.get(m))));
-        grid.addColumn(m -> app.time(Instant.ofEpochMilli(m.record().timestamp()))).setKey("failureTime").setHeader("Failure time")
-                .setComparator(m -> m.record().timestamp());
-        grid.addColumn(m -> DlqMessage.text(m.record().key())).setKey("key").setHeader("Key").setVisible(!dlq.keyless());
-        grid.addColumn(m -> shortText(m.reason())).setKey("reason").setHeader("Reason")
-                .setComparator(Comparator.comparing(DlqMessage::reason, Comparator.nullsLast(String::compareTo)));
-        grid.addColumn(DlqMessage::sourceLocation).setKey("source").setHeader("Source · partition · offset")
+        csv.text(grid.addComponentColumn(m -> app.badges(states.get(m), audits.get(m))).setKey("status").setHeader("Status")
+                .setComparator(m -> Statuses.text(app.statuses.labels(states.get(m), audits.get(m)))),
+                m -> Statuses.text(app.statuses.labels(states.get(m), audits.get(m))));
+        csv.text(grid.addColumn(m -> app.time(Instant.ofEpochMilli(m.record().timestamp()))).setKey("failureTime").setHeader("Failure time")
+                .setComparator(m -> m.record().timestamp()), m -> Csv.time(Instant.ofEpochMilli(m.record().timestamp()), app.zone));
+        csv.text(grid.addColumn(m -> DlqMessage.text(m.record().key())).setKey("key").setHeader("Key"),
+                m -> DlqMessage.text(m.record().key())).setVisible(!dlq.keyless());
+        // The CSV keeps the whole reason.
+        csv.text(grid.addColumn(m -> shortText(m.reason())).setKey("reason").setHeader("Reason")
+                .setComparator(Comparator.comparing(DlqMessage::reason, Comparator.nullsLast(String::compareTo))), DlqMessage::reason);
+        csv.text(grid.addColumn(DlqMessage::sourceLocation).setKey("source").setHeader("Source · partition · offset")
                 .setComparator(Comparator.comparing(DlqMessage::source, Comparator.nullsLast(String::compareTo))
                         .thenComparingLong(m -> number(m.sourceHeader("partition")))
-                        .thenComparingLong(m -> number(m.sourceHeader("offset"))));
-        grid.addComponentColumn(m -> MainLayout.redrives(audits.get(m))).setKey("redrives").setHeader("Re-drives")
-                .setComparator(m -> audits.containsKey(m) ? audits.get(m).redrives() : 0);
+                        .thenComparingLong(m -> number(m.sourceHeader("offset")))), DlqMessage::sourceLocation);
+        csv.text(grid.addComponentColumn(m -> MainLayout.redrives(audits.get(m))).setKey("redrives").setHeader("Re-drives")
+                .setComparator(m -> audits.containsKey(m) ? audits.get(m).redrives() : 0),
+                m -> String.valueOf(audits.containsKey(m) ? audits.get(m).redrives() : 0));
+        download = csv.download(() -> Csv.fileName(dlq.topic(), "messages", app.clock.instant(), app.zone));
         grid.setItems(rows);
         sortableHeaders(grid);
         grid.addItemClickListener(e -> {
@@ -221,6 +232,7 @@ class MessagesView extends TopicView {
         // Statuses can change between the count and the page.
         int total = Math.max(index.total(), pageIndex * size + rows.size());
         footer.add(summary(pageIndex * size, rows.size(), total, index.complete(), "message", "messages"));
+        if (!rows.isEmpty()) footer.add(download);
         if (!index.complete()) {
             var counted = new Span("Counted up to " + app.time(index.scannedUpTo()) + " (" + String.format("%,d", app.config.ui().scanLimit())
                     + " records per count).");

@@ -312,6 +312,11 @@ alive.
 - Both tabs show how many entries match (**101-200 of 1,234 messages**) and a pager:
   **Previous**, the page numbers (the first, the last and the pages around the current one),
   **Next** and a **Page** list to jump to any page.
+- The download icon next to the count saves the page you see as CSV
+  (`<dlq-topic>-messages-<time>.csv` or `-history-`): its visible columns, in its current
+  sort order. Times are ISO-8601 in the time zone you picked, and the full reason is kept. A
+  cell that starts with `=`, `+`, `-`, `@`, a tab, a line break or their full-width forms gets a
+  leading `'`, so spreadsheets don't run it as a formula. For more than one page, use `graxa-dlq.sh messages --json` or `history --json`.
 - **Messages** counts the matching DLQ records once per search, reading at most
   `ui.scan-limit` records. When it stops early the total reads **1,234+** and **Count more**
   continues from there. A new search, a refresh or an action counts again; moving between
@@ -345,8 +350,11 @@ grouped headers as text.
 
 ### Archive and re-drive
 
-Confirmation and result dialogs identify each message by key, DLQ topic, partition and
-offset; a record of headers only shows its valid source in place of the key. **Select all on page** includes greyed-out blocked rows. Archive, Unarchive and
+Confirmation and result dialogs list the selected messages in a table that scrolls between the
+summary and the buttons. **Message** is the key; a record of headers only shows its valid source
+in place of the key. **DLQ record** is the DLQ topic, partition and offset. The results add a
+count line (for example `97 re-driven · 2 skipped · 1 failed`), a sortable **Outcome** column
+with its **Reason** (**OK** for a success), and the download icon for the table as CSV. **Select all on page** includes greyed-out blocked rows. Archive, Unarchive and
 Re-drive are also available in the message drawer, and all use the same page-size limit.
 
 - **Archive** counts all selected rows. Confirm with an optional plain-text note of up to
@@ -356,8 +364,9 @@ Re-drive are also available in the message drawer, and all use the same page-siz
 - **Re-drive** counts eligible rows that have never been re-driven. If only repeats are
   eligible, the button changes to **Re-drive again** with the repeat count; you must still
   opt in with the checkbox in the dialog. Check **Re-drive again** only to include
-  previously re-driven records. The confirmation groups skipped rows by reason and lists
-  archived messages with the user and note. Review the destinations before confirming.
+  previously re-driven records. The confirmation groups skipped rows by reason, shows each
+  row's **Destination** and **Status**, and names who archived a message, with the note.
+  Review the destinations before confirming.
 - **Archived messages cannot be re-driven**: they are greyed out and skipped, and the drawer
   disables **Re-drive this message**. Unarchive them first.
 - **Unknown outcome.** If the commit throws any exception, including a timeout or
@@ -536,7 +545,7 @@ The **Reason** column shows the broker's `__dlq.errors.message` (`Offset rejecte
 with no `reasons` the Reason filter is hidden. The message details show the share group and its
 delivery count. The broker writes the DLQ record without the original's key (unless it copies the
 record), so the grid hides **Key** and **Key contains**: **Source** names each original, and the
-confirmation and result dialogs show a keyless record's valid source next to its DLQ position. The message details show the
+confirmation and result dialogs show a keyless record's valid source in the **Message** column. The message details show the
 original's key, and History shows it once the record is re-driven (an entry for a header-only
 record that was only archived has no key).
 

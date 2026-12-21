@@ -7,14 +7,13 @@ import java.util.List;
 
 class ArchiveDialog extends ActionDialog {
     ArchiveDialog(MainLayout app, List<DlqMessage> selected, RedriveService service, String user, boolean archive) {
-        super(archive ? "Archive" : "Unarchive");
-        add(new Paragraph(confirm.getText() + " " + selected.size() + (selected.size() == 1 ? " selected message?" : " selected messages?")));
-        selected.forEach(m -> add(new Paragraph(identify(m))));
+        super(archive ? "Archive" : "Unarchive", archive ? "Archived" : "Unarchived", selected);
+        top.add(new Paragraph(confirm.getText() + " " + selected.size() + (selected.size() == 1 ? " selected message?" : " selected messages?")));
         var note = new TextArea("Archive note (optional)");
         boolean validSelection = !selected.isEmpty() && selected.size() <= app.config.ui().pageSize();
         confirm.setEnabled(validSelection);
         if (archive) {
-            add(new Paragraph("Already archived messages keep their existing note."));
+            bottom.add(new Paragraph("Already archived messages keep their existing note."));
             int limit = app.config.ui().archiveNoteLimit();
             // No request per keystroke: the browser stops at the limit and shows the n/limit counter
             // itself; the value reaches the server when the field loses focus (before a click on the
@@ -28,9 +27,9 @@ class ArchiveDialog extends ActionDialog {
                 confirm.setEnabled(validSelection && length <= limit);
             });
             note.setWidthFull();
-            add(note);
-        } else add(new Paragraph("This clears the archive flag and note. Re-drive details are kept."));
-        confirm.addClickListener(e -> results(app, selected, service.archive(selected.getFirst().dlq().topic(),
+            bottom.add(note);
+        } else bottom.add(new Paragraph("This clears the archive flag and note. Re-drive details are kept."));
+        confirm.addClickListener(e -> results(app, service.archive(selected.getFirst().dlq().topic(),
                 selected.stream().map(DlqMessage::location).toList(), archive, user, note.getValue())));
     }
 }

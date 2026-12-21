@@ -4,6 +4,7 @@ import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.UI;
 import com.vaadin.flow.component.select.Select;
 import com.vaadin.flow.function.DeploymentConfiguration;
+import com.vaadin.flow.server.StreamResourceRegistry;
 import com.vaadin.flow.server.VaadinSession;
 import com.vaadin.flow.component.ComponentUtil;
 import com.vaadin.flow.component.AbstractField.ComponentValueChangeEvent;
@@ -167,7 +168,7 @@ class MainLayoutTest {
                 RedriveService.Kind.INELIGIBLE)));
         var dialog = new RedriveDialog(app, List.of(good), redrive, "tester");
         assertThat(dialog.confirm.isEnabled()).isFalse();
-        assertThat(dialog.getElement().getTextRecursively()).contains("Archived by alice: <b>done</b>");
+        assertThat(dialog.csv()).contains("key-1,dead:0:1,,Archived by alice: <b>done</b>");
         assertThat(find(dialog, Checkbox.class)).isEmpty();
         var both = row.withArchive(true, "alice", TO, "done");
         var badges = find(app.badges(app.statuses.status(good, access.snapshot(), both), both), Span.class);
@@ -188,7 +189,10 @@ class MainLayoutTest {
         assertThat(dialog.getHeaderTitle()).isEqualTo("Confirm Archive");
         assertThat(dialog.confirm.isDisableOnClick()).isTrue();
         assertThat(dialog.getFooter().getElement().getTextRecursively()).contains("Cancel", "Archive");
-        assertThat(dialog.getElement().getTextRecursively()).contains("Archive 1 selected message?", "key-2 · dead:0:2", "keep their existing note");
+        assertThat(dialog.getElement().getTextRecursively()).contains("Archive 1 selected message?", "keep their existing note");
+        assertThat(dialog.csv()).isEqualTo("Message,DLQ record\r\nkey-2,dead:0:2\r\n");
+        assertThat(dialog.getWidth()).isEqualTo("80vw");
+        assertThat(dialog.getHeight()).isEqualTo("80vh");
         // typing sends nothing to the server: the browser caps the text and shows the n/limit counter
         assertThat(note.getValueChangeMode()).isEqualTo(ValueChangeMode.ON_CHANGE);
         assertThat(note.getMaxLength()).isEqualTo(500);
@@ -205,9 +209,12 @@ class MainLayoutTest {
         dialog.confirm.click();
         verify(redrive).archive("dead", List.of(denied.location()), true, "tester", "done");
         assertThat(dialog.getHeaderTitle()).isEqualTo("Archive results");
-        assertThat(dialog.getElement().getTextRecursively()).contains("key-2 · dead:0:2 - SKIPPED · already archived")
-                .doesNotContain("selected messages?");
+        assertThat(dialog.getElement().getTextRecursively()).contains("1 skipped").doesNotContain("selected message?");
+        assertThat(dialog.csv()).isEqualTo("Message,DLQ record,Outcome,Reason\r\nkey-2,dead:0:2,Skipped,already archived\r\n");
         assertThat(dialog.getFooter().getElement().getTextRecursively()).isEqualTo("Close");
+        assertThat(dialog.getFooter().getElement().getChildren().flatMap(e -> e.getComponent().stream())
+                .filter(Anchor.class::isInstance).map(c -> c.getElement().getAttribute("title")))
+                .containsExactly("Download this page as CSV");
         var undo = new ArchiveDialog(app, List.of(denied), redrive, "tester", false);
         assertThat(undo.getElement().getTextRecursively()).contains("Re-drive details are kept");
         assertThat(undo.confirm.getText()).isEqualTo("Unarchive");
@@ -272,6 +279,7 @@ class MainLayoutTest {
         var session = mock(VaadinSession.class);
         var deployment = mock(DeploymentConfiguration.class);
         when(session.hasLock()).thenReturn(true);
+        when(session.getResourceRegistry()).thenReturn(new StreamResourceRegistry(session));
         when(session.getConfiguration()).thenReturn(deployment);
         when(deployment.isProductionMode()).thenReturn(true);
         var ui = new UI();
@@ -449,6 +457,52 @@ class MainLayoutTest {
         assertThat(activeGrid()).isSameAs(messages);
         assertThat(entries.getListDataView().getItems()).isEmpty();
         assertThat(messages.getListDataView().getItems()).containsExactly(denied, good);
+    }
+
+    @Test void eachPageDownloadsAsCsvInTheGridsSortOrder() {
+        when(history.page(eq("dead"), any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(result(new HistoryService.Row(row, AVAILABLE, AVAILABLE)));
+        app.refresh();
+        assertThat(find(app, Anchor.class)).anyMatch(a -> "Download this page as CSV".equals(a.getElement().getAttribute("title")));
+        var messages = find(app, MessagesView.class).getFirst();
+        var lines = messages.csv().split("\r\n");
+        // The default DLQ has no key column, so neither has its CSV.
+        assertThat(lines[0]).isEqualTo("Status,Failure time,Reason,Source · partition · offset,Re-drives");
+        assertThat(lines).hasSize(3);
+        assertThat(lines[1]).contains(",blocked · ").matches(".*,\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d.*");
+        Grid<DlqMessage> grid = activeGrid();
+        grid.sort(GridSortOrder.asc(grid.getColumnByKey("failureTime")).build());
+        assertThat(messages.csv().split("\r\n")[1]).contains(",input · ");
+        find(app, Tabs.class).getFirst().setSelectedIndex(1);
+        assertThat(find(app, HistoryView.class).getFirst().csv()).startsWith("Time,Action,By,Key,Reason,Re-drives,"
+                + "DLQ partition · offset,Target · partition · offset,DLQ record,Re-driven copy\r\n")
+                .endsWith(",Available,Available\r\n");
+    }
+
+    @Test @SuppressWarnings("unchecked")
+    void resultsCountEachOutcomeAndSortByIt() {
+        var fresh = message(0, 3, 30, "input");
+        var selected = List.of(good, denied, fresh);
+        preview(Map.of(good, GOES, denied, GOES, fresh, GOES));
+        var dialog = new RedriveDialog(app, selected, redrive, "tester");
+        when(redrive.redrive(eq("dead"), any(), eq(false), eq("tester"))).thenReturn(Map.of(
+                good.location(), new RedriveService.Result(RedriveService.Outcome.OK, null, null),
+                denied.location(), new RedriveService.Result(RedriveService.Outcome.SKIPPED, "Expired", RedriveService.Kind.UNAVAILABLE),
+                fresh.location(), new RedriveService.Result(RedriveService.Outcome.FAILED, null, RedriveService.Kind.PERMISSION)));
+        dialog.confirm.click();
+        assertThat(dialog.getElement().getTextRecursively()).contains("1 re-driven · 1 skipped · 1 failed");
+        assertThat(dialog.csv()).startsWith("Message,DLQ record,Outcome,Reason\r\n")
+                .contains(",Re-driven,OK\r\n", ",Skipped,Expired\r\n", ",Failed,\r\n");
+        Grid<DlqMessage> table = find(dialog, Grid.class).getFirst();
+        table.sort(GridSortOrder.asc(table.getColumns().get(2)).build());
+        assertThat(dialog.csv().split("\r\n")).extracting(line -> line.split(",")[2])
+                .containsExactly("Outcome", "Failed", "Re-driven", "Skipped");
+        preview(Map.of(good, GOES));
+        var clean = new RedriveDialog(app, List.of(good), redrive, "tester");
+        when(redrive.redrive("dead", List.of(good.location()), false, "tester"))
+                .thenReturn(Map.of(good.location(), new RedriveService.Result(RedriveService.Outcome.OK, null, null)));
+        clean.confirm.click();
+        assertThat(clean.csv()).isEqualTo("Message,DLQ record,Outcome,Reason\r\nkey-1,dead:0:1,Re-driven,OK\r\n");
     }
 
     @Test void aCountMoreWhosePageFailsKeepsTheShownPageAndItsCount() {
@@ -876,7 +930,7 @@ class MainLayoutTest {
         assertThat(find(drawer, Span.class)).extracting(Span::getText)
                 .contains("Not the original: input · 0 · 3 is stamped elsewhere");
         assertThat(button(drawer, "Re-drive this message").isEnabled()).isFalse();
-        assertThat(ActionDialog.identify(message)).isEqualTo("input · 0 · 3 · dead:0:1");
+        assertThat(ActionDialog.label(message)).isEqualTo("input · 0 · 3");
     }
 
     @Test void shareGroupDrawerShowsTheOriginalOrWhyItCannot() {
@@ -886,7 +940,7 @@ class MainLayoutTest {
         assertThat(find(app, TextField.class)).filteredOn(f -> "Key contains".equals(f.getLabel()))
                 .hasSize(1).allSatisfy(f -> assertThat(f.isVisible()).isFalse());
         var message = share(1, "input", 3);
-        assertThat(ActionDialog.identify(message)).isEqualTo("input · 0 · 3 · dead:0:1");
+        assertThat(ActionDialog.label(message)).isEqualTo("input · 0 · 3");
         when(browser.read("dead", message.location())).thenReturn(Optional.of(message));
         when(browser.originals(List.of(message))).thenReturn(Map.of(message.location(), new DlqBrowser.Original(original(3), null)));
         app.open(message.location(), null);
@@ -902,6 +956,7 @@ class MainLayoutTest {
         app.closeDrawer();
         var session = mock(VaadinSession.class);
         when(session.hasLock()).thenReturn(true);
+        when(session.getResourceRegistry()).thenReturn(new StreamResourceRegistry(session));
         when(session.getConfiguration()).thenReturn(mock(DeploymentConfiguration.class));
         var ui = new UI();
         ui.getInternals().setSession(session);
@@ -1291,7 +1346,8 @@ class MainLayoutTest {
                         "Outcome unknown, check History", RedriveService.Kind.ERROR)));
         confirm.click();
         assertThat(dialog.getHeaderTitle()).isEqualTo("Re-drive results");
-        assertThat(dialog.getElement().getTextRecursively()).contains("key-1 · dead:0:1", "Outcome unknown, check History");
+        assertThat(dialog.getElement().getTextRecursively()).contains("1 unknown");
+        assertThat(dialog.csv()).contains("key-1,dead:0:1,Unknown,\"Outcome unknown, check History\"");
     }
 
     @Test void historyLoadsFromAuditAndDoesNotReadAnExpiredRecord() {
@@ -1400,7 +1456,7 @@ class MainLayoutTest {
     }
 
     @Test void accessGatesAndScanLimitSurviveRefresh() {
-        assertThat(find(app, Anchor.class)).as("no external console link").isEmpty();
+        assertThat(find(app, Anchor.class)).as("no external console link").allMatch(a -> a.hasClassName("csv"));
         assertThat(find(app, Image.class)).singleElement().satisfies(logo -> {
             assertThat(logo.getSrc()).isEqualTo(Application.ICON);
             assertThat(logo.getAlt()).contains("");
@@ -1463,16 +1519,17 @@ class MainLayoutTest {
         var selected = List.of(good, denied, fresh);
         preview(Map.of(good, REPEAT, denied, NO_WRITE, fresh, GOES));
         var dialog = new RedriveDialog(app, selected, redrive, "tester");
-        assertThat(dialog.getElement().getTextRecursively()).contains("1 of 3 will be re-driven · 2 skipped: 1 Already re-driven, 1 No write access to blocked",
-                "dead:0:1 → input · Already re-driven", "· No write access to blocked");
+        assertThat(dialog.getElement().getTextRecursively()).contains("1 of 3 will be re-driven · 2 skipped: 1 Already re-driven, 1 No write access to blocked");
+        assertThat(dialog.csv()).contains("Message,DLQ record,Destination,Status\r\n", "key-1,dead:0:1,input,Already re-driven\r\n",
+                ",No write access to blocked\r\n", ",input,Ready\r\n");
         assertThat(dialog.confirm.isEnabled()).isTrue();
         find(dialog, Checkbox.class).getFirst().setValue(true);
         assertThat(dialog.getElement().getTextRecursively()).contains("2 of 3 will be re-driven · 1 skipped: 1 No write access to blocked");
         preview(Map.of(good, new RedriveService.Result(RedriveService.Outcome.FAILED, "No Read access to audit",
                 RedriveService.Kind.PERMISSION)));
         var failed = new RedriveDialog(app, List.of(good), redrive, "tester");
-        assertThat(failed.getElement().getTextRecursively()).contains("0 of 1 will be re-driven · 1 failed",
-                "· Failed: No Read access to audit");
+        assertThat(failed.getElement().getTextRecursively()).contains("0 of 1 will be re-driven · 1 failed");
+        assertThat(failed.csv()).contains("key-1,dead:0:1,,Failed: No Read access to audit");
         assertThat(failed.confirm.isEnabled()).isFalse();
         when(config.ui().pageSize()).thenReturn(1);
         assertThat(new ArchiveDialog(app, selected, redrive, "tester", true).confirm.isEnabled()).isFalse();
@@ -1489,6 +1546,7 @@ class MainLayoutTest {
         var session = mock(VaadinSession.class);
         var deployment = mock(DeploymentConfiguration.class);
         when(session.hasLock()).thenReturn(true);
+        when(session.getResourceRegistry()).thenReturn(new StreamResourceRegistry(session));
         when(session.getConfiguration()).thenReturn(deployment);
         var ui = new UI();
         ui.getInternals().setSession(session);
@@ -1554,6 +1612,7 @@ class MainLayoutTest {
         var session = mock(VaadinSession.class);
         var deployment = mock(DeploymentConfiguration.class);
         when(session.hasLock()).thenReturn(true);
+        when(session.getResourceRegistry()).thenReturn(new StreamResourceRegistry(session));
         when(session.getConfiguration()).thenReturn(deployment);
         for (var tab : List.of("messages", "history")) {
             reload(new Cookie(Preferences.AUTO_REFRESH, "PT10S"), new Cookie("dlq-tab", tab));
@@ -1605,11 +1664,11 @@ class MainLayoutTest {
     }
 
     @Test void signOutAppearsOnlyWithALogoutUrl() {
-        assertThat(find(app, Anchor.class)).as("no sign-out link without identity.logout-url").isEmpty();
+        assertThat(find(app, Anchor.class)).as("no sign-out link without identity.logout-url").allMatch(a -> a.hasClassName("csv"));
         when(config.identity()).thenReturn(new DlqProperties.Identity(List.of("X-Forwarded-User"), null, "/oauth2/sign_out"));
         var layout = new MainLayout(config, access, audit, browser, history, redrive,
                 Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
-        assertThat(find(layout, Anchor.class)).singleElement().satisfies(link -> {
+        assertThat(find(layout, Anchor.class)).filteredOn(a -> !a.hasClassName("csv")).singleElement().satisfies(link -> {
             assertThat(link.getText()).isEqualTo("Sign out");
             assertThat(link.getHref()).isEqualTo("/oauth2/sign_out");
             assertThat(link.isRouterIgnore()).isTrue();
