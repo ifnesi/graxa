@@ -369,7 +369,7 @@ Re-drive are also available in the message drawer, and all use the same page-siz
 
 - **Archive** counts all selected rows. Confirm with an optional plain-text note, limited to
   [`ui.archive-note-limit`](#limits-in-the-supplied-configuration) characters (500 by
-  default). The field shows a counter and stops at the limit: a longer pasted note is cut.
+  default). The field stops at the limit: a longer pasted note is cut.
   The server also rejects a longer note. Already archived rows keep their note.
 - **Unarchive** counts only archived rows and asks for confirmation.
 - **Re-drive** counts eligible rows that have never been re-driven. If only repeats are
@@ -478,11 +478,14 @@ reads the writer from each record, so one DLQ topic may hold records of several 
 | Writer | Prefix | Reason | Error text | Re-driven from |
 |---|---|---|---|---|
 | graxa (graxa-convert) | `__graxa.errors.` | `reason` (a [code](../graxa-convert/CONFIG.md#dlq-reasons)) | `message` | the copy, or the original for a [record of headers only](#records-of-headers-only) |
-| Queues for Kafka (the broker, KIP-1191) | `__dlq.errors.` | `message` | `message` | the original ([Share group DLQs](#share-group-dlqs-queues-for-kafka)) |
+| Queues for Kafka (the broker, KIP-1191) | `__dlq.errors.` | `message` | `message` (shown as the Reason) | the original ([Share group DLQs](#share-group-dlqs-queues-for-kafka)) |
 | Connect (KIP-298) | `__connect.errors.` | graxa-smt's code, from `exception.message` ([below](#kafka-connect-dlqs)); none for other failures | `exception.message`, `exception.stacktrace` | the copy ([Kafka Connect DLQs](#kafka-connect-dlqs)) |
 | Kafka Streams (KIP-1034) | `__streams.errors.` | none | `message`, `stacktrace` | the copy ([Kafka Streams DLQs](#kafka-streams-dlqs)) |
 | Other | the DLQ's `source-header-prefix` | `reason` under `error-header-prefix` | `exception.message`, else `message`; `exception.stacktrace`, else `stacktrace`, under `error-header-prefix` | the copy |
 
+- The drawer's Error section leaves out an error text equal to the Reason, so a Queues for Kafka
+  record has none: its `message` shows as the Reason. The command line's `--json` gives both
+  `reason` and `error`.
 - Every writer's source headers are `topic`, `partition` and `offset`. A re-drive needs exactly
   one `topic` header; a record of headers only also exactly one `partition` and `offset`.
 - **Several DLQ writers:** a record with headers of two writers or more (for example a graxa
