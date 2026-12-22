@@ -30,6 +30,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
 import java.nio.charset.StandardCharsets;
@@ -75,7 +76,7 @@ public final class App {
         Map<String, Integer> limits = new HashMap<>();
         try (Admin admin = Admin.create(p)) {
             // Kafka Streams does not create the DLQ topic: a missing one would stall the first failure, then stop the app.
-            admin.describeTopics(java.util.List.of(routes.dlqTopic())).allTopicNames().get();
+            describeDlq(admin, routes.dlqTopic());
             for (var d : routes.routes().stream().flatMap(r -> r.destinations().stream()).toList())
                 limits.computeIfAbsent(d.to(), topic -> outputLimit(admin, topic, limit));
         }
@@ -94,6 +95,15 @@ public final class App {
         streams.start();
         done.await();
         System.exit(exitCode(streams.state()));
+    }
+
+    /** The Admin error does not always name the topic. */
+    static void describeDlq(Admin admin, String dlqTopic) throws InterruptedException {
+        try {
+            admin.describeTopics(java.util.List.of(dlqTopic)).allTopicNames().get();
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Cannot describe DLQ topic " + dlqTopic, e.getCause());
+        }
     }
 
     static void publishState(Path file, KafkaStreams.State state) {

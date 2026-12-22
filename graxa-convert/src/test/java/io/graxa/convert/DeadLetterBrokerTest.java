@@ -62,6 +62,17 @@ class DeadLetterBrokerTest {
         assertEquals(List.of(1, 1, 2L), List.of(count(out, "read_committed"), count(dlq, "read_committed"), committedOffset()));
     }
 
+    @Test void theStartupCheckNamesAMissingDlq() throws Exception {
+        topics();
+        try (var admin = admin()) {
+            assertDoesNotThrow(() -> App.describeDlq(admin, dlq));
+            String missing = "dlqtest-missing-" + id;
+            var e = assertThrows(IllegalStateException.class, () -> App.describeDlq(admin, missing));
+            assertEquals("Cannot describe DLQ topic " + missing, e.getMessage());
+            assertNotNull(e.getCause(), "the Admin error is kept");
+        }
+    }
+
     @Test void aDlqRecordTooLargeToSendStopsTheAppWithItsSizeErrorThenIsWrittenOnce() throws Exception {
         topics();
         send("<E><id>1</id></E>", "<broken" + "x".repeat(3000));   // a good input first, in the same transaction

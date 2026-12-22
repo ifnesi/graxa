@@ -432,7 +432,7 @@ class AppTest {
         }
     }
 
-    @Test void aDlqRecordThatCannotBeSentFailsWithoutASecondDlqRecord() {
+    @Test void aFailedSendFailsWithoutADlqRecord() {
         var guard = new DeadLetter.Production();
         guard.configure(Map.of(StreamsConfig.ERRORS_DEAD_LETTER_QUEUE_TOPIC_NAME_CONFIG, "dead"));
         var context = context();
@@ -440,10 +440,10 @@ class AppTest {
         var dlq = guard.handleError(context, new org.apache.kafka.clients.producer.ProducerRecord<>("dead", new byte[1], new byte[1]), tooLarge);
         assertEquals(org.apache.kafka.streams.errors.ProductionExceptionHandler.Result.FAIL, dlq.result());
         assertTrue(dlq.deadLetterQueueRecords().isEmpty());
-        // Anything else is Streams' default: an output gets its DLQ record, a retriable error is retried.
+        // An output too: no DLQ record, unlike Streams' default. A retriable error is retried.
         var output = guard.handleError(context, new org.apache.kafka.clients.producer.ProducerRecord<>("orders", new byte[1], new byte[1]), tooLarge);
         assertEquals(org.apache.kafka.streams.errors.ProductionExceptionHandler.Result.FAIL, output.result());
-        assertEquals(List.of("dead"), output.deadLetterQueueRecords().stream().map(org.apache.kafka.clients.producer.ProducerRecord::topic).toList());
+        assertTrue(output.deadLetterQueueRecords().isEmpty());
         var retry = guard.handleError(context, new org.apache.kafka.clients.producer.ProducerRecord<>("dead", new byte[1], new byte[1]),
                 new org.apache.kafka.common.errors.TimeoutException("later"));
         assertEquals(org.apache.kafka.streams.errors.ProductionExceptionHandler.Result.RETRY, retry.result());

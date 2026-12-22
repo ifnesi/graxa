@@ -343,7 +343,7 @@ filter needs adding to `dlqs[].reasons`.
 | Element with text and attributes | A scalar reads only its text; a record can keep both | Map a field to `"#text"` and add fields for the attributes ([worked example 5](WORKED-EXAMPLES.md#5-element-text-with-attributes)) |
 | Invalid routes file or unsupported schema | Startup stops before consuming messages | Fix the error ([startup checks](#startup-checks)) |
 | Destination subject `<to>-value` missing | Startup stops: the converter needs a writer schema | Register the subject and restart |
-| DLQ topic missing or not describable | Startup stops | Create the DLQ and its [ACLs](README.md#kafka-permissions) before rollout |
+| DLQ topic missing or not describable | Startup stops, naming the DLQ topic | Create the DLQ and its [ACLs](README.md#kafka-permissions) before rollout |
 | DLQ topic's `max.message.bytes` below a DLQ record | The app stops with the input uncommitted, and again at each restart | Keep it at least `max.request.size` ([size limits](README.md#size-limits)) |
 | Input topic or consumer group access denied | The app stops when Kafka reports it. Startup does not test it. | Create the [ACLs](README.md#kafka-permissions) before rollout |
 | Output or DLQ write denied | The first send stops the app with the input uncommitted. Startup does not test it. | Create the [ACLs](README.md#kafka-permissions) before rollout |

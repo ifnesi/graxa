@@ -87,25 +87,23 @@ public final class DeadLetter {
     }
 
     /**
-     * Streams' default, except for a DLQ record that cannot be sent (not retriable): fail without a
-     * second DLQ record. Streams 8.4.1 would build one for the failed DLQ send, too large again,
-     * recursively until a StackOverflowError hides the size error.
+     * A failed send is retried if retriable, otherwise it stops the app, without a DLQ record: unlike
+     * Streams' default. Only conversion errors are dead-lettered. Streams 8.4.1 would build a DLQ record
+     * for a failed DLQ send, too large again, recursively until a StackOverflowError hides the size error;
+     * for a failed output send, its DLQ send can wait 60 s for metadata before the real error is logged.
      */
     public static final class Production extends DefaultProductionExceptionHandler {
-        private String dlq;
-
         @Override
         public void configure(Map<String, ?> configs) {
-            dlq = dlqTopic(configs);
+            dlqTopic(configs);
             super.configure(configs);
         }
 
         @Override
         public ProductionExceptionHandler.Response handleError(ErrorHandlerContext context,
                                                                ProducerRecord<byte[], byte[]> record, Exception exception) {
-            if (dlq.equals(record.topic()) && !(exception instanceof RetriableException))
-                return ProductionExceptionHandler.Response.fail();
-            return super.handleError(context, record, exception);
+            return exception instanceof RetriableException
+                    ? ProductionExceptionHandler.Response.retry() : ProductionExceptionHandler.Response.fail();
         }
     }
 
