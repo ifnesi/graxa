@@ -19,7 +19,7 @@ Graxa has three components that work together or on their own:
 |---|---|
 | [**graxa-convert**](graxa-convert/README.md) | A stateless Kafka Streams app. Reads XML from input topics and writes Avro to output topics, using the latest schema of each output subject as the contract. Routes by message content (first match wins), runs exactly-once, and sends anything it cannot convert to Kafka Streams' own DLQ (KIP-1034): a copy of the input record with `__streams.errors.*` headers naming its source, and the error in `__streams.errors.message`, a stable reason code then the field path, when known. Includes offline tools to suggest a schema from samples or an XSD, validate routes and dry-run samples. |
 | [**graxa-smt**](graxa-smt/README.md) | A Kafka Connect transform (SMT) with the same conversion core: XML to a `Struct` typed by an XSD, or to schemaless JSON, inside any source or sink connector. Failures follow Connect's `errors.*` settings; on a sink with a dead letter queue topic and its context headers enabled, they land in Connect's DLQ, which graxa-dlq also browses and re-drives. |
-| [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app and a command line (`graxa-dlq.sh`) to browse dead-letter topics, filter by reason, source and time, archive messages and re-drive the original bytes to approved topics, with an audit trail of who did what. Reads each record's writer from its headers, in one topic or several, including any other DLQ that names the source topic, partition and offset in headers. |
+| [**graxa-dlq**](graxa-dlq/README.md) | **Gx DLQ Manager**: a web app and a command line (`graxa-dlq.sh`) to browse dead-letter topics, filter by status, writer, reason, source and time, archive messages and re-drive the original bytes to approved topics, with an audit trail of who did what. Reads each record's writer from its headers, in one topic or several, including any other DLQ that names the source topic, partition and offset in headers. |
 
 No new schema language and no code per message type: you write the Avro schema (or let
 [`suggest-schema`](#offline-tools-from-xml-to-a-schema-and-routes) draft it from your XML
@@ -44,8 +44,9 @@ The Gx DLQ Manager in the [demo](#quick-start): a failed record found, inspected
 | Convert XML inside a Kafka Connect connector (source or sink) | [graxa-smt/README.md](graxa-smt/README.md) |
 | Browse, re-drive, archive and audit DLQ messages | [graxa-dlq/README.md](graxa-dlq/README.md) |
 | Do the same from a shell, a script or CI | [graxa-dlq README · Command line](graxa-dlq/README.md#command-line) |
-| Re-drive a share group's (Queues for Kafka) dead-letter queue | [queues-for-kafka/README.md](queues-for-kafka/README.md) (a separate demo) |
+| Re-drive a share group's (Queues for Kafka) dead-letter queue | [graxa-dlq README · Share group DLQs](graxa-dlq/README.md#share-group-dlqs-queues-for-kafka); demo: [queues-for-kafka/README.md](queues-for-kafka/README.md) |
 | Sign people in and out of the Gx DLQ Manager (OIDC via a login proxy) | [graxa-dlq README · Authentication](graxa-dlq/README.md#authentication) |
+| Upgrade from 0.2 | [graxa-dlq README · Upgrading from 0.2](graxa-dlq/README.md#upgrading-from-02) |
 | Connect either app to a secured Kafka, and graxa-convert to Schema Registry | [docs/connecting.md](docs/connecting.md) |
 | Install on Kubernetes or OpenShift with Helm (login proxy, Ingress or Route included) | [charts/graxa/README.md](charts/graxa/README.md) |
 | Get editor completion and validation for routes | [graxa-convert/routes.schema.json](graxa-convert/routes.schema.json) (JSON Schema) |

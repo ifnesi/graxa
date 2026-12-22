@@ -41,9 +41,8 @@ missing schema or topic) never reach the DLQ: the app stops and needs operator a
   `use.latest.version=false`, the serializer looks up the exact writer schema used for
   conversion. **Restart to adopt a new version**, even if only the schema changed. Keep the
   previous version registered during rollout.
-- Kafka Streams logs each failure at WARN with the source coordinates and the exception, whose
-  message starts with the reason code. Exception messages may contain input details. Other
-  errors stop the app.
+- Conversion errors go to the DLQ. Fatal errors stop this instance
+  ([Dead-letter queue](#dead-letter-queue)).
 - **Exactly-once** (`processing.guarantee=exactly_once_v2`): each input message produces
   one committed output (or DLQ) message. Consumers must use `isolation.level=read_committed`.
 - Stateless: no state stores, no internal topics. Restart the app to pick up a changed
@@ -204,16 +203,18 @@ Raw invalid values in messages show at most 100 characters followed by an ellips
 shortened. Kafka Streams appends its headers and keeps the input's own: a message that was
 already a DLQ record, re-sent as it was, has two sets, and graxa-dlq can't re-drive the new DLQ
 record (**Unknown source**: two `topic` headers). graxa-dlq's own re-drives remove every DLQ
-header, so a re-driven message that fails again has one set.
+header, so a re-driven message that fails again has one set. graxa-convert 0.2 wrote
+`__dlq.errors.*` and `__dlq.graxa.errors.*` headers instead: see
+[Upgrading from 0.2](../graxa-dlq/README.md#upgrading-from-02).
 
 Only conversion errors go to the DLQ; an unexpected exception while converting counts as
 `VALUE_INVALID` ([DLQ reasons](CONFIG.md#dlq-reasons)). Anything else, such as an
-`OutOfMemoryError` or a failed send, stops the app with the input uncommitted, so it is read
-again after the fix. A failed send is retried if retriable; otherwise the app stops without a
-DLQ record, unlike Kafka Streams' default. A fatal error stops only this instance, with exit code
-1; other instances may take over its partitions and hit the same error. Kafka Streams logs each DLQ
-record at WARN with the source coordinates and the exception. Exception messages may contain
-input details.
+`OutOfMemoryError` or a non-retriable send failure, **stops the app**: here and in CONFIG.md that means this
+instance exits with code 1 and the input stays uncommitted, so it is read again after the fix;
+other instances keep running and may take over its partitions and hit the same error. A failed
+send is retried if retriable; otherwise it stops the app without a DLQ record, unlike Kafka
+Streams' default. Kafka Streams logs each DLQ record at WARN with the source coordinates and the
+exception. Exception messages may contain input details.
 
 Under exactly-once, a DLQ record and the input's offset commit in one transaction, like a
 converted record. The DLQ value is the original XML, so the topic has no schema: one DLQ for
@@ -244,12 +245,12 @@ input plus its diagnostic headers and framing.
 
 ### Re-drive with graxa-dlq
 
-Fix the cause first. [graxa-dlq](../graxa-dlq/README.md) lets you select committed DLQ
-records and re-send their unchanged key and value to the input topic. It removes the error
-headers and adds none; the audit topic records each re-drive, and History shows the latest
-action per DLQ record. If the XML itself needs correcting, the producer must send a corrected
-message. To enable re-drive, list the XML input topics in its `dlqs[].allowed-targets` and
-give its principal Write on them.
+Fix the cause first ([DLQ reasons](CONFIG.md#dlq-reasons)), then re-drive with
+[graxa-dlq](../graxa-dlq/README.md): it re-sends the DLQ record's key and value to the input topic
+([what a re-drive sends](../graxa-dlq/README.md#what-a-re-drive-sends)). If the XML itself needs
+correcting, the producer must send a corrected message. To enable re-drive, list the XML input
+topics in its `dlqs[].allowed-targets` and grant its
+[Kafka permissions](../graxa-dlq/README.md#kafka-permissions).
 
 ## Connecting and settings
 

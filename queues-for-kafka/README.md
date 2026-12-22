@@ -98,9 +98,9 @@ how it went. See
 - **The broker writes only six context headers by default** (`__dlq.errors.*`: source topic,
   partition and offset, group, delivery count and message). With
   `errors.deadletterqueue.copy.record.enable=true` it also copies the key and value, but never
-  the original headers. Either way the DLQ Manager knows the broker's records by their
-  `__dlq.errors.*` headers and reads the original from the source topic, so it needs Read there,
-  and an original past the source topic's retention can no longer be re-driven.
+  the original headers. Either way the DLQ Manager re-drives the original from the source topic,
+  so it needs Read there, and an original past the source topic's retention can no longer be
+  re-driven ([Share group DLQs](../graxa-dlq/README.md#share-group-dlqs-queues-for-kafka)).
 - **The chefs read committed records only** (`share.isolation.level=read_committed`): a re-drive
   is a Kafka transaction, so its orders appear once it commits.
 - **A slow chef loses the order.** A chef holds an order for up to one minute from when it got

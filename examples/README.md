@@ -1,7 +1,7 @@
 # Examples
 
 Two realistic XML feeds, the routes that convert them and the Avro schemas they convert
-to. They need no cluster: the [offline tools](../graxa-convert/README.md#offline-workflow)
+to. They need no cluster: the [offline tools](../graxa-convert/README.md#offline-tools)
 and the tests (`ExamplesEndToEndTest`, `XsdSchemaTest`, `SuggestSchemaTest`) run on them.
 The root [docker-compose.yml](../docker-compose.yml) creates the topics and registers the
 schemas, so the same files also work against Confluent Platform. All names, codes, IBANs

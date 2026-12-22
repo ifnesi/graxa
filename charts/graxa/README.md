@@ -97,7 +97,8 @@ Put the routes in the values file as `convert.routes: |` (a multi-line string).
 
 ## Connecting to Kafka and Schema Registry
 
-Both apps pass client properties through unchanged, so SASL/PLAIN, SCRAM, OAUTHBEARER, mTLS
+Both apps pass client properties through as given, except for the processing settings each
+sets itself, so SASL/PLAIN, SCRAM, OAUTHBEARER, mTLS
 and Schema Registry basic, bearer (OAuth) or mTLS auth all work
 ([examples](../../docs/connecting.md)).
 
@@ -196,7 +197,7 @@ dlq:
                     SHAPE_INVALID, SELECTOR_MISSING, SELECTOR_UNKNOWN, SELECTOR_REPEATED,
                     UNKNOWN_FIELDS, KEY_MISSING, KEY_REPEATED, OUTPUT_TOO_LARGE]
           value-format: auto
-          allowed-targets: [payments.credit-transfers.xml]
+          allowed-targets: [logistics.shipment-events.xml, payments.credit-transfers.xml]   # your routes' `from` topics
 ```
 
 The DLQ Manager always runs one replica: its transactional producer fences a second one.

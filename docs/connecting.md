@@ -1,8 +1,9 @@
 # Connecting to Kafka and Schema Registry
 
 graxa-convert, the Gx DLQ Manager (graxa-dlq) and `suggest-schema.sh --topic` read their
-client settings the same way. The properties go to the Apache Kafka and Confluent clients
-**unchanged**, so every mechanism those clients support works without code: SASL/PLAIN,
+client settings the same way. The properties go to the Apache Kafka and Confluent clients as
+given, except for the processing settings each app sets itself, so every mechanism those
+clients support works without code: SASL/PLAIN,
 SCRAM, OAUTHBEARER (OAuth 2 / OIDC), mTLS and Kerberos for Kafka; basic auth, bearer tokens
 (OAuth) and mTLS for Schema Registry. Confluent Platform, Confluent Cloud and Apache Kafka
 alike.
@@ -126,8 +127,9 @@ bearer.auth.scope=schema_registry
 #   bearer.auth.identity.pool.id=pool-xxxx
 ```
 
-Other `bearer.auth.credentials.source` values: `SASL_OAUTHBEARER_INHERIT` reuses the Kafka
-client's OAuth login, `STATIC_TOKEN` sends `bearer.auth.token` as is. For mTLS set
+Another `bearer.auth.credentials.source` value: `STATIC_TOKEN` sends `bearer.auth.token` as is.
+The Schema Registry settings are loaded on their own, so they need their own OAuth settings, as
+above, even when Kafka uses OAUTHBEARER. For mTLS set
 `schema.registry.ssl.keystore.*` like the Kafka keystore.
 
 ## What each app needs next
@@ -136,4 +138,5 @@ client's OAuth login, `STATIC_TOKEN` sends `bearer.auth.token` as is. For mTLS s
 |---|---|---|
 | graxa-convert | [ACL list](../graxa-convert/README.md#kafka-permissions) | [Other settings](../graxa-convert/README.md#other-settings) |
 | Gx DLQ Manager | [ACL list](../graxa-dlq/README.md#kafka-permissions) | [The app towards Kafka](../graxa-dlq/README.md#the-app-towards-kafka) |
+| `graxa-dlq.sh` | Depends on the [command](../graxa-dlq/README.md#command-line) | `--command-config <file>` replaces the file and the variables; `--bootstrap-server` overrides the address ([Command line](../graxa-dlq/README.md#command-line)) |
 | Helm chart | as above | [Connecting to Kafka and Schema Registry](../charts/graxa/README.md#connecting-to-kafka-and-schema-registry) (Secrets mounted in `/etc/graxa`) |

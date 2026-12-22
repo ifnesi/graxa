@@ -329,12 +329,16 @@ and message; Kafka Streams also logs the stack trace at WARN.
 To check a fix, run ValidateRoutes and DryRun on the original XML, roll out the change, and
 restart graxa-convert for a schema or size-limit change. Then re-drive a small selection to the original
 `from` topic and verify the output before re-driving the rest. Re-drive sends the original
-key and XML again: it cannot repair the payload. A row that cannot be re-driven needs the
-input topic in the Gx DLQ Manager's `allowed-targets` and Write on it
-([setup](../graxa-dlq/README.md#kafka-permissions)). A reason missing from the **Reason**
+key and XML again: it cannot repair the payload
+([what a re-drive sends](../graxa-dlq/README.md#what-a-re-drive-sends)). A row that cannot be
+re-driven needs the input topic in the Gx DLQ Manager's `allowed-targets` and its
+[Kafka permissions](../graxa-dlq/README.md#kafka-permissions). A reason missing from the **Reason**
 filter needs adding to `dlqs[].reasons`.
 
 ## Other outcomes
+
+*Stops the app* means this instance exits with code 1, its input uncommitted
+([details](README.md#dead-letter-queue)).
 
 | Situation | Outcome | Setting or action |
 |---|---|---|
@@ -775,7 +779,8 @@ matcher when available. By default records and nullable fields use plain JSON.
 Timestamps appear as UTC ISO-8601 strings. Add `--avro-json` for Avro union tags
 like `{"string":"NRSL"}` and numeric epoch timestamps. Capture results also appear in a plain
 `extras` object, regardless of the configured map field name. DLQ results show
-`reason` and `message` with the same UTF-8 limit as the app. They do not stop the
+`reason` and `message`, the message cut at 1,024 UTF-8 bytes (the app's `__streams.errors.message`
+is not cut). They do not stop the
 run. DryRun exits 0 after processing the samples, even for DLQ results. Bad arguments,
 invalid configuration or unreadable files give exit code 1.
 
