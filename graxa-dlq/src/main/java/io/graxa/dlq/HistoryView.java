@@ -29,14 +29,15 @@ class HistoryView extends TopicView {
     /** The rows of the shown page, the grid's items. */
     private final List<Row> rows = new ArrayList<>();
 
-    HistoryView(MainLayout app, DlqProperties.Dlq dlq) {
+    /** previous: the view of the DLQ left, whose filters this one keeps; null for none. */
+    HistoryView(MainLayout app, DlqProperties.Dlq dlq, HistoryView previous) {
         super(app, dlq, Preferences.HISTORY_SORT);
         action.setItems(AuditRecord.Action.values());
-        action.setPlaceholder("All");
         action.setClearButtonVisible(true);
+        if (previous != null) action.setValue(previous.action.getValue());
         action.addValueChangeListener(e -> runSearch());
-        user = new HistoryFilter("User");
-        target = new HistoryFilter("Target topic");
+        user = new HistoryFilter("User", previous == null ? null : previous.user.query);
+        target = new HistoryFilter("Target topic", previous == null ? null : previous.target.query);
         filters.add(action, user, target, refresh);
         buildGrid();
     }
@@ -84,11 +85,14 @@ class HistoryView extends TopicView {
         private final Set<String> choices = new TreeSet<>();
         private String query;
 
-        HistoryFilter(String label) {
+        /** kept: the effective search text of the DLQ left (it may be typed text, not a selection). */
+        HistoryFilter(String label, String kept) {
             super(label);
             setItems(choices);
             setAllowCustomValue(true);
             setClearButtonVisible(true);
+            query = kept;
+            setValue(kept);
             addCustomValueSetListener(e -> setValue(e.getDetail()));
             addValueChangeListener(e -> search(e.getValue()));
             // A selection can arrive before a debounced input event. Cancel the pending

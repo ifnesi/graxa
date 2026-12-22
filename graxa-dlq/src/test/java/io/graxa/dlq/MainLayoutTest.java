@@ -227,11 +227,15 @@ class MainLayoutTest {
         when(audit.find("dead", 0, 2)).thenReturn(AuditRecord.initial(denied).withArchive(true, "alice", TO, null));
         ComboBox<DlqBrowser.StatusFilter> status = find(app, ComboBox.class).stream()
                 .filter(c -> "Status".equals(c.getLabel())).findFirst().orElseThrow();
-        assertThat(status.getValue()).isEqualTo(DlqBrowser.StatusFilter.ALL);
+        assertThat(status.getValue()).as("empty, like the other filters").isNull();
+        assertThat(status.getListDataView().getItems()).doesNotContain(DlqBrowser.StatusFilter.ALL);
         status.setValue(DlqBrowser.StatusFilter.BLOCKED);
         verify(browser).page(eq("dead"), argThat(q -> q.status() == DlqBrowser.StatusFilter.BLOCKED), startsAt(Map.of()));
         button(app, "Select all on page").click();
         assertThat(button(app, "Unarchive (1)").isEnabled()).isTrue();
+        clearInvocations(browser);
+        status.clear();
+        verify(browser).page(eq("dead"), argThat(q -> q.status() == DlqBrowser.StatusFilter.ALL), startsAt(Map.of()));
         find(app, Tabs.class).getFirst().setSelectedIndex(1);
         ComboBox<AuditRecord.Action> action = find(app, ComboBox.class).stream()
                 .filter(c -> "Action".equals(c.getLabel())).findFirst().orElseThrow();
@@ -762,6 +766,11 @@ class MainLayoutTest {
         return find(app, ComboBox.class).stream().filter(c -> "Writer".equals(c.getLabel())).findFirst().orElseThrow();
     }
 
+    @SuppressWarnings("unchecked")
+    private <T> ComboBox<T> combo(String label) {
+        return find(app, ComboBox.class).stream().filter(c -> label.equals(c.getLabel())).findFirst().orElseThrow();
+    }
+
     @Test void theWriterFilterSearchesAndFollowsTheFilterLifecycle() {
         var other = new DlqProperties.Dlq("second",
                 List.of("bad"), DlqProperties.ValueFormat.XML, List.of("input"));
@@ -780,14 +789,57 @@ class MainLayoutTest {
         clearInvocations(browser);
         writerFilter().clear();
         verify(browser).page(eq("dead"), argThat(q -> q.writer() == null), startsAt(Map.of()));
-        writerFilter().setValue(DlqMessage.Writer.STREAMS);
-        @SuppressWarnings("unchecked")
-        ComboBox<DlqProperties.Dlq> picker = find(app, ComboBox.class).stream()
-                .filter(c -> "DLQ topic".equals(c.getLabel())).findFirst().orElseThrow();
-        picker.setValue(other);
-        assertThat(writerFilter().getValue()).isNull();
+        writerFilter().setValue(DlqMessage.Writer.OTHER);
+        combo("DLQ topic").setValue(other);
+        assertThat(writerFilter().getValue()).as("Other is not offered on second").isNull();
         assertThat(writerFilter().getListDataView().getItems()).doesNotContain(DlqMessage.Writer.OTHER).hasSize(5);
         verify(browser).page(eq("second"), argThat(q -> q.writer() == null), startsAt(Map.of()));
+    }
+
+    @Test void switchingDlqKeepsTheFiltersThatApplyOnBothTabs() {
+        var other = new DlqProperties.Dlq("second",
+                List.of("bad"), DlqProperties.ValueFormat.XML, List.of("input"));
+        when(config.dlqs()).thenReturn(List.of(DLQ, other));
+        topics.put("second", topics.get("dead"));
+        when(browser.page(eq("second"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(), Map.of(), null));
+        app = new MainLayout(config, access, audit, browser, history, redrive, Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
+        var tabs = find(app, Tabs.class).getFirst();
+        // Messages: every filter set; then History: Action, a selected user and a typed, unselected target.
+        this.<DlqBrowser.StatusFilter>combo("Status").setValue(DlqBrowser.StatusFilter.BLOCKED);
+        writerFilter().setValue(DlqMessage.Writer.STREAMS);
+        this.<String>combo("Reason").setValue("bad");
+        this.<String>combo("Source topic").setValue("input");
+        find(app, TextField.class).stream().filter(f -> "Key contains".equals(f.getLabel())).findFirst().orElseThrow().setValue("k-1");
+        tabs.setSelectedIndex(1);
+        assertThat(this.<AuditRecord.Action>combo("Action").getPlaceholder()).as("empty, like every filter").isNull();
+        this.<AuditRecord.Action>combo("Action").setValue(AuditRecord.Action.REDRIVE);
+        historyFilter("User").setValue("tester");
+        var target = historyFilter("Target topic").getElement();
+        target.getNode().getFeature(ElementListenerMap.class).fireEvent(new DomEvent(target, "history-search",
+                JsonNodeFactory.instance.objectNode().put("event.detail", "inp")));
+        clearInvocations(browser, history);
+
+        // Switched on History: one search, History's, on the new DLQ, with its filters.
+        combo("DLQ topic").setValue(other);
+        verify(history).page(eq("second"), any(), any(), eq("tester"), eq("inp"), eq(AuditRecord.Action.REDRIVE), eq(0));
+        verify(browser, never()).page(any(), any(), any(DlqBrowser.Bounds.class));
+        assertThat(historyFilter("Target topic").getValue()).as("the typed text shows").isEqualTo("inp");
+        // Messages, rebuilt while hidden, kept Status, Writer, Reason ("bad" is in second's reasons) and Key; not Source.
+        tabs.setSelectedIndex(0);
+        verify(browser).page(eq("second"), argThat(q -> q.status() == DlqBrowser.StatusFilter.BLOCKED
+                && q.writer() == DlqMessage.Writer.STREAMS && "bad".equals(q.reason()) && q.source() == null
+                && "k-1".equals(q.keyContains())), startsAt(Map.of()));
+        // A kept filter still clears.
+        clearInvocations(browser);
+        this.<DlqBrowser.StatusFilter>combo("Status").clear();
+        verify(browser).page(eq("second"), argThat(q -> q.status() == DlqBrowser.StatusFilter.ALL), startsAt(Map.of()));
+
+        // A reason the new DLQ does not list is dropped; an empty Status stays empty.
+        combo("DLQ topic").setValue(DLQ);
+        this.<String>combo("Reason").setValue("other");
+        combo("DLQ topic").setValue(other);
+        assertThat(this.<String>combo("Reason").getValue()).isNull();
+        assertThat(this.<DlqBrowser.StatusFilter>combo("Status").getValue()).isNull();
     }
 
     @Test @SuppressWarnings("unchecked")

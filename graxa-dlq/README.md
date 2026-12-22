@@ -248,7 +248,7 @@ original, **No read access** (missing Read).
 - The **Messages** and **History** tabs sit in the top bar beside **Gx DLQ Manager** and the
   Graxa logo. The highlighted tab uses the full content width. Switching tabs runs a fresh
   search from the first page.
-- Both tabs share the DLQ and the date range, and each remembers its own filters for that DLQ.
+- Both tabs share the DLQ and the date range, and each remembers its own filters, also when you switch DLQ.
 - The top bar shows the cluster label, so you always see which cluster you are working on,
   and a person icon that opens the **account menu**: who is signed in, **Time zone**,
   **Auto-refresh**, the light/dark theme, **About** (the version, the build's commit when
@@ -261,7 +261,8 @@ original, **No read access** (missing Read).
 
 ### Filters and searching
 
-- **DLQ topic** switches queues by topic name.
+- **DLQ topic** switches queues by topic name. The filters stay, except Source topic, and a Reason or
+  Writer **Other** that the new DLQ doesn't offer.
 - **Source topic** lists names seen in the records' source `topic` header (for example
   `__streams.errors.topic`) as you scan pages of this DLQ. You can also enter a name directly.
   The list is independent of re-drive permissions.
@@ -277,7 +278,7 @@ original, **No read access** (missing Read).
   switches to **Custom**: your dates stay as entered and only an untouched To follows the
   current time. Range is shared by both tabs and remembered in this browser; a new browser
   starts at `ui.default-range`.
-- **Status** defaults to **All**. **Pending** excludes archived, re-driven and blocked rows.
+- **Status** is empty by default: every status. **Pending** excludes archived, re-driven and blocked rows.
   **Blocked** includes records with several writers' headers or none, missing source headers, sources outside the allow-list, missing
   topics and denied writes, and for share group records invalid source references, denied reads and expired originals. **Archived**, **Re-driven** and **Blocked** may overlap. Status
   follows the selection box, and is applied during scanning alongside Writer and Reason, so the scan

@@ -51,14 +51,11 @@ class MessagesView extends TopicView {
     private final Button unarchive = new Button("Unarchive (0)", e -> app.confirmArchive(grid.getSelectedItems().stream()
             .filter(m -> archived(audits.get(m))).toList(), false));
 
-    MessagesView(MainLayout app, DlqProperties.Dlq dlq) {
+    /** previous: the view of the DLQ left, whose filters this one keeps where they apply; null for none. */
+    MessagesView(MainLayout app, DlqProperties.Dlq dlq, MessagesView previous) {
         super(app, dlq, Preferences.MESSAGES_SORT);
-        status.setItems(DlqBrowser.StatusFilter.values());
-        status.setValue(DlqBrowser.StatusFilter.ALL);
-        status.addValueChangeListener(e -> {
-            if (e.getValue() == null) status.setValue(DlqBrowser.StatusFilter.ALL);
-            else runSearch();
-        });
+        // Empty is every status, like the other filters.
+        status.setItems(Arrays.stream(DlqBrowser.StatusFilter.values()).filter(s -> s != DlqBrowser.StatusFilter.ALL).toList());
         // Other only with the DLQ's own source-header-prefix: without one no record is Other.
         writer.setItems(Arrays.stream(DlqMessage.Writer.values())
                 .filter(w -> w != DlqMessage.Writer.OTHER || dlq.sourceHeaderPrefix() != null).toList());
@@ -70,16 +67,32 @@ class MessagesView extends TopicView {
             if (sources.add(e.getDetail())) source.getDataProvider().refreshAll();
             source.setValue(e.getDetail());
         });
+        if (previous != null) keep(previous);
+        status.setClearButtonVisible(true);
         writer.setClearButtonVisible(true);
         reason.setClearButtonVisible(true);
         source.setClearButtonVisible(true);
         key.setClearButtonVisible(true);
+        status.addValueChangeListener(e -> runSearch());
         writer.addValueChangeListener(e -> runSearch());
         reason.addValueChangeListener(e -> runSearch());
         source.addValueChangeListener(e -> runSearch());
         autoSearch(key);
         filters.add(status, writer, reason, source, key, refresh);
         buildGrid();
+    }
+
+    /**
+     * Before the listeners, so nothing searches yet: Status, Key contains, Writer and Reason when this DLQ offers
+     * them. Source topic is cleared: its choices are the left DLQ's sources.
+     */
+    private void keep(MessagesView previous) {
+        status.setValue(previous.status.getValue());
+        key.setValue(previous.key.getValue());
+        var w = previous.writer.getValue();
+        if (w != DlqMessage.Writer.OTHER || dlq.sourceHeaderPrefix() != null) writer.setValue(w);
+        var r = previous.reason.getValue();
+        if (r != null && dlq.reasons().contains(r)) reason.setValue(r);
     }
 
     /** The grid and its actions, built once: each load only replaces the rows (see display). */
@@ -187,8 +200,8 @@ class MessagesView extends TopicView {
                     + Statuses.APP + "."));
             return;
         }
-        if (query == null) query = new DlqBrowser.Search(from(), to(), reason.getValue(), source.getValue(), key.getValue(), status.getValue(),
-                untilNow(), writer.getValue());
+        if (query == null) query = new DlqBrowser.Search(from(), to(), reason.getValue(), source.getValue(), key.getValue(),
+                Objects.requireNonNullElse(status.getValue(), DlqBrowser.StatusFilter.ALL), untilNow(), writer.getValue());
         // A new search or a refresh after an action counts again; moving between pages does not.
         DlqBrowser.Page page = null;
         boolean failed = false;

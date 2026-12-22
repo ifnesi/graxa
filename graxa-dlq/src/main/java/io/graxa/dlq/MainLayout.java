@@ -201,19 +201,20 @@ public class MainLayout extends AppLayout implements HasDynamicTitle {
 
     @Override public String getPageTitle() { return config.branding().title(); }
 
+    /** A new DLQ: each view opened so far is rebuilt with its filters; a view never opened stays unbuilt. */
     void choose(DlqProperties.Dlq dlq) {
-        messagesView = null;
-        historyView = null;
+        messagesView = messagesView == null ? null : new MessagesView(this, dlq, messagesView);
+        historyView = historyView == null ? null : new HistoryView(this, dlq, historyView);
         showTab(dlq);
     }
 
     private void showTab(DlqProperties.Dlq dlq) {
         var previous = view;
         if (tabs.getSelectedTab() == messages) {
-            if (messagesView == null) messagesView = new MessagesView(this, dlq);
+            if (messagesView == null) messagesView = new MessagesView(this, dlq, null);
             view = messagesView;
         } else {
-            if (historyView == null) historyView = new HistoryView(this, dlq);
+            if (historyView == null) historyView = new HistoryView(this, dlq, null);
             view = historyView;
         }
         if (previous != null) {
