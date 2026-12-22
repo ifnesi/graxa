@@ -4,8 +4,8 @@ description: >-
   Graxa on Kubernetes: graxa-convert (XML to Avro with Kafka Streams) and graxa-dlq
   (Gx DLQ Manager, browse and re-drive dead letters) behind a login proxy.
 type: application
-version: 0.2.0          # the chart
-appVersion: "0.2.0"     # default image tag of both apps
+version: 0.3.0          # the chart
+appVersion: "0.3.0"     # default image tag of both apps
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/ifnesi/graxa
 sources: [https://github.com/ifnesi/graxa]
