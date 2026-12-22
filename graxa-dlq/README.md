@@ -13,11 +13,11 @@ each record's writer from its own headers, so one DLQ topic may hold records of 
 ([DLQ headers](#dlq-headers)); another writer that names the source topic, partition and offset
 in headers can be configured.
 
-![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml; graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq as headers naming the input record and the reason; the Gx DLQ Manager filters by reason and source, opens the record (error, the original XML read from its input topic, headers) and re-drives it; the original is back on the XML topic, fails again and lands as a new DLQ record, the first one shows Re-drives 1, History shows the latest action per DLQ record, and the graxa.dlq-audit topic records each one](../docs/graxa-dlq-demo.gif)
+![Gx DLQ Manager demo: XML arrives on logistics.shipment-events.xml and graxa-convert, a Kafka Streams app, writes Avro; a record it cannot convert lands in graxa.dlq as a copy with __streams.errors.* headers; the Gx DLQ Manager filters by writer, reason and source topic, opens the record (the error, the copied XML, every header) and re-drives it to its input topic in one transaction; it fails again and lands as a new DLQ record, the first one shows Re-drives 1, History shows who re-drove it, and the graxa.dlq-audit topic records the action](../docs/graxa-dlq-demo.gif)
 
 How a failed message reaches the DLQ and comes back:
 
-![DLQ lifecycle: the graxa-convert Kafka Streams app sends a failing record to the graxa.dlq topic with its source and reason; an operator browses it in the graxa-dlq web app, fixes the cause and re-drives the same bytes to the input topic in one transaction, recorded in the graxa.dlq-audit topic; graxa-convert then converts it or sends it back as a new DLQ record](../docs/dlq-lifecycle.svg)
+![DLQ lifecycle: the graxa-convert Kafka Streams app sends a copy of a failing input record to the graxa.dlq topic, with __streams.errors.* headers naming its source and reason; an operator browses it in the graxa-dlq web app, fixes the cause and re-drives the same bytes to the input topic in one transaction, recorded in the graxa.dlq-audit topic; graxa-convert then converts it or sends it back as a new DLQ record](../docs/dlq-lifecycle.svg)
 
 ## Terms
 
@@ -685,7 +685,7 @@ means no access. Availability is an estimate until the next refresh.
 History, re-drive, archive and unarchive. It runs the app's own code from the same jar (no web
 server, no login proxy), and Kafka's authentication and ACLs are its only access control.
 
-![Gx DLQ Manager command line demo: graxa-dlq.sh --help lists every command and option, the configuration sources and the exit codes; client.properties says where Kafka is and application.yaml configures the DLQ; in the Queues for Kafka demo a chef rejects one order and releases another until the delivery limit, so the broker dead-letters both; messages lists both DLQ records with the broker's reason and the web UI's status, then filters them by reason; redrive is a dry run; archive marks one record with a note, as alice; redrive --execute re-drives the other and skips the archived one; the chef gets the order again; history shows the archive and the re-drive, who did them and where Kafka wrote the copy](../docs/qfk-cli-demo.gif)
+![Gx DLQ Manager command line demo: graxa-dlq.sh --help lists the commands, options, configuration sources and exit codes; client.properties says where Kafka is and application.yaml configures the DLQ; a chef rejects one order and releases another until the delivery limit, so the broker dead-letters both; messages lists both DLQ records with their status, writer and the broker's reason, then filters them by reason; redrive is a dry run; archive marks one record with a note; redrive --execute re-drives the other and skips the archived one; the chef gets the order again with delivery 1; history shows the archive and the re-drive, who did them and where Kafka wrote the copy](../docs/qfk-cli-demo.gif)
 
 ```bash
 graxa-dlq.sh <command> [options]    # scripts/graxa-dlq.sh here; on PATH in the image

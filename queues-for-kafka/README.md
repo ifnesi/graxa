@@ -6,7 +6,7 @@ order. A rejected order, or one released until it reaches the delivery limit, go
 group's dead-letter queue (KIP-1191). The [Gx DLQ Manager](../graxa-dlq/README.md) shows why each
 order failed and re-drives it to the kitchen.
 
-![Queues for Kafka demo: a waiter sends three orders to qfk.orders; Chef-1, in the share group qfk-chefs, accepts one, rejects one and releases the third until the delivery limit of 3, so the broker writes two records to dlq.qfk.orders; the Gx DLQ Manager shows both with the broker's reason, opens one with the original read from qfk.orders, its group and deliveries, and re-drives both; Chef-1 gets them again as new records with delivery 1 and accepts them, and History shows each re-drive](../docs/qfk-demo.gif)
+![Queues for Kafka demo: a waiter sends three orders to qfk.orders; a chef in the share group qfk-chefs accepts one, rejects one and releases the third until the delivery limit of 3, so the broker writes two records to dlq.qfk.orders; the Gx DLQ Manager shows both with the writer Queues for Kafka and the broker's reason, opens one (only __dlq.errors.* headers, the original order read from qfk.orders) and re-drives both; the chef gets them again as new records with delivery 1 and accepts them, and History shows each re-drive](../docs/qfk-demo.gif)
 
 | Service | What it is |
 | --- | --- |
@@ -58,7 +58,7 @@ its data inside its container.
 The same story with `graxa-dlq.sh`, the DLQ Manager's command line, run on your machine. It uses
 the app's code and configuration, so the page and History see what it does.
 
-![Gx DLQ Manager command line demo: graxa-dlq.sh --help lists every command and option, the configuration sources and the exit codes; client.properties says where Kafka is (and would hold the credentials) and application.yaml configures the DLQ; Chef-1 rejects one order and releases another until the delivery limit, so the broker dead-letters both; messages lists both DLQ records with the broker's reason and the web UI's status, then filters them by reason; redrive is a dry run; archive marks one record with a note, as alice; redrive --execute re-drives the other and skips the archived one; Chef-1 gets the order again with delivery 1; history shows the archive and the re-drive, who did them and where Kafka wrote the copy](../docs/qfk-cli-demo.gif)
+![Gx DLQ Manager command line demo: graxa-dlq.sh --help lists the commands, options, configuration sources and exit codes; client.properties says where Kafka is and application.yaml configures the DLQ; a chef rejects one order and releases another until the delivery limit, so the broker dead-letters both; messages lists both DLQ records with their status, writer and the broker's reason, then filters them by reason; redrive is a dry run; archive marks one record with a note; redrive --execute re-drives the other and skips the archived one; the chef gets the order again with delivery 1; history shows the archive and the re-drive, who did them and where Kafka wrote the copy](../docs/qfk-cli-demo.gif)
 
 It needs JDK 21. The launcher is [`graxa-dlq/scripts/graxa-dlq.sh`](../graxa-dlq/scripts/graxa-dlq.sh);
 in the repository it builds the jar first (a few minutes the first time). It takes two files:
