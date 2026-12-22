@@ -129,9 +129,13 @@ public final class App {
         return p;
     }
 
+    /**
+     * This instance only: SHUTDOWN_APPLICATION is sent through the consumer group, so a thread that cannot
+     * join it (no Describe on the input, no access to the group) is replaced by another that fails the same way.
+     */
     static StreamThreadExceptionResponse onStreamFailure(Throwable failure) {
-        log.error("stream thread died, shutting down so Kubernetes restarts the pod", failure);
-        return StreamThreadExceptionResponse.SHUTDOWN_APPLICATION;
+        log.error("stream thread died, shutting down this instance so Kubernetes restarts the pod", failure);
+        return StreamThreadExceptionResponse.SHUTDOWN_CLIENT;
     }
 
     static int exitCode(KafkaStreams.State state) {

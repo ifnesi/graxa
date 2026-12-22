@@ -14,7 +14,6 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.kafka.streams.KafkaStreams;
 import org.apache.kafka.streams.StreamsConfig;
-import org.apache.kafka.streams.errors.StreamsUncaughtExceptionHandler.StreamThreadExceptionResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -107,7 +106,7 @@ class DeadLetterBrokerTest {
         p.put(StreamsConfig.STATE_DIR_CONFIG, System.getProperty("java.io.tmpdir") + "/dlqtest-" + id + "-" + apps.size());
         var app = new KafkaStreams(App.topology(routes, registry, Map.of("schema.registry.url", "mock://" + scope),
                 XmlToAvro::parse, new GenericAvroSerde(registry), topic -> requestSize), p);
-        app.setUncaughtExceptionHandler(e -> { failure.set(e); return StreamThreadExceptionResponse.SHUTDOWN_CLIENT; });
+        app.setUncaughtExceptionHandler(e -> { failure.set(e); return App.onStreamFailure(e); });
         apps.add(app);
         app.start();
         return app;

@@ -209,7 +209,8 @@ header, so a re-driven message that fails again has one set.
 Only conversion errors go to the DLQ; an unexpected exception while converting counts as
 `VALUE_INVALID` ([DLQ reasons](CONFIG.md#dlq-reasons)). Anything else, such as an
 `OutOfMemoryError` or a failed send, stops the app with the input uncommitted, so it is read
-again after the fix. Kafka Streams logs each DLQ
+again after the fix. A fatal error stops only this instance, with exit code 1; other instances
+may take over its partitions and hit the same error. Kafka Streams logs each DLQ
 record at WARN with the source coordinates and the exception. Exception messages may contain
 input details.
 
@@ -357,6 +358,7 @@ shows the shape). Then:
 The startup, readiness and liveness probes read `/tmp/graxa-state`, updated on each Kafka
 Streams state change. Only `RUNNING` and `REBALANCING` pass. Allow a few minutes at startup
 for schema lookups, the DLQ topic check and Streams initialization.
+The probes show the state, not progress: watch consumer lag and restarts too.
 
 ## Files
 

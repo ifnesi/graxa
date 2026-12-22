@@ -55,9 +55,9 @@ class CorrectnessAuditTest {
         return lower(key, value, headers) + 21 + 10 * headers.length + 5;
     }
 
-    // F: Woodstox lazy parsing throws WstxLazyException (RuntimeException), not XMLStreamException.
+    // F (fixed; the original finding): Woodstox lazy parsing throws WstxLazyException (RuntimeException), not XMLStreamException.
     // parse() catches only IOException | XMLStreamException, so one message kills the stream thread
-    // (SHUTDOWN_APPLICATION) instead of going to the DLQ: a poison pill that crash-loops the pod.
+    // (shutdown) instead of going to the DLQ: a poison pill that crash-loops the pod.
     @Test void undeclaredEntityGoesToDlqInsteadOfKillingTheApp() throws Exception {
         start();
         var in = driver.createInputTopic("direct", new StringSerializer(), new StringSerializer());
@@ -68,10 +68,10 @@ class CorrectnessAuditTest {
         assertEquals("XML_MALFORMED", DlqRecords.reason(record.headers()));
     }
 
-    // F: DLQ record = original XML + original headers + up to ~4 KB graxa headers. An input that
+    // F (fixed; the original finding, before KIP-1034): DLQ record = original XML + original headers + up to ~4 KB graxa headers. An input that
     // fits the producer's max.request.size (1 MiB default, nothing overrides it, no
     // ProductionExceptionHandler) produces a DLQ record that does not: RecordTooLargeException ->
-    // FAIL -> SHUTDOWN_APPLICATION -> same offset again after restart.
+    // FAIL -> shutdown -> same offset again after restart.
     @Test void dlqRecordFitsWhenInputFits() throws Exception {
         start();
         int limit = 1_048_576;

@@ -345,7 +345,9 @@ filter needs adding to `dlqs[].reasons`.
 | Destination subject `<to>-value` missing | Startup stops: the converter needs a writer schema | Register the subject and restart |
 | DLQ topic missing or not describable | Startup stops | Create the DLQ and its [ACLs](README.md#kafka-permissions) before rollout |
 | DLQ topic's `max.message.bytes` below a DLQ record | The app stops with the input uncommitted, and again at each restart | Keep it at least `max.request.size` ([size limits](README.md#size-limits)) |
-| Input or output topic missing, or access denied | Consumption is blocked, or delivery retries end in app shutdown. Startup does not test these. | Create the topics and [ACLs](README.md#kafka-permissions) before rollout |
+| Input topic or consumer group access denied | The app stops when Kafka reports it. Startup does not test it. | Create the [ACLs](README.md#kafka-permissions) before rollout |
+| Output or DLQ write denied | The first send stops the app with the input uncommitted. Startup does not test it. | Create the [ACLs](README.md#kafka-permissions) before rollout |
+| Input or output topic missing | Consumption is blocked, or a send fails and stops the app. Startup does not test these. | Create the topics before rollout |
 | Input larger than `max.request.size` | It cannot be copied to the DLQ either, so the app stops rather than lose it | Raise the limit before allowing bigger inputs ([size limits](README.md#size-limits)) |
 
 ## Startup checks

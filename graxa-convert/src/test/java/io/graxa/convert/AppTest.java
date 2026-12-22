@@ -340,7 +340,7 @@ class AppTest {
     }
 
     @Test void streamFailureShutsDownAndExitsWithError() {
-        assertEquals(StreamThreadExceptionResponse.SHUTDOWN_APPLICATION,
+        assertEquals(StreamThreadExceptionResponse.SHUTDOWN_CLIENT,
                 App.onStreamFailure(new IllegalStateException("test failure")));
         assertEquals(1, App.exitCode(KafkaStreams.State.ERROR));
         assertEquals(0, App.exitCode(KafkaStreams.State.NOT_RUNNING));

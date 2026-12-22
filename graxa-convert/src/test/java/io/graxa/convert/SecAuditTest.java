@@ -31,9 +31,9 @@ class SecAuditTest {
         return Routes.load(routes.toString()).routes().getFirst();   // startup validation accepts it
     }
 
-    /** F-1: an ordinary-looking regex + a long selector value from an untrusted message throws
+    /** F-1 (fixed; the original finding): an ordinary-looking regex + a long selector value from an untrusted message throws
      *  StackOverflowError. RouteProcessor only catches ConversionException, so the Error kills the
-     *  stream thread -> SHUTDOWN_APPLICATION -> restart -> same record again (poison pill crash loop). */
+     *  stream thread -> shutdown -> restart -> same record again (poison pill crash loop). */
     @Test void longSelectorWithGroupedRepetitionCrashesInsteadOfDeadLettering() throws Exception {
         var r = route("[a-z]+(\\.[a-z]+)*\\.event");
         var processor = new RouteProcessor(r, List.of(
