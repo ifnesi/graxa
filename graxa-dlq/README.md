@@ -209,7 +209,8 @@ Update the ACLs and configuration together when a route changes.
 | Each allowed input topic | Write and Describe to re-drive there, and Read to re-drive a [share group's record](#share-group-dlqs-queues-for-kafka): the app reads the original there. Without Read only those records are blocked (**No read access**); copies still go. Grant all three: any DLQ topic may hold such records |
 | Audit topic | Read, Write and Describe |
 | Transactional ID prefix (`graxa-dlq` by default) | Write and Describe |
-| Cluster | IdempotentWrite |
+
+Kafka 2.8 and later needs no separate Cluster IdempotentWrite grant with the permissions above.
 
 Only graxa-dlq, and the people allowed to run [`graxa-dlq.sh`](#command-line) `redrive`,
 `archive` or `unarchive` with `--execute`, should be able to write the audit topic: other principals with Write
@@ -231,8 +232,6 @@ kafka-acls --bootstrap-server "$B" --command-config admin.properties --add --all
   --operation Read --operation Write --operation Describe --topic graxa.dlq-audit
 kafka-acls --bootstrap-server "$B" --command-config admin.properties --add --allow-principal $P \
   --operation Write --operation Describe --transactional-id graxa-dlq --resource-pattern-type prefixed
-kafka-acls --bootstrap-server "$B" --command-config admin.properties --add --allow-principal $P \
-  --operation IdempotentWrite --cluster
 # Re-drive targets: Read, Write and Describe on each converter input topic
 # (Read: for records re-driven from their original, read there).
 ```
@@ -702,7 +701,7 @@ graxa-dlq.sh <command> --help       # one command's options
 
 | Command | What it does |
 | --- | --- |
-| `messages` | A DLQ's records in time order, with the page's status, key, writer, reason, source and re-drives. Filters: `--last 15m` or `--from` / `--to`, `--status pending\|archived\|redriven\|blocked`, `--reason`, `--source-topic`, `--key` (the DLQ record's key); `--max` |
+| `messages` | A DLQ's records in [scan order](#browsing-and-re-drive), preserving offset order within each partition, with the page's status, key, writer, reason, source and re-drives. Filters: `--last 15m` or `--from` / `--to`, `--status pending\|archived\|redriven\|blocked`, `--reason`, `--source-topic`, `--key` (the DLQ record's key); `--max` |
 | `history` | The latest action per DLQ record, newest first. Filters: the time window, `--user`, `--target-topic`, `--action redrive\|archive\|unarchive`; `--max` |
 | `redrive` | Re-drives the records named by `--offsets 0:12,0:15` (find them with `messages`); `--again` includes records re-driven before |
 | `archive` | Archives the records named by `--offsets`, with an optional `--note` |
@@ -714,7 +713,7 @@ graxa-dlq.sh <command> --help       # one command's options
   records after it are listed as not attempted. Rerunning without `--again` skips the records
   already re-driven, as long as their audit entries are retained; archived ones are always skipped.
 - **Output:** a table on stdout, or `--json` for JSON Lines. `messages --json` gives each record's
-  key, value and headers (UTF-8 text, else `base64:`), its writer, status, the audit entry and, for a
+  key, value and headers (UTF-8 text, else `base64:`), `timestamp` (the Record time, UTC), its writer, status, the audit entry and, for a
   share group record, the original or why it is unavailable. Notes, warnings and the summary go to stderr.
 - **Kafka:** `--command-config <file>`, client properties as for Kafka's tools
   (`bootstrap.servers`, credentials; [config providers](../docs/connecting.md) work, so secrets

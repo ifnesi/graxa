@@ -9,7 +9,7 @@ import java.util.*;
 /** {@code graxa-dlq.sh messages}: a DLQ's records with the web UI's status, as a table or JSON Lines. */
 final class MessagesCommand {
     static final Cli.Command COMMAND = new Cli.Command("messages",
-            "List a DLQ's records in time order with the web UI's status, writer, reason, source and re-drives.", Cli.WINDOW + """
+            "List a DLQ's records in scan order (offset order within each partition) with the web UI's status, writer, reason, source and re-drives.", Cli.WINDOW + """
               --status <status>          all (default), pending, archived, redriven or blocked
               --reason <reason>          only this reason
               --source-topic <topic>     only records from this source topic
@@ -30,7 +30,7 @@ final class MessagesCommand {
         var search = new DlqBrowser.Search(window.from(), window.to(), options.value("reason"),
                 options.value("source-topic"), key, status, window.untilNow());
 
-        // The web UI's count, then its pages in time order, until --max records.
+        // The web UI's count, then its pages in scan order, until --max records.
         var index = session.browser.index(dlq.topic(), search, null);
         var rows = new ArrayList<List<String>>();
         int shown = 0;

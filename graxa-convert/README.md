@@ -292,7 +292,8 @@ literal topic names (the `from` and `to` topics of the routes):
 | Each output topic | DescribeConfigs (recommended: its size limit; otherwise `max.request.size` is assumed) |
 | Consumer group `<applicationId>` | Read |
 | Transactional ID prefix `<applicationId>` | Write, Describe (`exactly_once_v2`) |
-| Cluster | IdempotentWrite |
+
+Kafka 2.8 and later needs no separate Cluster IdempotentWrite grant with the permissions above.
 
 On Schema Registry it only reads the `<to>-value` subjects. Startup does not test input Read
 or output Write access: a missing permission shows up when the first record flows.
