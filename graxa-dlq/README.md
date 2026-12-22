@@ -265,6 +265,10 @@ original, **No read access** (missing Read).
 - **Source topic** lists names seen in the records' source `topic` header (for example
   `__streams.errors.topic`) as you scan pages of this DLQ. You can also enter a name directly.
   The list is independent of re-drive permissions.
+- **Writer** shows one writer's records (Queues for Kafka, Connect, Kafka Streams, Other,
+  Ambiguous or Unknown), for when writers share a DLQ topic. Other is offered only when the DLQ
+  sets `source-header-prefix`. Ambiguous and Unknown records also appear under **Blocked**,
+  except when `allowed-targets` is empty: then untouched ones show as Pending.
 - **Reason** offers the DLQ's `reasons` setting, matched exactly against each record's reason
   (graxa-convert's or graxa-smt's code, the broker's message): hidden when the list is empty.
 - **Range** before From/To picks a rolling window: **Last 15 min**, **1 h**, **6 h**,
@@ -276,7 +280,7 @@ original, **No read access** (missing Read).
 - **Status** defaults to **All**. **Pending** excludes archived, re-driven and blocked rows.
   **Blocked** includes records with several writers' headers or none, missing source headers, sources outside the allow-list, missing
   topics and denied writes, and for share group records invalid source references, denied reads and expired originals. **Archived**, **Re-driven** and **Blocked** may overlap. Status
-  follows the selection box, and is applied during scanning alongside Reason, so the scan
+  follows the selection box, and is applied during scanning alongside Writer and Reason, so the scan
   limit still applies even if no rows match.
 - Changing a dropdown or completing a date and time searches from the first page. Set dates
   in the displayed time zone. **Key contains** (the DLQ record's own key), **User** and **Target topic** search one
@@ -701,7 +705,7 @@ graxa-dlq.sh <command> --help       # one command's options
 
 | Command | What it does |
 | --- | --- |
-| `messages` | A DLQ's records in [scan order](#browsing-and-re-drive), preserving offset order within each partition, with the page's status, key, writer, reason, source and re-drives. Filters: `--last 15m` or `--from` / `--to`, `--status pending\|archived\|redriven\|blocked`, `--reason`, `--source-topic`, `--key` (the DLQ record's key); `--max` |
+| `messages` | A DLQ's records in [scan order](#browsing-and-re-drive), preserving offset order within each partition, with the page's status, key, writer, reason, source and re-drives. Filters: `--last 15m` or `--from` / `--to`, `--status pending\|archived\|redriven\|blocked`, `--writer queues\|connect\|streams\|other\|ambiguous\|unknown`, `--reason`, `--source-topic`, `--key` (the DLQ record's key); `--max` |
 | `history` | The latest action per DLQ record, newest first. Filters: the time window, `--user`, `--target-topic`, `--action redrive\|archive\|unarchive`; `--max` |
 | `redrive` | Re-drives the records named by `--offsets 0:12,0:15` (find them with `messages`); `--again` includes records re-driven before |
 | `archive` | Archives the records named by `--offsets`, with an optional `--note` |

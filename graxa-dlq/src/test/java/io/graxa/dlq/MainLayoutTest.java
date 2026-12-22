@@ -757,6 +757,39 @@ class MainLayoutTest {
         verify(history).page(eq("second"), any(), any(), isNull(), isNull(), isNull(), eq(0));
     }
 
+    @SuppressWarnings("unchecked")
+    private ComboBox<DlqMessage.Writer> writerFilter() {
+        return find(app, ComboBox.class).stream().filter(c -> "Writer".equals(c.getLabel())).findFirst().orElseThrow();
+    }
+
+    @Test void theWriterFilterSearchesAndFollowsTheFilterLifecycle() {
+        var other = new DlqProperties.Dlq("second",
+                List.of("bad"), DlqProperties.ValueFormat.XML, List.of("input"));
+        when(config.dlqs()).thenReturn(List.of(DLQ, other));
+        topics.put("second", topics.get("dead"));
+        when(browser.page(eq("second"), any(), any(DlqBrowser.Bounds.class))).thenReturn(new DlqBrowser.Page(List.of(), Map.of(), null));
+        app = new MainLayout(config, access, audit, browser, history, redrive, Clock.fixed(TO, ZoneOffset.UTC), () -> "tester", build);
+        // DLQ has a source-header-prefix, so Other is offered; "second" has none.
+        assertThat(writerFilter().getListDataView().getItems()).containsExactly(DlqMessage.Writer.values());
+        writerFilter().setValue(DlqMessage.Writer.CONNECT);
+        verify(browser).page(eq("dead"), argThat(q -> q.writer() == DlqMessage.Writer.CONNECT), startsAt(Map.of()));
+        var tabs = find(app, Tabs.class).getFirst();
+        tabs.setSelectedIndex(1);
+        tabs.setSelectedIndex(0);
+        assertThat(writerFilter().getValue()).isEqualTo(DlqMessage.Writer.CONNECT);
+        clearInvocations(browser);
+        writerFilter().clear();
+        verify(browser).page(eq("dead"), argThat(q -> q.writer() == null), startsAt(Map.of()));
+        writerFilter().setValue(DlqMessage.Writer.STREAMS);
+        @SuppressWarnings("unchecked")
+        ComboBox<DlqProperties.Dlq> picker = find(app, ComboBox.class).stream()
+                .filter(c -> "DLQ topic".equals(c.getLabel())).findFirst().orElseThrow();
+        picker.setValue(other);
+        assertThat(writerFilter().getValue()).isNull();
+        assertThat(writerFilter().getListDataView().getItems()).doesNotContain(DlqMessage.Writer.OTHER).hasSize(5);
+        verify(browser).page(eq("second"), argThat(q -> q.writer() == null), startsAt(Map.of()));
+    }
+
     @Test @SuppressWarnings("unchecked")
     void timeZoneChoicePreservesInstantsAndListsEveryZone() {
         var fallback = ZoneId.of("America/Sao_Paulo");

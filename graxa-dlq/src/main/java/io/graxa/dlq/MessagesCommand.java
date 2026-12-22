@@ -11,6 +11,7 @@ final class MessagesCommand {
     static final Cli.Command COMMAND = new Cli.Command("messages",
             "List a DLQ's records in scan order (offset order within each partition) with the web UI's status, writer, reason, source and re-drives.", Cli.WINDOW + """
               --status <status>          all (default), pending, archived, redriven or blocked
+              --writer <writer>          queues, connect, streams, other, ambiguous or unknown
               --reason <reason>          only this reason
               --source-topic <topic>     only records from this source topic
               --key <text>               only DLQ record keys containing this text
@@ -24,11 +25,12 @@ final class MessagesCommand {
         var window = Cli.Window.of(options, session.config, session.clock);
         String key = options.value("key");
         var status = Cli.choice(options, "status", DlqBrowser.StatusFilter.class, DlqBrowser.StatusFilter.ALL);
+        var writer = Cli.choice(options, "writer", DlqMessage.Writer.class, null);
         int max = Cli.positive(options, "max", session.config.ui().pageSize());
         boolean json = options.flag("json");
         var check = session.load(dlq.topic(), err);
         var search = new DlqBrowser.Search(window.from(), window.to(), options.value("reason"),
-                options.value("source-topic"), key, status, window.untilNow());
+                options.value("source-topic"), key, status, window.untilNow(), writer);
 
         // The web UI's count, then its pages in scan order, until --max records.
         var index = session.browser.index(dlq.topic(), search, null);

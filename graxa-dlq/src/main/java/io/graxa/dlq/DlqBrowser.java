@@ -48,9 +48,17 @@ class DlqBrowser {
         }
     }
 
-    /** untilNow: {@code to} is the current time (an untouched To, --last, no --to), so no tolerance bounds the scan. */
+    /**
+     * untilNow: {@code to} is the current time (an untouched To, --last, no --to), so no tolerance bounds the scan.
+     * writer: null for any.
+     */
     record Search(Instant from, Instant to, String reason, String source, String keyContains, StatusFilter status,
-                  boolean untilNow) {
+                  boolean untilNow, DlqMessage.Writer writer) {
+        Search(Instant from, Instant to, String reason, String source, String keyContains, StatusFilter status,
+               boolean untilNow) {
+            this(from, to, reason, source, keyContains, status, untilNow, null);
+        }
+
         Search(Instant from, Instant to, String reason, String source, String keyContains, StatusFilter status) {
             this(from, to, reason, source, keyContains, status, false);
         }
@@ -67,6 +75,7 @@ class DlqBrowser {
             if (!inRange(message.record().timestamp())) return false;
             if (reason != null && !reason.equals(message.reason())) return false;
             if (source != null && !source.equals(message.source())) return false;
+            if (writer != null && writer != message.writer()) return false;
             if (keyContains == null || keyContains.isEmpty()) return true;
             String key = DlqMessage.text(message.record().key());
             return key != null && key.contains(keyContains);

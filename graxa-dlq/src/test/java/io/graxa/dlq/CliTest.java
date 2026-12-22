@@ -50,6 +50,11 @@ class CliTest {
         assertThat(err.toString(UTF_8)).contains("Unknown command: nope");
     }
 
+    @Test void anInvalidWriterIsAUsageError() {
+        assertThat(run("messages", "--writer", "nope", "--bootstrap-server", "localhost:1")).isEqualTo(Cli.USAGE);
+        assertThat(err.toString(UTF_8)).contains("--writer: one of queues, connect, streams, other, ambiguous, unknown");
+    }
+
     @Test void optionsComeFromTheCommandsUsage() {
         String own = "  --last <n>m|h|d   the window\n  --execute         act\n";
         var options = Cli.Options.parse(new String[]{"--last", "1h", "--execute", "--json", "--dlq", "d"}, own);

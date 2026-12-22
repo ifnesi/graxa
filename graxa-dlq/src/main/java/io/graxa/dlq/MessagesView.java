@@ -14,6 +14,7 @@ import java.util.*;
 
 class MessagesView extends TopicView {
     private final ComboBox<DlqBrowser.StatusFilter> status = new ComboBox<>("Status");
+    private final ComboBox<DlqMessage.Writer> writer = new ComboBox<>("Writer");
     private final ComboBox<String> reason = new ComboBox<>("Reason");
     private final ComboBox<String> source = new ComboBox<>("Source topic");
     private final TextField key = new TextField("Key contains");
@@ -58,6 +59,9 @@ class MessagesView extends TopicView {
             if (e.getValue() == null) status.setValue(DlqBrowser.StatusFilter.ALL);
             else runSearch();
         });
+        // Other only with the DLQ's own source-header-prefix: without one no record is Other.
+        writer.setItems(Arrays.stream(DlqMessage.Writer.values())
+                .filter(w -> w != DlqMessage.Writer.OTHER || dlq.sourceHeaderPrefix() != null).toList());
         reason.setItems(dlq.reasons());
         reason.setVisible(!dlq.reasons().isEmpty());
         source.setItems(sources);
@@ -66,13 +70,15 @@ class MessagesView extends TopicView {
             if (sources.add(e.getDetail())) source.getDataProvider().refreshAll();
             source.setValue(e.getDetail());
         });
+        writer.setClearButtonVisible(true);
         reason.setClearButtonVisible(true);
         source.setClearButtonVisible(true);
         key.setClearButtonVisible(true);
+        writer.addValueChangeListener(e -> runSearch());
         reason.addValueChangeListener(e -> runSearch());
         source.addValueChangeListener(e -> runSearch());
         autoSearch(key);
-        filters.add(status, reason, source, key, refresh);
+        filters.add(status, writer, reason, source, key, refresh);
         buildGrid();
     }
 
@@ -182,7 +188,7 @@ class MessagesView extends TopicView {
             return;
         }
         if (query == null) query = new DlqBrowser.Search(from(), to(), reason.getValue(), source.getValue(), key.getValue(), status.getValue(),
-                untilNow());
+                untilNow(), writer.getValue());
         // A new search or a refresh after an action counts again; moving between pages does not.
         DlqBrowser.Page page = null;
         boolean failed = false;

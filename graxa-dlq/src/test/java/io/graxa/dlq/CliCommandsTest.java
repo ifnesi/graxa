@@ -75,21 +75,25 @@ class CliCommandsTest {
         when(audit.find("dead", 0, 1)).thenReturn(AuditRecord.initial(first).withArchive(true, "alice", NOW, "later"));
         page(List.of(first, second), 1, 2, null);
         assertThat(messages(DLQ, "--from", "1970-01-01T00:00", "--to", "1970-01-01T00:01", "--status", "blocked",
-                "--reason", "bad", "--source-topic", "input")).isEqualTo(Cli.OK);
+                "--reason", "bad", "--source-topic", "input", "--writer", "other")).isEqualTo(Cli.OK);
         var lines = out.toString(UTF_8).lines().toList();
         assertThat(lines.getFirst()).startsWith("PARTITION:OFFSET").contains("RECORD TIME (Z)", "STATUS", "KEY", "WRITER", "RE-DRIVES");
         assertThat(lines.get(1)).startsWith("0:1").contains("1970-01-01 00:00:00.010", "Archived", "key-1", "Other", "bad", "input · - · -");
         assertThat(lines).hasSize(3);
         assertThat(lines.get(2)).startsWith("0:2").contains("No write access", "two\\nlines\\u0007");
         assertThat(err.toString(UTF_8)).isEmpty();
-        verify(browser).index("dead", new DlqBrowser.Search(Instant.EPOCH, Instant.ofEpochSecond(60), "bad", "input", null,
-                DlqBrowser.StatusFilter.BLOCKED, false), null);
+        var search = new DlqBrowser.Search(Instant.EPOCH, Instant.ofEpochSecond(60), "bad", "input", null,
+                DlqBrowser.StatusFilter.BLOCKED, false, DlqMessage.Writer.OTHER);
+        verify(browser).index("dead", search, null);
+        verify(browser).page(eq("dead"), eq(search), any(DlqBrowser.Bounds.class));
         verifyNoInteractions(redrive);
         // A window up to now is never bounded by timestamp-tolerance: --last, or no --to.
         for (var upToNow : List.of(new String[]{"--last", "15m"}, new String[]{"--from", "1970-01-01T00:00"})) {
             clearInvocations(browser);
-            assertThat(messages(DLQ, upToNow)).isEqualTo(Cli.OK);
-            verify(browser).index(eq("dead"), argThat(DlqBrowser.Search::untilNow), isNull());
+            var args = new ArrayList<>(List.of(upToNow));
+            args.addAll(List.of("--writer", "streams"));
+            assertThat(messages(DLQ, args.toArray(String[]::new))).isEqualTo(Cli.OK);
+            verify(browser).index(eq("dead"), argThat(s -> s.untilNow() && s.writer() == DlqMessage.Writer.STREAMS), isNull());
         }
     }
 

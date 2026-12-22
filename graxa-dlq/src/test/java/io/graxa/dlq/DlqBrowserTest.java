@@ -489,6 +489,81 @@ class DlqBrowserTest {
                 .extracting(DlqMessage::location).containsExactly(new Location(1, 1));
     }
 
+    /** One partition, one record per writer: Other 10, Queues for Kafka 20, Kafka Streams 25, Connect 30, Ambiguous 35, Unknown 40. */
+    private MockConsumer<byte[], byte[]> writers() {
+        var c = new MockConsumer<byte[], byte[]>("earliest") {
+            @Override public void assign(Collection<TopicPartition> partitions) {
+                super.assign(partitions);
+                addRecord(message(0, 0, 10, "input").record());
+                addRecord(written(1, 20, "__dlq.errors."));
+                addRecord(written(2, 25, "__streams.errors."));
+                addRecord(written(3, 30, "__connect.errors."));
+                addRecord(written(4, 35, "__streams.errors.", "app.errors."));
+                addRecord(written(5, 40));
+            }
+
+            @Override public Map<TopicPartition, OffsetAndTimestamp> offsetsForTimes(Map<TopicPartition, Long> times) {
+                return Map.of(a, new OffsetAndTimestamp(0, 10));
+            }
+        };
+        c.updatePartitions("dead", List.of(new PartitionInfo("dead", 0, null, null, null)));
+        c.updateBeginningOffsets(Map.of(a, 0L));
+        c.updateEndOffsets(Map.of(a, 6L));
+        return c;
+    }
+
+    /** A copy at dead-0-{@code offset} naming input-0-{@code offset} under each prefix. */
+    private static ConsumerRecord<byte[], byte[]> written(long offset, long time, String... prefixes) {
+        var headers = new RecordHeaders();
+        for (var prefix : prefixes)
+            headers.add(prefix + "topic", "input".getBytes(UTF_8)).add(prefix + "partition", "0".getBytes(UTF_8))
+                    .add(prefix + "offset", Long.toString(offset).getBytes(UTF_8));
+        var value = "v".getBytes(UTF_8);
+        return new ConsumerRecord<>("dead", 0, offset, time, TimestampType.CREATE_TIME, 0, value.length, null, value,
+                headers, Optional.empty());
+    }
+
+    private static DlqBrowser.Search byWriter(DlqMessage.Writer writer, String reason, DlqBrowser.StatusFilter status) {
+        return new DlqBrowser.Search(FROM, TO, reason, null, null, status, false, writer);
+    }
+
+    @Test void theWriterFilterKeepsOnlyThatWritersRecordsInTheCountAndThePages() {
+        when(access.snapshot()).thenReturn(new AccessService.Snapshot(TO, null, Set.of(), true,
+                Map.of("input", new AccessService.Permission(false, true, true, true)), Map.of()));
+        var reader = new DlqBrowser(config(10, 10), new ConsumerPool(1, this::writers), audit, access);
+        Map.of(DlqMessage.Writer.OTHER, 10L, DlqMessage.Writer.QUEUES, 20L, DlqMessage.Writer.STREAMS, 25L,
+                DlqMessage.Writer.CONNECT, 30L, DlqMessage.Writer.AMBIGUOUS, 35L, DlqMessage.Writer.UNKNOWN, 40L)
+                .forEach((writer, time) -> {
+                    var query = byWriter(writer, null, DlqBrowser.StatusFilter.ALL);
+                    var index = reader.index("dead", query, null);
+                    assertThat(index.total()).as(writer.name()).isEqualTo(1);
+                    assertThat(reader.page("dead", query, index.bounds(0)).messages())
+                            .extracting(m -> m.record().timestamp()).containsExactly(time);
+                });
+        assertThat(reader.index("dead", byWriter(null, null, DlqBrowser.StatusFilter.ALL), null).total()).isEqualTo(6);
+        // AND with Reason and Status: the Other record has reason "bad" and is Pending.
+        assertThat(reader.index("dead", byWriter(DlqMessage.Writer.OTHER, "bad", DlqBrowser.StatusFilter.PENDING), null)
+                .total()).isEqualTo(1);
+        assertThat(reader.index("dead", byWriter(DlqMessage.Writer.OTHER, "other", DlqBrowser.StatusFilter.ALL), null)
+                .total()).isZero();
+        assertThat(reader.index("dead", byWriter(DlqMessage.Writer.OTHER, null, DlqBrowser.StatusFilter.BLOCKED), null)
+                .total()).isZero();
+        assertThat(reader.index("dead", byWriter(DlqMessage.Writer.AMBIGUOUS, null, DlqBrowser.StatusFilter.BLOCKED), null)
+                .total()).isEqualTo(1);
+    }
+
+    @Test void otherWritersRecordsUseTheScanBudgetAndCountMoreFindsLaterMatches() {
+        var reader = new DlqBrowser(config(10, 2), new ConsumerPool(1, this::writers), audit, access);
+        var query = byWriter(DlqMessage.Writer.UNKNOWN, null, DlqBrowser.StatusFilter.ALL);
+        var index = reader.index("dead", query, null);
+        assertThat(index.complete()).isFalse();
+        assertThat(index.total()).isZero();
+        while (!index.complete()) index = reader.index("dead", query, index);
+        assertThat(index.total()).isEqualTo(1);
+        assertThat(reader.page("dead", query, index.bounds(0)).messages())
+                .extracting(m -> m.record().offset()).containsExactly(5L);
+    }
+
     /** One partition: matches (source input) at offsets 0 and 3, non-matching records at 1 and 2. */
     private MockConsumer<byte[], byte[]> sparse() {
         var c = new MockConsumer<byte[], byte[]>("earliest") {
