@@ -28,9 +28,9 @@ services:
     hostname: broker
     container_name: broker
     ports:
-      - "9092:9092"
-      - "9094:9094"
-      - "9101:9101"
+      - "127.0.0.1:9092:9092"
+      - "127.0.0.1:9094:9094"
+      - "127.0.0.1:9101:9101"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,SASLHOST:SASL_PLAINTEXT'
@@ -89,7 +89,7 @@ services:
     depends_on:
       - broker
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
     environment:
       SCHEMA_REGISTRY_HOST_NAME: schema-registry
       SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: 'broker:29092'
@@ -102,7 +102,7 @@ services:
     volumes:
       - ./vol/config:/mnt/config
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     environment:
       CONFIG_PATH: "/mnt/config"
       SHOULD_LOG_TO_FILE: false
@@ -116,7 +116,7 @@ services:
     volumes:
       - ./vol/config:/mnt/config
     ports:
-      - "9093:9093"
+      - "127.0.0.1:9093:9093"
     environment:
       CONFIG_PATH: "/mnt/config"
       SHOULD_LOG_TO_FILE: false
@@ -131,7 +131,7 @@ services:
       - prometheus
       - alertmanager
     ports:
-      - "9021:9021"
+      - "127.0.0.1:9021:9021"
     volumes:
       - ./vol/config:/mnt/config
     environment:
@@ -234,8 +234,8 @@ services:
         condition: service_completed_successfully
     restart: on-failure
     ports:
-      - "8080:8080"   # UI
-      - "8082:8081"   # health: http://localhost:8082/actuator/health/readiness (host 8081 is Schema Registry)
+      - "127.0.0.1:8080:8080"   # UI
+      - "127.0.0.1:8082:8081"   # health: http://localhost:8082/actuator/health/readiness (host 8081 is Schema Registry)
     volumes:
       # Local single-user demo: fixed user "local-tester" (no login, so no Sign out button),
       # re-drive allowed to the example inputs.
@@ -338,7 +338,7 @@ services:
       schema-registry:
         condition: service_started
     ports:
-      - "8083:8083"
+      - "127.0.0.1:8083:8083"
     volumes:
       - graxa-plugins:/plugins/graxa-smt:ro   # the zip graxa-smt-plugin built and verified
       - ./examples/logistics/xsd:/xsd:ro   # the XSD with its import and include, same path on every worker
@@ -384,7 +384,7 @@ services:
     image: python:3.12-slim
     container_name: http-receiver
     ports:
-      - "8090:5000"
+      - "127.0.0.1:8090:5000"
     volumes:
       - ./examples/connect/http-receiver:/app:ro
     command: ["python", "-u", "/app/server.py"]

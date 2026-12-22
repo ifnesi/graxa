@@ -27,6 +27,8 @@ Requirements: Docker with Compose. From this folder:
 docker compose up -d --build
 ```
 
+The demo publishes its ports on `127.0.0.1` (IPv4 loopback) for local use only.
+
 The first build takes a few minutes (it builds the DLQ Manager). Then open three terminals, all
 in this folder:
 

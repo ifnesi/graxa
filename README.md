@@ -118,6 +118,8 @@ docker compose up -d --build   # Confluent Platform, example topics/schemas, gra
 - Gx DLQ Manager: <http://localhost:8080>
 - Shipment events delivered by Kafka Connect: <http://localhost:8090>
 
+The demo publishes its ports on `127.0.0.1` (IPv4 loopback) for local use only.
+
 ![The Docker Compose demo: graxa-feeder sends the example XML every 3 seconds to two XML Kafka topics and to two SpoolDir folders. graxa-convert, a Kafka Streams app, converts the XML topics to Avro topics. A Kafka Connect worker runs three connectors, each with the graxa-smt SMT: the http-logistics sink connector delivers JSON to the shipment events page, and the files-logistics and files-payments source connectors write converted topics. Failures go to the graxa.dlq and connect.dlq topics, which the Gx DLQ Manager web app browses and re-drives](docs/demo.svg)
 
 The [example XML](examples/README.md) then flows in continuously, one message every 3 seconds per
